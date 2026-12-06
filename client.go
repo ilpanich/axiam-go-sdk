@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/ilpanich/axiam-go-sdk/internal/pqkex"
 	"github.com/ilpanich/axiam-go-sdk/internal/refreshguard"
 )
 
@@ -286,6 +287,11 @@ type Client struct {
 	httpc      *http.Client
 	logger     *slog.Logger
 
+	// kexGroups records the key-exchange group of this client's most recent
+	// REST TLS handshake (CONTRACT.md §6.2 rule 5); see
+	// NegotiatedKeyExchangeGroup. Installed on the SDK's own TLS config only.
+	kexGroups *pqkex.Recorder
+
 	// §16.1 disable switch. There is deliberately no field for the attempt
 	// cap, base delay or delay cap: §16.1 forbids raising them, and eleven
 	// SDKs agreeing on one table is the point.
@@ -383,7 +389,8 @@ func NewClient(baseURL, tenantSlug string, opts ...Option) (*Client, error) {
 		opt(cfg)
 	}
 
-	httpc, err := buildHTTPClient(cfg)
+	kexGroups := &pqkex.Recorder{}
+	httpc, err := buildHTTPClient(cfg, kexGroups)
 	if err != nil {
 		return nil, err
 	}
@@ -406,6 +413,7 @@ func NewClient(baseURL, tenantSlug string, opts ...Option) (*Client, error) {
 		org:        cfg.org,
 		httpc:      httpc,
 		logger:     cfg.logger,
+		kexGroups:  kexGroups,
 		// §16.1: on unless the caller opted out.
 		retryEnabled: !cfg.retryDisabled,
 		rand:         cfg.randSource,
@@ -678,8 +686,17 @@ func (c *Client) deviceCredential() Sensitive {
 // supplies a base client, its Transport/Timeout are adopted, but the
 // SDK's own cookiejar and TLS config are ALWAYS re-applied afterward so an
 // override can never drop the jar or weaken TLS verification.
-func buildHTTPClient(cfg *clientConfig) (*http.Client, error) {
-	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS13} // CLAUDE.md project-wide TLS 1.3 floor.
+//
+// kexGroups, when non-nil, is installed on the SDK's own TLS config to record
+// each handshake's key-exchange group (CONTRACT.md §6.2 rule 5).
+func buildHTTPClient(cfg *clientConfig, kexGroups *pqkex.Recorder) (*http.Client, error) {
+	// CLAUDE.md project-wide TLS 1.3 floor, and the runtime's default
+	// key-exchange order, which offers X25519MLKEM768 first (§6.2; see
+	// internal/pqkex for why CurvePreferences is left to the runtime).
+	tlsConfig := pqkex.NewClientConfig()
+	if kexGroups != nil {
+		kexGroups.Install(tlsConfig)
+	}
 
 	if len(cfg.customCAPEM) > 0 {
 		pool := x509.NewCertPool()

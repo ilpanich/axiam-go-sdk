@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Contract 1.70 §6.2 (post-quantum key exchange). REST, gRPC and AMQP offer `X25519MLKEM768`
+  first through Go `crypto/tls`'s default key-exchange order (Go 1.24+, so every supported Go),
+  with X25519 and P-256 as fallbacks and no process-global TLS change. New capability query
+  `axiam.PostQuantumKexAvailable()` / `(*Client).PostQuantumKexAvailable()` /
+  `grpc.PostQuantumKexAvailable(creds)`, derived from an in-memory ClientHello probe (no network
+  I/O), and the negotiated group via `(*Client).NegotiatedKeyExchangeGroup()`,
+  `grpc.NegotiatedKeyExchangeGroup(authInfo)` and `amqp.NegotiatedKeyExchangeGroup(conn)`.
+  Hybrid-only, X25519-only and no-global-state tests per transport against local TLS 1.3 servers.
+
 ## [1.5.0] - 2026-12-06
 
 ### Added

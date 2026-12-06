@@ -1129,7 +1129,7 @@ supported answer, and "declines on transport X, because …" is.
 | kotlin | _pending_ | _pending_ | _pending_ |
 | csharp | _pending_ | _pending_ | _pending_ |
 | php | _pending_ | _pending_ | _pending_ |
-| go | _pending_ | _pending_ | _pending_ |
+| go | Go `crypto/tls` on all three: `net/http` / grpc-go `credentials.NewTLS` / `rabbitmq/amqp091-go` | Go 1.24 (runtime-default key-exchange order, `X25519MLKEM768` first with an X25519 key share beside it); the module floor is Go 1.26, so every supported runtime | Only reachable with `GODEBUG=tlsmlkem=0`: classical key exchange (X25519 first), `PostQuantumKexAvailable` reports `false` per transport, nothing fails |
 | swift | _pending_ | _pending_ | _pending_ |
 | c | _pending_ | _pending_ | _pending_ |
 | cplusplus | _pending_ | _pending_ | _pending_ |
