@@ -37,6 +37,15 @@ when written into a different claim without anyone editing it. The §21.3.1 amen
 contract 1.58 (the seventh `mtls_endpoint_aliases` member,
 `backchannel_authentication_endpoint`) is decoded and honoured on an mTLS CIBA call.
 
+**Contract 1.71 §34.15 (ECDSA P-384 and P-521 keys).** This SDK also conforms to §34.15:
+`KeyAlgorithm` gains `KeyAlgorithmEcdsaP384` and `KeyAlgorithmEcdsaP521`; it stays an open
+enumeration (a plain string, like `CertificateType` under §27.13), so a `key_algorithm` this SDK
+does not list decodes verbatim rather than failing the response, and a request carries whatever
+value it holds without refusing or rewriting it. Client identities on P-384 and P-521 load and
+are presented (clause d), and P-384 and P-521 server chains are verified (clause e) — see
+[ECDSA P-384 and P-521](#ecdsa-p-384-and-p-521-contract-171-3415). This is a statement about
+§34.15 alone; the conformance level above is unchanged by it.
+
 §27 is the management API — 202 administrative operations across 29 namespaces,
 generated from the vendored [`management-registry.json`](./management-registry.json)
 and re-checked against it in CI. See [Management API (§27)](#management-api-27).
@@ -347,6 +356,22 @@ mTLS is opt-in: omitting `WithClientCertificate` leaves the default
 bearer-cookie behavior unchanged. The private key is secret material (§7) —
 it is held behind the SDK's `Sensitive` type and never appears in any log,
 error, or display output, and there is no public getter for it.
+
+#### ECDSA P-384 and P-521 (contract 1.71, §34.15)
+
+- **Client identities (clause d): implemented for both curves.** A PEM PKCS#8 (or SEC 1) ECDSA
+  P-384 or P-521 private key loads through `WithClientCertificate` and is presented on the REST
+  and gRPC transports. Go's `crypto/tls` signs TLS 1.3 handshakes with
+  `ecdsa_secp384r1_sha384` and `ecdsa_secp521r1_sha512`, so no curve is refused at construction.
+  Nothing process-global is touched: the identity lives in this client's own `tls.Config`.
+- **Server certificates (clause e): implemented for both curves.** An AXIAM listener presenting a
+  P-384 or P-521 leaf under a P-384 or P-521 CA, trusted through `WithCustomCA`, verifies like any
+  other chain (`crypto/x509` verifies ECDSA signatures on P-256, P-384 and P-521).
+- Both are proved by a TLS 1.3 mutual-TLS handshake test on the REST transport over a P-384 and a P-521 chain
+  (`contract_171_test.go`, with the CA, server and client material generated at test time); the gRPC transport loads the identity through the same `crypto/tls` call.
+- **Which value to ask for.** `KeyAlgorithmEcdsaP384` is the value for a `Server` certificate a
+  browser will validate: browsers accept P-384 and RSA chains, but refuse Ed25519 (as leaf or CA)
+  and a P-521 TLS leaf.
 
 #### RFC 8705 §5 `mtls_endpoint_aliases` (contract 1.40, CONTRACT.md §21.3 rule 2)
 

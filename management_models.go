@@ -2001,7 +2001,20 @@ type IssueSAMLIdpCredential struct {
 	ValidityDays *int64 `json:"validity_days,omitempty"`
 }
 
-// KeyAlgorithm The type of key algorithm used for a certificate.
+// KeyAlgorithm The type of key algorithm used for a certificate. Which one to choose
+// depends on who validates the chain: | Variant | AXIAM and the SDKs |
+// Browsers (Chrome tested) | Signed with | |---|---|---|---| | `Rsa4096` |
+// yes | yes | SHA-256 | | `Ed25519` | yes | **no**, as a leaf or a CA |
+// Ed25519 | | `EcdsaP384` | yes | yes, as a leaf or a CA | SHA-384 | |
+// `EcdsaP521` | yes | as a CA today; **no** as a TLS leaf | SHA-512 | For
+// a `Server` certificate a browser will see, issue `EcdsaP384` (or RSA)
+// under an `EcdsaP384` (or RSA) CA. P-521 is outside the Chrome and
+// Mozilla root-program policies, so a P-521 root works in Chrome only as a
+// locally installed anchor and only for as long as Chrome keeps accepting
+// it there. P-256 is deliberately absent: the Chrome Root Program refuses
+// P-256 CA keys from Chrome 164 (2027-03-15). **An open set.** A client
+// that decodes this from a response must tolerate a value it does not know
+// (SDK contract §34.15).
 type KeyAlgorithm string
 
 // The KeyAlgorithm values the server defines. The type is a plain string, so a value
@@ -2009,8 +2022,10 @@ type KeyAlgorithm string
 // failing the response it arrived in (CONTRACT §27.11 rule 1) — a switch
 // over these constants needs a default arm.
 const (
-	KeyAlgorithmRsa4096 KeyAlgorithm = "Rsa4096"
-	KeyAlgorithmEd25519 KeyAlgorithm = "Ed25519"
+	KeyAlgorithmRsa4096   KeyAlgorithm = "Rsa4096"
+	KeyAlgorithmEd25519   KeyAlgorithm = "Ed25519"
+	KeyAlgorithmEcdsaP384 KeyAlgorithm = "EcdsaP384"
+	KeyAlgorithmEcdsaP521 KeyAlgorithm = "EcdsaP521"
 )
 
 // LinkDirectoryAccount `POST /api/v1/tenants/{tenant_id}/directory/links` body.
