@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-06
+
 ### Added
 
 - Contract 1.71 §34.15 (ECDSA P-384 and P-521 keys). `CONTRACT.md`, `openapi.json` and
@@ -17,6 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   trusted through `WithCustomCA` verify; both are covered by a mutual-TLS handshake test over
   a PKI generated at test time. The re-vendored `CONTRACT.md` also carries contract
   1.70 §6.2 (post-quantum key exchange), which this release does not implement.
+
+### Changed
+
+- Generate the §34.15 P-384/P-521 PKI at test time
+
+- Prove §34.15 key_algorithm decoding and P-384/P-521 mTLS
+
+- re-vendor CONTRACT.md 1.71 (§34.15: ECDSA P-384 and P-521 keys)
 
 ## [1.4.2] - 2026-12-05
 
