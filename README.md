@@ -368,7 +368,7 @@ error, or display output, and there is no public getter for it.
   P-384 or P-521 leaf under a P-384 or P-521 CA, trusted through `WithCustomCA`, verifies like any
   other chain (`crypto/x509` verifies ECDSA signatures on P-256, P-384 and P-521).
 - Both are proved by a TLS 1.3 mutual-TLS handshake test on the REST transport over a P-384 and a P-521 chain
-  (`contract_171_test.go`, test-only fixtures under `testdata/ecdsa/`); the gRPC transport loads the identity through the same `crypto/tls` call.
+  (`contract_171_test.go`, with the CA, server and client material generated at test time); the gRPC transport loads the identity through the same `crypto/tls` call.
 - **Which value to ask for.** `KeyAlgorithmEcdsaP384` is the value for a `Server` certificate a
   browser will validate: browsers accept P-384 and RSA chains, but refuse Ed25519 (as leaf or CA)
   and a P-521 TLS leaf.

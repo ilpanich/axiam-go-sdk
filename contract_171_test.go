@@ -4,14 +4,18 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -25,11 +29,8 @@ import (
 //   (d) a PEM PKCS#8 P-384 and P-521 client identity load and are presented.
 //   (e) a P-384 / P-521 server chain trusted through WithCustomCA verifies.
 //
-// The PKI under testdata/ecdsa/ is TEST-ONLY: generated with openssl 3.0, the
-// CA keys discarded, the leaf keys committed only so the handshake test can
-// present them. Nothing outside this file reads them.
-
-const ecdsaTestdata = "testdata/ecdsa"
+// The PKI is generated at test time (newECDSAPKI): no private key or
+// certificate is committed (§6.1 test guidance).
 
 func keyAlgCertificateJSON(keyAlgorithm string) string {
 	return `{"cert_type":"Device","created_at":"2026-01-01T00:00:00Z",` +
@@ -132,13 +133,83 @@ func TestContract171_GenerateSendsNewKeyAlgorithmsVerbatim(t *testing.T) {
 	}
 }
 
-func readECDSAFixture(t *testing.T, name string) []byte {
+// ecdsaPKI is an in-process test PKI on one curve: a CA, a server leaf for
+// 127.0.0.1 and a client leaf, all PEM-encoded, keys as PKCS#8.
+type ecdsaPKI struct {
+	caCertPEM     []byte
+	serverCertPEM []byte
+	serverKeyPEM  []byte
+	clientCertPEM []byte
+	clientKeyPEM  []byte
+}
+
+// newECDSAPKI mints the PKI on curve, signing with SHA-384 for P-384 and
+// SHA-512 for P-521 (the hashes AXIAM's own CAs of those kinds use).
+func newECDSAPKI(t *testing.T, curve elliptic.Curve) ecdsaPKI {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(ecdsaTestdata, name))
-	if err != nil {
-		t.Fatalf("read fixture %s: %v", name, err)
+	sigAlg := x509.ECDSAWithSHA384
+	if curve == elliptic.P521() {
+		sigAlg = x509.ECDSAWithSHA512
 	}
-	return b
+	name := curve.Params().Name
+
+	caKey, err := ecdsa.GenerateKey(curve, rand.Reader)
+	if err != nil {
+		t.Fatalf("generate CA key: %v", err)
+	}
+	caTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "axiam-sdk-test-ca " + name},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		SignatureAlgorithm:    sigAlg,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatalf("create CA cert: %v", err)
+	}
+	caCert, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatalf("parse CA cert: %v", err)
+	}
+
+	leaf := func(serial int64, cn string, eku x509.ExtKeyUsage, server bool) (certPEM, keyPEM []byte) {
+		key, err := ecdsa.GenerateKey(curve, rand.Reader)
+		if err != nil {
+			t.Fatalf("generate %s key: %v", cn, err)
+		}
+		tmpl := &x509.Certificate{
+			SerialNumber:       big.NewInt(serial),
+			Subject:            pkix.Name{CommonName: cn},
+			NotBefore:          time.Now().Add(-time.Hour),
+			NotAfter:           time.Now().Add(time.Hour),
+			KeyUsage:           x509.KeyUsageDigitalSignature,
+			ExtKeyUsage:        []x509.ExtKeyUsage{eku},
+			SignatureAlgorithm: sigAlg,
+		}
+		if server {
+			tmpl.IPAddresses = []net.IP{net.ParseIP("127.0.0.1")}
+			tmpl.DNSNames = []string{"localhost"}
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, &key.PublicKey, caKey)
+		if err != nil {
+			t.Fatalf("create %s cert: %v", cn, err)
+		}
+		keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			t.Fatalf("marshal %s key: %v", cn, err)
+		}
+		return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+			pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+	}
+
+	pki := ecdsaPKI{caCertPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})}
+	pki.serverCertPEM, pki.serverKeyPEM = leaf(2, "axiam-sdk-test-server "+name, x509.ExtKeyUsageServerAuth, true)
+	pki.clientCertPEM, pki.clientKeyPEM = leaf(3, "axiam-sdk-test-client "+name, x509.ExtKeyUsageClientAuth, false)
+	return pki
 }
 
 // (d): a PEM PKCS#8 P-384 and P-521 key load at construction and become the
@@ -149,8 +220,9 @@ func TestContract171_ECDSAClientIdentityLoads(t *testing.T) {
 		want  elliptic.Curve
 	}{{"p384", elliptic.P384()}, {"p521", elliptic.P521()}} {
 		t.Run(tc.curve, func(t *testing.T) {
+			pki := newECDSAPKI(t, tc.want)
 			client, err := NewClient("https://example.test", "acme",
-				WithClientCertificate(readECDSAFixture(t, "client-"+tc.curve+".crt"), readECDSAFixture(t, "client-"+tc.curve+".key")),
+				WithClientCertificate(pki.clientCertPEM, pki.clientKeyPEM),
 			)
 			if err != nil {
 				t.Fatalf("NewClient with a %s client identity: %v", tc.curve, err)
@@ -180,12 +252,13 @@ func TestContract171_ECDSAMutualTLSHandshake(t *testing.T) {
 		want  elliptic.Curve
 	}{{"p384", elliptic.P384()}, {"p521", elliptic.P521()}} {
 		t.Run(tc.curve, func(t *testing.T) {
-			caPEM := readECDSAFixture(t, "ca-"+tc.curve+".crt")
+			pki := newECDSAPKI(t, tc.want)
+			caPEM := pki.caCertPEM
 			pool := x509.NewCertPool()
 			if !pool.AppendCertsFromPEM(caPEM) {
 				t.Fatal("CA fixture is not PEM")
 			}
-			serverCert, err := tls.X509KeyPair(readECDSAFixture(t, "server-"+tc.curve+".crt"), readECDSAFixture(t, "server-"+tc.curve+".key"))
+			serverCert, err := tls.X509KeyPair(pki.serverCertPEM, pki.serverKeyPEM)
 			if err != nil {
 				t.Fatalf("server identity: %v", err)
 			}
@@ -212,7 +285,7 @@ func TestContract171_ECDSAMutualTLSHandshake(t *testing.T) {
 
 			client, err := NewClient(srv.URL, "acme",
 				WithCustomCA(caPEM),
-				WithClientCertificate(readECDSAFixture(t, "client-"+tc.curve+".crt"), readECDSAFixture(t, "client-"+tc.curve+".key")),
+				WithClientCertificate(pki.clientCertPEM, pki.clientKeyPEM),
 			)
 			if err != nil {
 				t.Fatalf("NewClient: %v", err)

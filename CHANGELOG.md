@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   enumeration: an unknown `key_algorithm` on a certificate or CA certificate decodes verbatim.
   P-384 and P-521 mTLS client identities load and are presented, and P-384 / P-521 server chains
   trusted through `WithCustomCA` verify; both are covered by a mutual-TLS handshake test over
-  test-only fixtures in `testdata/ecdsa/`. The re-vendored `CONTRACT.md` also carries contract
+  a PKI generated at test time. The re-vendored `CONTRACT.md` also carries contract
   1.70 §6.2 (post-quantum key exchange), which this release does not implement.
 
 ## [1.4.2] - 2026-12-05
