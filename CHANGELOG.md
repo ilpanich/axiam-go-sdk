@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-07
+
 ### Added
 
 - Contract 1.70 §6.2 (post-quantum key exchange). REST, gRPC and AMQP offer `X25519MLKEM768`
@@ -17,6 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   I/O), and the negotiated group via `(*Client).NegotiatedKeyExchangeGroup()`,
   `grpc.NegotiatedKeyExchangeGroup(authInfo)` and `amqp.NegotiatedKeyExchangeGroup(conn)`.
   Hybrid-only, X25519-only and no-global-state tests per transport against local TLS 1.3 servers.
+
+- Offer X25519MLKEM768 first on REST, gRPC and AMQP (contract 1.70 §6.2)
+
+### Changed
+
+- Bump github.com/lestrrat-go/jwx/v3
+
+- re-sync CONTRACT.md at 1.71 and claim contract 1.71
+
+- re-sync CONTRACT.md with all eleven §6.2 posture rows
 
 ## [1.5.0] - 2026-12-06
 
