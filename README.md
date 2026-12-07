@@ -20,7 +20,7 @@ Official Go client SDK for [AXIAM](https://github.com/ilpanich/axiam) — Access
 
 ## Contract conformance
 
-This SDK conforms to **contract 1.69** (1.62's surface, released as 1.1.0, plus the 1.63 clarifications — no session cookie or `X-CSRF-Token` on `/oauth2/*`, and the manifest's refusal of an unknown open-enum value — the 1.64 rule that `DeviceLogin` waits out a `429 rate_limit_exceeded` on a poll, and the 1.65 additions: native sign-in with a provider ID token, §37, and the `idp_hint` input of `OidcBegin` and `OidcPar`, §12.1 and §26.2 rule 8, and the 1.66 rule that a federated sign-in completes through the cookie jar that started it, §12.1 rule 12b, confirmed by test with no API change; the 1.68 rules — §10.1 rules 10–12, §11.2 rule 11 and the §8 signed authorization responses — and the 1.69 rules of §34.13: the logout token is verified by its `kid`, §12.7.3 rule 1, and the AMQP authorization requester offers no unsigned-response opt-out and logs the §8 consumer obligation 4 discard event): CONTRACT.md §1–§13 and §12.7, §14, §15, §17, §19,
+This SDK conforms to **contract 1.71** (1.62's surface, released as 1.1.0, plus the 1.63 clarifications — no session cookie or `X-CSRF-Token` on `/oauth2/*`, and the manifest's refusal of an unknown open-enum value — the 1.64 rule that `DeviceLogin` waits out a `429 rate_limit_exceeded` on a poll, and the 1.65 additions: native sign-in with a provider ID token, §37, and the `idp_hint` input of `OidcBegin` and `OidcPar`, §12.1 and §26.2 rule 8, and the 1.66 rule that a federated sign-in completes through the cookie jar that started it, §12.1 rule 12b, confirmed by test with no API change; the 1.68 rules — §10.1 rules 10–12, §11.2 rule 11 and the §8 signed authorization responses — and the 1.69 rules of §34.13: the logout token is verified by its `kid`, §12.7.3 rule 1, and the AMQP authorization requester offers no unsigned-response opt-out and logs the §8 consumer obligation 4 discard event): CONTRACT.md §1–§13 and §12.7, §14, §15, §17, §19,
 §20, §21, §22, §23, §24, §25, §26, §27, §28, §28.12, §29, §30, §31, §32, §33, §36 and §37, with §32.7
 and §33.2 signed (including §6.1 mTLS), and the §34.2 clarifications with the §34.4 rows
 contract 1.60 assigns it. §35 (certificate revocation lists) is informative and has no SDK
@@ -45,6 +45,14 @@ value it holds without refusing or rewriting it. Client identities on P-384 and 
 are presented (clause d), and P-384 and P-521 server chains are verified (clause e) — see
 [ECDSA P-384 and P-521](#ecdsa-p-384-and-p-521-contract-171-3415). This is a statement about
 §34.15 alone; the conformance level above is unchanged by it.
+
+**Contract 1.70 §6.2 (post-quantum key exchange).** This SDK also conforms to §6.2: every TLS
+transport it ships (REST, gRPC, AMQP), with or without a §6.1 client certificate, offers the
+hybrid group `X25519MLKEM768` first, keeps X25519 and P-256 as fallbacks, never requires the
+hybrid group, and touches no process-global TLS state. `axiam.PostQuantumKexAvailable()`
+reports it per transport, and the negotiated group is readable on every transport — see
+[Post-quantum key exchange](#post-quantum-key-exchange-62-contract-170). This is a statement
+about §6.2 alone; the conformance level above is unchanged by it.
 
 §27 is the management API — 202 administrative operations across 29 namespaces,
 generated from the vendored [`management-registry.json`](./management-registry.json)
@@ -495,6 +503,57 @@ token, err := client.AuthenticateDevice(ctx)
 See [`examples/device-mtls-login`](./examples/device-mtls-login) for the
 minimal shape, and [`examples/device-mtls-provisioning`](./examples/device-mtls-provisioning)
 for the full operator-provisions/device-authenticates lifecycle.
+
+### Post-quantum key exchange (§6.2, contract 1.70)
+
+A recorded TLS session can be decrypted later by whoever breaks its key exchange. The hybrid
+group `X25519MLKEM768` (ML-KEM-768 combined with X25519) closes that off; it changes key
+exchange only — certificates, signatures and AXIAM's JWTs stay classical. AXIAM's listeners
+pick the first group **in the client's order**, so a connection is post-quantum only if the
+client offers the hybrid group first. This SDK does, on all three transports.
+
+| Transport | TLS stack | Offers `X25519MLKEM768` first from | Negotiated group |
+|---|---|---|---|
+| REST (`axiam.Client`) | Go `crypto/tls` via `net/http` | Go 1.24 — so on every supported Go (floor 1.26) | `client.NegotiatedKeyExchangeGroup()` (most recent handshake) |
+| gRPC (`axiamgrpc.NewTLSCredentials`) | Go `crypto/tls` via grpc-go `credentials.NewTLS` | Go 1.24 — every supported Go | `axiamgrpc.NegotiatedKeyExchangeGroup(p.AuthInfo)` with a `grpc.Peer(&p)` call option or `peer.FromContext` |
+| AMQP (`amqp.AMQPSDialer`) | Go `crypto/tls` via `rabbitmq/amqp091-go` | Go 1.24 — every supported Go | `amqp.NegotiatedKeyExchangeGroup(conn)` for an `*amqp091.Connection`; a `ReactorTransport` from `AMQPSDialer` satisfies `interface{ NegotiatedKeyExchangeGroup() string }` |
+
+**How it is offered.** The SDK does not set `tls.Config.CurvePreferences`: since Go 1.24 the
+runtime default *is* `X25519MLKEM768` first (followed, from Go 1.26, by `SecP256r1MLKEM768` and
+`SecP384r1MLKEM1024`, then X25519, P-256, P-384, P-521), and an X25519 key share is sent beside
+the hybrid one, so a classical-only server answers without a `HelloRetryRequest`. An explicit
+list could not do better — `crypto/tls` ignores the *order* of an explicit `CurvePreferences`
+and only filters its own default order by it. The SDK configures only the `tls.Config` values
+it builds itself; `http.DefaultTransport`, GODEBUG and every caller-owned object are left as
+they are.
+
+**The capability query.** `axiam.PostQuantumKexAvailable()` returns a
+`PostQuantumKexSupport{REST, GRPC, AMQP bool}`; `client.PostQuantumKexAvailable()` answers REST
+for that client's own transport; `axiamgrpc.PostQuantumKexAvailable(creds)` answers for any gRPC
+credentials, including ones the caller built. None is hard-coded and none does network I/O:
+each runs the configuration's client handshake against an in-memory `net.Pipe` peer that reads
+the ClientHello and aborts, and reports whether that ClientHello offered `X25519MLKEM768` first.
+
+**Below the floor, or opted out.** The only way a supported Go runtime does not offer the group
+is the process-wide `GODEBUG=tlsmlkem=0` opt-out (an operator's decision the SDK respects, not
+overrides). Then the handshake proceeds with classical key exchange (X25519 first), the query
+reports `false`, and nothing fails. FIPS 140-3 mode keeps the hybrid group (it is FIPS-allowed)
+and drops X25519. The SDK never requires the hybrid group; there is no
+"require post-quantum" option.
+
+**Caller-supplied objects.** `WithHTTPClient` never modifies the caller's client: the SDK clones
+its transport and installs its own TLS configuration on the clone, so the REST query describes
+the configuration that is actually used. gRPC credentials a caller builds are reported honestly
+by `axiamgrpc.PostQuantumKexAvailable(creds)`. An `*amqp091.Channel` handed to `amqp.Consume` or
+`amqp.NewAuthzRequester` rides the caller's own connection, which the SDK neither configures nor
+describes: `PostQuantumKexAvailable().AMQP` covers the connection `AMQPSDialer` opens, and
+`amqp.NegotiatedKeyExchangeGroup(conn)` reads what the caller's connection negotiated. Brokers
+and reverse proxies negotiate what they support; the SDK's obligation is to offer.
+
+The required tests (`post_quantum_test.go`, `grpc/post_quantum_test.go`,
+`amqp/post_quantum_test.go`) run against local Go `crypto/tls` servers that accept only
+`X25519MLKEM768` or only X25519, with a CA generated at test time, and assert the hybrid-only
+outcome against the query — so they hold in any runtime.
 
 ### AMQP consumer with HMAC verification (§8)
 

@@ -16,7 +16,6 @@ package amqp
 
 import (
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -24,6 +23,8 @@ import (
 	"time"
 
 	amqp091 "github.com/rabbitmq/amqp091-go"
+
+	"github.com/ilpanich/axiam-go-sdk/internal/pqkex"
 )
 
 // ReactorDelivery is one message off the reactor's queue.
@@ -139,9 +140,11 @@ func AMQPSDialer(url string, opts ...AMQPSDialerOption) ReactorDialer {
 			return nil, ErrReactorInsecureURL
 		}
 
-		// TLS 1.3 floor, matching the SDK's REST and gRPC transports. The
-		// only configurable part is which roots to trust.
-		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS13}
+		// TLS 1.3 floor and the runtime's default key-exchange order, which
+		// offers X25519MLKEM768 first (CONTRACT.md §6.2), matching the SDK's
+		// REST and gRPC transports. The only configurable part is which roots
+		// to trust.
+		tlsCfg := pqkex.NewClientConfig()
 		if len(cfg.caPEM) > 0 {
 			pool := x509.NewCertPool()
 			if !pool.AppendCertsFromPEM(cfg.caPEM) {

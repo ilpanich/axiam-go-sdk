@@ -9,6 +9,8 @@ import (
 	"fmt"
 
 	"google.golang.org/grpc/credentials"
+
+	"github.com/ilpanich/axiam-go-sdk/internal/pqkex"
 )
 
 // newTLSCredentials builds strict TLS transport credentials (TLS 1.3
@@ -20,8 +22,11 @@ import (
 // — customCAPEM is the ONLY TLS-related escape hatch the SDK exposes, and
 // presenting a client certificate never relaxes it (CONTRACT.md §6/§6.1,
 // SC#3 absolute prohibition).
+//
+// Key exchange is the runtime's default order, which offers X25519MLKEM768
+// first (CONTRACT.md §6.2; see PostQuantumKexAvailable).
 func newTLSCredentials(customCAPEM, clientCertPEM, clientKeyPEM []byte) (credentials.TransportCredentials, error) {
-	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS13}
+	tlsConfig := pqkex.NewClientConfig()
 
 	if len(customCAPEM) > 0 {
 		pool := x509.NewCertPool()
