@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.7] - 2026-12-15
+
+### Changed
+
+- re-sync CONTRACT.md, openapi.json and the management registry
+
+- Bump golang.org/x/net to v0.64.0 for GO-2026-7052
+
+- Build with Go 1.26.12 and 1.27.5 for stdlib vulnerabilities
+
+- Bump google.golang.org/grpc
+
+- Bump dtolnay/rust-toolchain
+
 ### Security
 
 - CI builds and tests with Go 1.26.12 and 1.27.5 (latest patch of each supported major) for
