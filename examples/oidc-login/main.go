@@ -80,6 +80,10 @@ func main() {
 		Store:       store,
 		RedirectURI: redirectURI,
 		Scope:       "openid profile email",
+		// GET /login?return_to=/dashboard is followed after sign-in; only a
+		// same-origin path is (CONTRACT.md §12.8 rule 3). To admit another
+		// origin, set ReturnToAllowed:
+		//   ReturnToAllowed: func(v string) bool { return v == "https://app.example/home" },
 		OnSuccess: func(w http.ResponseWriter, r *http.Request, tokens axiam.OidcTokenSet, entry axiam.OidcStateEntry) {
 			// This is where a real application establishes its OWN session
 			// (sign a cookie, write a session row, ...) — the SDK

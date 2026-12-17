@@ -20,6 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Custom `OidcStateStore` implementations must persist and return
   `OidcStateEntry.BindingDigest`.** A store that drops the field makes every
   callback fail closed. `MemoryOidcStateStore` needs no change.
+- `OidcLoginHandler` / `OidcCallbackHandler` no longer redirect to an
+  arbitrary `?return_to=` (open redirect, CONTRACT.md §12.8 rule 3, go-sdk
+  #126). Only a same-origin relative path is stored and followed; an absolute
+  URL, `//host`, `/\host`, a value containing `\` or a control character is
+  dropped (checked at login and again before the redirect) and the callback
+  falls back to `SuccessRedirect` or the 200 JSON summary. The new optional
+  `OidcLoginOptions.ReturnToAllowed func(string) bool` widens the rule for
+  values the default refuses, e.g. an allowlist of the application's other
+  origins. Applications that relied on an absolute `return_to` must set it.
 - In-flight logins started before an upgrade have no digest and are refused;
   the user starts the login again.
 

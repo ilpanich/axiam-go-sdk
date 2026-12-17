@@ -112,3 +112,47 @@ func presentedBinding(r *http.Request, redirectURI string) string {
 	}
 	return c.Value
 }
+
+// ---- return_to (§12.8 rule 3; audit C5) ------------------------------------
+
+// safeReturnTo is the default return_to rule: a same-origin relative path. It
+// starts with a single '/', does not start with "//" or "/\", and contains no
+// '\' and no control character (U+0000-U+001F, U+007F).
+func safeReturnTo(v string) bool {
+	if v == "" || v[0] != '/' {
+		return false
+	}
+	if len(v) > 1 && (v[1] == '/' || v[1] == '\\') {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if c := v[i]; c == '\\' || c < 0x20 || c == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// returnToIfAllowed returns v when the default rule accepts it or, only for a
+// value the default rule refuses, when allow accepts it; otherwise "". A
+// predicate that panics accepts nothing.
+func returnToIfAllowed(v string, allow func(string) bool) (out string) {
+	if v == "" {
+		return ""
+	}
+	if safeReturnTo(v) {
+		return v
+	}
+	if allow == nil {
+		return ""
+	}
+	defer func() {
+		if recover() != nil {
+			out = ""
+		}
+	}()
+	if allow(v) {
+		return v
+	}
+	return ""
+}

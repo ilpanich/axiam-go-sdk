@@ -1162,6 +1162,20 @@ unchanged** (an entry that comes back without it is refused), and a
 multi-instance deployment needs the cookie to reach whichever instance serves
 the callback (it is host-scoped, so any instance behind the same host does).
 
+**`return_to` is a same-origin path only (CONTRACT.md §12.8 rule 3).** The
+`?return_to=` captured at login is honoured only when it starts with a single
+`/`, not `//` or `/\`, and contains no `\` and no control character. It is
+checked when the entry is stored (a refused value is dropped) and again before
+the callback redirects (a stored value that fails is not followed); either way
+the callback falls back to `SuccessRedirect`, then to the 200 JSON summary.
+`https://evil.example/x` therefore never becomes a redirect. To allow other
+origins, set `OidcLoginOptions.ReturnToAllowed`; it is consulted only for a
+value the default rule refuses and honours it only when it returns true:
+
+```go
+opts.ReturnToAllowed = func(v string) bool { return v == "https://app.example/home" }
+```
+
 `access_token`, `refresh_token`, `id_token`, `client_secret` and
 `code_verifier` are all `Sensitive` (§7/§12.5) — including while a
 `code_verifier` sits inside an `AuthorizationRequest` or an `OidcStateStore`

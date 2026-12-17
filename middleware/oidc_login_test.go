@@ -603,3 +603,119 @@ func TestOidcLoginHandler_SetsBindingCookieAndDigest(t *testing.T) {
 		}
 	}
 }
+
+// ---- CONTRACT.md §12.8 rule 3: return_to (C5) -------------------------------
+
+// returnToLogin runs the login route with the given return_to and reports
+// what the entry stored.
+func returnToLogin(t *testing.T, opts OidcLoginOptions, returnTo string) string {
+	t.Helper()
+	store := axiam.NewMemoryOidcStateStore(0)
+	opts.Client, opts.Store, opts.RedirectURI = &fakeOidcLoginClient{}, store, "https://app.test/callback"
+	rec := httptest.NewRecorder()
+	OidcLoginHandler(opts).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login?return_to="+url.QueryEscape(returnTo), nil))
+	if rec.Code != http.StatusFound {
+		t.Fatalf("login status = %d", rec.Code)
+	}
+	entry, ok := store.Consume("state-value")
+	if !ok {
+		t.Fatal("entry not stored")
+	}
+	return entry.ReturnTo
+}
+
+// returnToCallback stores returnTo directly on a bound entry (as a custom
+// store or older glue might have) and runs the callback.
+func returnToCallback(t *testing.T, opts OidcLoginOptions, returnTo string) *httptest.ResponseRecorder {
+	t.Helper()
+	store := axiam.NewMemoryOidcStateStore(0)
+	cookie := saveBound(t, store, axiam.OidcStateEntry{
+		State: "s", Nonce: "n", RedirectURI: "https://app.test/callback", ReturnTo: returnTo,
+	})
+	opts.Client = &fakeOidcLoginClient{tokens: axiam.OidcTokenSet{AccessToken: axiam.Sensitive("tok"), ExpiresIn: 900}}
+	opts.Store, opts.RedirectURI = store, "https://app.test/callback"
+	req := httptest.NewRequest(http.MethodGet, "/callback?state=s&code=c", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	OidcCallbackHandler(opts).ServeHTTP(rec, req)
+	return rec
+}
+
+var refusedReturnTo = []string{
+	"https://evil.example/x",
+	"//evil.example/x",
+	"/\\evil.example",
+	"/a\\b",
+	"/a\rb",
+	"/a\nb",
+	"/a\x00b",
+	"/a\x7fb",
+	"relative/path",
+	"javascript:alert(1)",
+}
+
+func TestOidcLoginHandler_DropsUnsafeReturnTo(t *testing.T) {
+	for _, v := range refusedReturnTo {
+		if got := returnToLogin(t, OidcLoginOptions{}, v); got != "" {
+			t.Errorf("return_to %q stored as %q, want it dropped", v, got)
+		}
+	}
+	if got := returnToLogin(t, OidcLoginOptions{}, "/dashboard?x=1"); got != "/dashboard?x=1" {
+		t.Errorf("safe return_to stored as %q", got)
+	}
+}
+
+func TestOidcCallbackHandler_DoesNotFollowUnsafeStoredReturnTo(t *testing.T) {
+	for _, v := range refusedReturnTo {
+		rec := returnToCallback(t, OidcLoginOptions{}, v)
+		if rec.Code != http.StatusOK || rec.Header().Get("Location") != "" {
+			t.Errorf("return_to %q: status=%d Location=%q, want the default 200 response", v, rec.Code, rec.Header().Get("Location"))
+		}
+		rec = returnToCallback(t, OidcLoginOptions{SuccessRedirect: "/home"}, v)
+		if rec.Header().Get("Location") != "/home" {
+			t.Errorf("return_to %q with SuccessRedirect: Location=%q, want /home", v, rec.Header().Get("Location"))
+		}
+	}
+	rec := returnToCallback(t, OidcLoginOptions{}, "/dashboard?x=1")
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/dashboard?x=1" {
+		t.Errorf("safe return_to: status=%d Location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestOidcReturnToAllowed_WidensOnlyRefusedValues(t *testing.T) {
+	var asked []string
+	allow := func(v string) bool {
+		asked = append(asked, v)
+		return v == "https://app.example/x"
+	}
+	opts := OidcLoginOptions{ReturnToAllowed: allow}
+
+	if got := returnToLogin(t, opts, "https://app.example/x"); got != "https://app.example/x" {
+		t.Errorf("allowed absolute stored as %q", got)
+	}
+	if got := returnToLogin(t, opts, "https://evil.example/x"); got != "" {
+		t.Errorf("unlisted absolute stored as %q", got)
+	}
+	rec := returnToCallback(t, opts, "https://app.example/x")
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "https://app.example/x" {
+		t.Errorf("allowed: status=%d Location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	rec = returnToCallback(t, opts, "https://evil.example/x")
+	if rec.Header().Get("Location") != "" {
+		t.Errorf("unlisted followed: Location=%q", rec.Header().Get("Location"))
+	}
+
+	// The predicate is consulted only for values the default rule refuses.
+	asked = nil
+	returnToLogin(t, opts, "/dashboard")
+	returnToCallback(t, opts, "/dashboard")
+	if len(asked) != 0 {
+		t.Errorf("predicate consulted for a safe path: %v", asked)
+	}
+
+	// A predicate that panics accepts nothing.
+	boom := OidcLoginOptions{ReturnToAllowed: func(string) bool { panic("boom") }}
+	if got := returnToLogin(t, boom, "https://app.example/x"); got != "" {
+		t.Errorf("panicking predicate accepted %q", got)
+	}
+}

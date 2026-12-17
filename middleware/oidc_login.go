@@ -60,7 +60,9 @@ type OidcLoginOptions struct {
 	Scope string
 	// SuccessRedirect is where to send the browser after a successful
 	// login. Falls back to the ReturnTo captured at login time (from the
-	// `?return_to=` query parameter), then to a 200 JSON summary.
+	// `?return_to=` query parameter; honoured only if it is a same-origin
+	// relative path or ReturnToAllowed accepts it), then to a 200 JSON
+	// summary. SuccessRedirect is operator configuration and is not checked.
 	SuccessRedirect string
 	// OnSuccess is called with the validated token set once the exchange
 	// succeeds — the hook where an application establishes its OWN session
@@ -70,6 +72,13 @@ type OidcLoginOptions struct {
 	// other application data captured at login time is available. May be
 	// nil.
 	OnSuccess func(w http.ResponseWriter, r *http.Request, tokens axiam.OidcTokenSet, entry axiam.OidcStateEntry)
+	// ReturnToAllowed optionally widens the default return_to rule (see
+	// safeReturnTo): it is consulted only for a value the default rule
+	// refuses, at login and again before the redirect, and the value is
+	// honoured only when it returns true — for example an allowlist of the
+	// application's other origins. A predicate that panics accepts nothing.
+	// There is no default predicate that accepts absolute URLs.
+	ReturnToAllowed func(string) bool
 	// Logger is a debug-only logger. It never receives token material,
 	// state, nonce, or the PKCE verifier. May be nil (off by default,
 	// matching this package's existing WithLogger convention).
@@ -83,10 +92,10 @@ type OidcLoginOptions struct {
 //
 // An optional `?return_to=` query parameter on the incoming request is
 // captured with the state entry and used as the post-login destination when
-// opts.SuccessRedirect is unset — the caller (this application) owns the
-// destination it names; that URL is never validated here (documented
-// open-redirect responsibility of whoever populates `return_to`, CONTRACT.md
-// §12 T1 judgment call 19).
+// opts.SuccessRedirect is unset, but only when it is a same-origin relative
+// path (CONTRACT.md §12.8 rule 3; see safeReturnTo) or opts.ReturnToAllowed
+// accepts it. A refused value is dropped, exactly as if none had been
+// supplied, and is checked again before the callback redirects.
 //
 // Discovery is fetched through OidcDiscover, so its per-origin cache and
 // single-flight de-duplication apply (§12.3 rule 6) — a busy login route
@@ -124,7 +133,7 @@ func OidcLoginHandler(opts OidcLoginOptions) http.Handler {
 			Nonce:         request.Nonce,
 			CodeVerifier:  request.CodeVerifier,
 			RedirectURI:   opts.RedirectURI,
-			ReturnTo:      r.URL.Query().Get("return_to"),
+			ReturnTo:      returnToIfAllowed(r.URL.Query().Get("return_to"), opts.ReturnToAllowed),
 			BindingDigest: bindingDigest(bindValue),
 		}
 		if err := opts.Store.Save(entry); err != nil {
@@ -221,7 +230,9 @@ func OidcCallbackHandler(opts OidcLoginOptions) http.Handler {
 
 		destination := opts.SuccessRedirect
 		if destination == "" {
-			destination = entry.ReturnTo
+			// Checked again: a caller-supplied store, or an entry written by
+			// older glue, may hold a value this glue would not have stored.
+			destination = returnToIfAllowed(entry.ReturnTo, opts.ReturnToAllowed)
 		}
 		if destination != "" {
 			http.Redirect(w, r, destination, http.StatusFound)
