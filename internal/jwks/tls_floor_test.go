@@ -1,6 +1,6 @@
 package jwks
 
-// CONTRACT.md §6.3 (contract 1.72): the JWKS fetcher refuses a server capped
+// CONTRACT.md §6.3 (contract 1.73): the JWKS fetcher refuses a server capped
 // at TLS 1.2 even when the client it was handed would accept TLS 1.2, and
 // fetches from a TLS 1.3 server.
 

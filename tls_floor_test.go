@@ -1,6 +1,6 @@
 package axiam
 
-// CONTRACT.md §6.3 (contract 1.72) required tests, REST transport: a local
+// CONTRACT.md §6.3 (contract 1.73) required tests, REST transport: a local
 // server capped at TLS 1.2 is refused and a TLS 1.3 server is accepted, with
 // the test CA trusted only through WithCustomCA. The gRPC and AMQP transports
 // have their own copies in their packages; the JWKS fetcher and the

@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contract 1.72: re-vendored `CONTRACT.md`. §12.8 now binds the Go SDK's login glue; no new rule, no
   new operation. The Go SDK's `middleware.OidcLoginHandler` / `OidcCallbackHandler` now conform to
   §12.8 rules 1–4.
-- Contract 1.72 §6.3 (TLS 1.3 minimum): re-vendored `CONTRACT.md` with §6.3 and §34.16. The JWKS
+- Contract 1.73 §6.3 (TLS 1.3 minimum): re-vendored `CONTRACT.md` with §6.3 and §34.17. The JWKS
   fetcher (`NewJWKSVerifier`, OIDC `jwks_uri`) and the revocation-feed poller (`NewRevocationFeed`)
   now refuse TLS 1.2 too: a supplied or default `*http.Transport` below TLS 1.3 is used through a
   clone with the floor raised, never mutated. REST, gRPC and AMQP already set the floor; all five

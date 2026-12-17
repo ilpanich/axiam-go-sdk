@@ -20,7 +20,7 @@ Official Go client SDK for [AXIAM](https://github.com/ilpanich/axiam) — Access
 
 ## Contract conformance
 
-This SDK conforms to **contract 1.72** (1.62's surface, released as 1.1.0, plus the 1.63 clarifications — no session cookie or `X-CSRF-Token` on `/oauth2/*`, and the manifest's refusal of an unknown open-enum value — the 1.64 rule that `DeviceLogin` waits out a `429 rate_limit_exceeded` on a poll, and the 1.65 additions: native sign-in with a provider ID token, §37, and the `idp_hint` input of `OidcBegin` and `OidcPar`, §12.1 and §26.2 rule 8, and the 1.66 rule that a federated sign-in completes through the cookie jar that started it, §12.1 rule 12b, confirmed by test with no API change; the 1.68 rules — §10.1 rules 10–12, §11.2 rule 11 and the §8 signed authorization responses — and the 1.69 rules of §34.13: the logout token is verified by its `kid`, §12.7.3 rule 1, and the AMQP authorization requester offers no unsigned-response opt-out and logs the §8 consumer obligation 4 discard event): CONTRACT.md §1–§13 and §12.7, §14, §15, §17, §19,
+This SDK conforms to **contract 1.73** (1.62's surface, released as 1.1.0, plus the 1.63 clarifications — no session cookie or `X-CSRF-Token` on `/oauth2/*`, and the manifest's refusal of an unknown open-enum value — the 1.64 rule that `DeviceLogin` waits out a `429 rate_limit_exceeded` on a poll, and the 1.65 additions: native sign-in with a provider ID token, §37, and the `idp_hint` input of `OidcBegin` and `OidcPar`, §12.1 and §26.2 rule 8, and the 1.66 rule that a federated sign-in completes through the cookie jar that started it, §12.1 rule 12b, confirmed by test with no API change; the 1.68 rules — §10.1 rules 10–12, §11.2 rule 11 and the §8 signed authorization responses — and the 1.69 rules of §34.13: the logout token is verified by its `kid`, §12.7.3 rule 1, and the AMQP authorization requester offers no unsigned-response opt-out and logs the §8 consumer obligation 4 discard event): CONTRACT.md §1–§13 and §12.7, §14, §15, §17, §19,
 §20, §21, §22, §23, §24, §25, §26, §27, §28, §28.12, §29, §30, §31, §32, §33, §36 and §37, with §32.7
 and §33.2 signed (including §6.1 mTLS), and the §34.2 clarifications with the §34.4 rows
 contract 1.60 assigns it. §35 (certificate revocation lists) is informative and has no SDK
@@ -37,10 +37,10 @@ when written into a different claim without anyone editing it. The §21.3.1 amen
 contract 1.58 (the seventh `mtls_endpoint_aliases` member,
 `backchannel_authentication_endpoint`) is decoded and honoured on an mTLS CIBA call.
 
-**Contract 1.72 §6.3 (TLS 1.3 minimum).** This SDK also conforms to §6.3 (§34.16 clauses a, b
+**Contract 1.73 §6.3 (TLS 1.3 minimum).** This SDK also conforms to §6.3 (§34.17 clauses a, b
 and d): every TLS transport it builds — REST, gRPC, AMQP, JWKS/discovery and §6.1 mTLS — sets
 TLS 1.3 as its minimum, per client and with no opt-out, and the caller-owned transports of
-clause (c) are recorded — see [TLS 1.3 minimum](#tls-13-minimum-63-contract-172). This is a
+clause (c) are recorded — see [TLS 1.3 minimum](#tls-13-minimum-63-contract-173). This is a
 statement about §6.3 alone; the conformance level above is unchanged by it.
 
 **Contract 1.71 §34.15 (ECDSA P-384 and P-521 keys).** This SDK also conforms to §34.15:
@@ -561,7 +561,7 @@ The required tests (`post_quantum_test.go`, `grpc/post_quantum_test.go`,
 `X25519MLKEM768` or only X25519, with a CA generated at test time, and assert the hybrid-only
 outcome against the query — so they hold in any runtime.
 
-### TLS 1.3 minimum (§6.3, contract 1.72)
+### TLS 1.3 minimum (§6.3, contract 1.73)
 
 Every TLS connection this SDK builds sets `tls.Config.MinVersion = tls.VersionTLS13`: the REST
 client (custom CA and §6.1 client certificate included), gRPC credentials from

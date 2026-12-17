@@ -1,6 +1,6 @@
 // Package pqkex holds the SDK's CONTRACT.md §6.2 (contract 1.70) machinery:
 // the base TLS client configuration every transport starts from (which also
-// carries the §6.3 TLS 1.3 floor, contract 1.72), the
+// carries the §6.3 TLS 1.3 floor, contract 1.73), the
 // capability probe behind PostQuantumKexAvailable, and the negotiated-group
 // recorder behind NegotiatedKeyExchangeGroup.
 //
@@ -41,7 +41,7 @@ func NewClientConfig() *tls.Config {
 }
 
 // FlooredHTTPClient returns hc, or a shallow copy of it, whose TLS connections
-// never negotiate below TLS 1.3 (CONTRACT.md §6.3, contract 1.72). It is how
+// never negotiate below TLS 1.3 (CONTRACT.md §6.3, contract 1.73). It is how
 // the JWKS fetcher and the revocation-feed poller apply the floor to an
 // *http.Client they were handed or default to; the caller's client and
 // transport are never mutated.

@@ -1,6 +1,6 @@
 package amqp
 
-// CONTRACT.md §6.3 (contract 1.72) required tests, AMQP transport: the raw
+// CONTRACT.md §6.3 (contract 1.73) required tests, AMQP transport: the raw
 // TLS listener (no broker) records whether the handshake AMQPSDialer starts
 // completes — refused when the server is capped at TLS 1.2, completed at
 // TLS 1.3 — with the test CA trusted only through WithReactorCABundle.
