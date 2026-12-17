@@ -37,6 +37,12 @@ when written into a different claim without anyone editing it. The §21.3.1 amen
 contract 1.58 (the seventh `mtls_endpoint_aliases` member,
 `backchannel_authentication_endpoint`) is decoded and honoured on an mTLS CIBA call.
 
+**Contract 1.72 §6.3 (TLS 1.3 minimum).** This SDK also conforms to §6.3 (§34.16 clauses a, b
+and d): every TLS transport it builds — REST, gRPC, AMQP, JWKS/discovery and §6.1 mTLS — sets
+TLS 1.3 as its minimum, per client and with no opt-out, and the caller-owned transports of
+clause (c) are recorded — see [TLS 1.3 minimum](#tls-13-minimum-63-contract-172). This is a
+statement about §6.3 alone; the conformance level above is unchanged by it.
+
 **Contract 1.71 §34.15 (ECDSA P-384 and P-521 keys).** This SDK also conforms to §34.15:
 `KeyAlgorithm` gains `KeyAlgorithmEcdsaP384` and `KeyAlgorithmEcdsaP521`; it stays an open
 enumeration (a plain string, like `CertificateType` under §27.13), so a `key_algorithm` this SDK
@@ -554,6 +560,35 @@ The required tests (`post_quantum_test.go`, `grpc/post_quantum_test.go`,
 `amqp/post_quantum_test.go`) run against local Go `crypto/tls` servers that accept only
 `X25519MLKEM768` or only X25519, with a CA generated at test time, and assert the hybrid-only
 outcome against the query — so they hold in any runtime.
+
+### TLS 1.3 minimum (§6.3, contract 1.72)
+
+Every TLS connection this SDK builds sets `tls.Config.MinVersion = tls.VersionTLS13`: the REST
+client (custom CA and §6.1 client certificate included), gRPC credentials from
+`axiamgrpc.NewTLSCredentials`, the AMQP connection `amqp.AMQPSDialer` opens, the JWKS fetcher
+(`NewJWKSVerifier` and the OIDC relying-party helpers' discovery `jwks_uri`) and the
+session-revocation feed poller (`NewRevocationFeed`). A peer that offers only TLS 1.2 or older
+fails the handshake with the transport's usual error (`crypto/tls` names the protocol version).
+The floor is set per client on the SDK's own `tls.Config`; `http.DefaultTransport` and other
+process-wide state are never touched. There is no option that lowers it:
+
+- `WithHTTPClient` — the SDK installs its own TLS configuration on a clone of the caller's
+  transport, whatever `MinVersion` the caller set.
+- An `*http.Client` handed to `NewJWKSVerifier` or `NewRevocationFeed` — when its transport is an
+  `*http.Transport` (or nil, meaning the default transport) below TLS 1.3, the SDK uses a clone
+  with the floor raised; the caller's client and configuration are not modified.
+
+**Floor enforced by the caller (§6.3 rule 4).** The SDK does not own the TLS of: a custom
+`http.RoundTripper` (anything but an `*http.Transport`) handed to `NewJWKSVerifier` or
+`NewRevocationFeed`; gRPC `credentials.TransportCredentials` the caller builds and passes to
+`NewGRPCClient`; and the `*amqp091.Channel` a caller hands to `amqp.Consume` or
+`amqp.NewAuthzRequester`, which rides the caller's own connection. Set
+`MinVersion: tls.VersionTLS13` on those yourself.
+
+The required tests (`tls_floor_test.go`, `grpc/tls_floor_test.go`, `amqp/tls_floor_test.go`,
+`internal/jwks/tls_floor_test.go`, `internal/revocation/tls_floor_test.go`) start a local server
+capped at TLS 1.2, which is refused, and a TLS 1.3 server, which is accepted, trusting a CA
+generated at test time through the SDK's custom-CA option.
 
 ### AMQP consumer with HMAC verification (§8)
 

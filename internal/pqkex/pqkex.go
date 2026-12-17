@@ -1,5 +1,6 @@
 // Package pqkex holds the SDK's CONTRACT.md §6.2 (contract 1.70) machinery:
-// the base TLS client configuration every transport starts from, the
+// the base TLS client configuration every transport starts from (which also
+// carries the §6.3 TLS 1.3 floor, contract 1.72), the
 // capability probe behind PostQuantumKexAvailable, and the negotiated-group
 // recorder behind NegotiatedKeyExchangeGroup.
 //
@@ -19,6 +20,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
+	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -36,6 +38,46 @@ const HybridGroup = "X25519MLKEM768"
 // doc for why CurvePreferences is deliberately left nil).
 func NewClientConfig() *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS13}
+}
+
+// FlooredHTTPClient returns hc, or a shallow copy of it, whose TLS connections
+// never negotiate below TLS 1.3 (CONTRACT.md §6.3, contract 1.72). It is how
+// the JWKS fetcher and the revocation-feed poller apply the floor to an
+// *http.Client they were handed or default to; the caller's client and
+// transport are never mutated.
+//
+//   - nil: a new client with nilTimeout, on a clone of http.DefaultTransport
+//     carrying NewClientConfig.
+//   - an *http.Transport (or the default transport, when Transport is nil):
+//     used as is when its MinVersion is already TLS 1.3, otherwise a clone
+//     whose TLS configuration has MinVersion raised to TLS 1.3. There is no
+//     way to lower it.
+//   - any other http.RoundTripper: returned unchanged. Its TLS belongs to the
+//     caller, who enforces the floor (§6.3 rule 4).
+func FlooredHTTPClient(hc *http.Client, nilTimeout time.Duration) *http.Client {
+	if hc == nil {
+		hc = &http.Client{Timeout: nilTimeout}
+	}
+	rt := hc.Transport
+	if rt == nil {
+		rt = http.DefaultTransport
+	}
+	tr, ok := rt.(*http.Transport)
+	if !ok || tr == nil {
+		return hc
+	}
+	if tr.TLSClientConfig != nil && tr.TLSClientConfig.MinVersion >= tls.VersionTLS13 {
+		return hc
+	}
+	tr = tr.Clone()
+	if tr.TLSClientConfig == nil {
+		tr.TLSClientConfig = NewClientConfig()
+	} else {
+		tr.TLSClientConfig.MinVersion = tls.VersionTLS13
+	}
+	out := *hc
+	out.Transport = tr
+	return &out
 }
 
 // GroupName maps a crypto/tls CurveID to its IANA TLS NamedGroup name, the

@@ -1,7 +1,8 @@
-// Package pqkextest provides the local TLS 1.3 test servers CONTRACT.md §6.2's
-// required tests run against: one that accepts only X25519MLKEM768 and one
-// that accepts only X25519, presenting a certificate from a CA minted at test
-// time (nothing is committed — no key material ever lands in the tree).
+// Package pqkextest provides the local TLS test servers CONTRACT.md §6.2's
+// and §6.3's required tests run against: TLS 1.3 servers that accept only
+// X25519MLKEM768 or only X25519, and a TLS 1.2-only server, each presenting a
+// certificate from a CA minted at test time (nothing is committed — no key
+// material ever lands in the tree).
 //
 // It is test support only and is imported solely from _test.go files.
 package pqkextest
@@ -84,6 +85,17 @@ func (p PKI) ServerConfig(group tls.CurveID) *tls.Config {
 		MinVersion:       tls.VersionTLS13,
 		Certificates:     []tls.Certificate{p.ServerCert},
 		CurvePreferences: []tls.CurveID{group},
+	}
+}
+
+// TLS12OnlyServerConfig returns a server configuration capped at TLS 1.2,
+// the peer CONTRACT.md §6.3 rule 5's required test expects every SDK
+// transport to refuse.
+func (p PKI) TLS12OnlyServerConfig() *tls.Config {
+	return &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		MaxVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{p.ServerCert},
 	}
 }
 
