@@ -20,7 +20,7 @@ Official Go client SDK for [AXIAM](https://github.com/ilpanich/axiam) — Access
 
 ## Contract conformance
 
-This SDK conforms to **contract 1.71** (1.62's surface, released as 1.1.0, plus the 1.63 clarifications — no session cookie or `X-CSRF-Token` on `/oauth2/*`, and the manifest's refusal of an unknown open-enum value — the 1.64 rule that `DeviceLogin` waits out a `429 rate_limit_exceeded` on a poll, and the 1.65 additions: native sign-in with a provider ID token, §37, and the `idp_hint` input of `OidcBegin` and `OidcPar`, §12.1 and §26.2 rule 8, and the 1.66 rule that a federated sign-in completes through the cookie jar that started it, §12.1 rule 12b, confirmed by test with no API change; the 1.68 rules — §10.1 rules 10–12, §11.2 rule 11 and the §8 signed authorization responses — and the 1.69 rules of §34.13: the logout token is verified by its `kid`, §12.7.3 rule 1, and the AMQP authorization requester offers no unsigned-response opt-out and logs the §8 consumer obligation 4 discard event): CONTRACT.md §1–§13 and §12.7, §14, §15, §17, §19,
+This SDK conforms to **contract 1.72** (1.62's surface, released as 1.1.0, plus the 1.63 clarifications — no session cookie or `X-CSRF-Token` on `/oauth2/*`, and the manifest's refusal of an unknown open-enum value — the 1.64 rule that `DeviceLogin` waits out a `429 rate_limit_exceeded` on a poll, and the 1.65 additions: native sign-in with a provider ID token, §37, and the `idp_hint` input of `OidcBegin` and `OidcPar`, §12.1 and §26.2 rule 8, and the 1.66 rule that a federated sign-in completes through the cookie jar that started it, §12.1 rule 12b, confirmed by test with no API change; the 1.68 rules — §10.1 rules 10–12, §11.2 rule 11 and the §8 signed authorization responses — and the 1.69 rules of §34.13: the logout token is verified by its `kid`, §12.7.3 rule 1, and the AMQP authorization requester offers no unsigned-response opt-out and logs the §8 consumer obligation 4 discard event): CONTRACT.md §1–§13 and §12.7, §14, §15, §17, §19,
 §20, §21, §22, §23, §24, §25, §26, §27, §28, §28.12, §29, §30, §31, §32, §33, §36 and §37, with §32.7
 and §33.2 signed (including §6.1 mTLS), and the §34.2 clarifications with the §34.4 rows
 contract 1.60 assigns it. §35 (certificate revocation lists) is informative and has no SDK
@@ -1143,6 +1143,42 @@ opts := middleware.OidcLoginOptions{
 }
 mux.Handle("/login", middleware.OidcLoginHandler(opts))
 mux.Handle("/auth/callback", middleware.OidcCallbackHandler(opts))
+```
+
+**The callback is bound to the browser that started the login (CONTRACT.md
+§12.8).** `OidcLoginHandler` draws 32 random bytes per login, sets them as the
+cookie `__Host-axiam_oidc_bind` (`HttpOnly; Secure; SameSite=Lax; Path=/`, no
+`Domain`, `Max-Age` 600) and stores their SHA-256 on the state entry as
+`OidcStateEntry.BindingDigest`. `OidcCallbackHandler` consumes the entry
+first, then refuses with the same `401` it returns for an unknown state — with
+no code exchange and no `OnSuccess` — when the cookie is missing, the entry
+has no digest, or the digests differ; every callback response clears the
+cookie. Serve both routes over HTTPS: on an `http:` `redirect_uri` that is not
+`localhost`, `127.0.0.1` or `[::1]` the browser drops the `__Host-` cookie and
+every callback fails closed; on an `http` loopback `redirect_uri` (local
+development) the glue uses the non-`Secure` name `axiam_oidc_bind` instead.
+**A custom `axiam.OidcStateStore` must persist and return `BindingDigest`
+unchanged** (an entry that comes back without it is refused), and a
+multi-instance deployment needs the cookie to reach whichever instance serves
+the callback (it is host-scoped, so any instance behind the same host does).
+
+The binding cookie lives 600 s by default; if your `OidcStateStore` expires
+entries sooner, set `OidcLoginOptions.BindingMaxAge` to the same TTL (values
+above 600 s are clamped). The login redirect and every callback response are
+sent with `Cache-Control: no-store`.
+
+**`return_to` is a same-origin path only (CONTRACT.md §12.8 rule 3).** The
+`?return_to=` captured at login is honoured only when it starts with a single
+`/`, not `//` or `/\`, and contains no `\` and no control character. It is
+checked when the entry is stored (a refused value is dropped) and again before
+the callback redirects (a stored value that fails is not followed); either way
+the callback falls back to `SuccessRedirect`, then to the 200 JSON summary.
+`https://evil.example/x` therefore never becomes a redirect. To allow other
+origins, set `OidcLoginOptions.ReturnToAllowed`; it is consulted only for a
+value the default rule refuses and honours it only when it returns true:
+
+```go
+opts.ReturnToAllowed = func(v string) bool { return v == "https://app.example/home" }
 ```
 
 `access_token`, `refresh_token`, `id_token`, `client_secret` and

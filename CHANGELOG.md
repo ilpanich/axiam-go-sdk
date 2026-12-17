@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Contract 1.72: re-vendored `CONTRACT.md`. §12.8 now binds the Go SDK's login glue; no new rule, no
+  new operation. The Go SDK's `middleware.OidcLoginHandler` / `OidcCallbackHandler` now conform to
+  §12.8 rules 1–4.
+
+### Security
+
+- `middleware.OidcLoginHandler` / `OidcCallbackHandler` now bind the OIDC
+  callback to the browser that started the login (CONTRACT.md §12.8 rule 1;
+  login CSRF, go-sdk #125). The login route sets the `__Host-axiam_oidc_bind`
+  cookie (`axiam_oidc_bind`, without `Secure`, on an `http` loopback
+  `redirect_uri`) and stores its SHA-256 in the new
+  `OidcStateEntry.BindingDigest`; the callback answers the uniform `401`, with
+  no code exchange and no `OnSuccess`, when the cookie is missing or does not
+  match, and clears the cookie on every response.
+- New optional `OidcLoginOptions.BindingMaxAge time.Duration`: the binding
+  cookie's Max-Age (CONTRACT.md §12.8 rule 1a). Set it to the store's entry TTL;
+  zero keeps the 600 s default and larger values are clamped to 600 s. The login
+  redirect and every callback response now carry `Cache-Control: no-store`, and a
+  panicking `ReturnToAllowed` predicate is logged at debug level (never the
+  value) while still refusing the `return_to`.
+- **Custom `OidcStateStore` implementations must persist and return
+  `OidcStateEntry.BindingDigest`.** A store that drops the field makes every
+  callback fail closed. `MemoryOidcStateStore` needs no change.
+- `OidcLoginHandler` / `OidcCallbackHandler` no longer redirect to an
+  arbitrary `?return_to=` (open redirect, CONTRACT.md §12.8 rule 3, go-sdk
+  #126). Only a same-origin relative path is stored and followed; an absolute
+  URL, `//host`, `/\host`, a value containing `\` or a control character is
+  dropped (checked at login and again before the redirect) and the callback
+  falls back to `SuccessRedirect` or the 200 JSON summary. The new optional
+  `OidcLoginOptions.ReturnToAllowed func(string) bool` widens the rule for
+  values the default refuses, e.g. an allowlist of the application's other
+  origins. Applications that relied on an absolute `return_to` must set it.
+- In-flight logins started before an upgrade have no digest and are refused;
+  the user starts the login again.
+
 ## [1.6.0] - 2026-12-16
 
 ### Changed

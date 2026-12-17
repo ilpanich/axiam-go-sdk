@@ -24,6 +24,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	axiam "github.com/ilpanich/axiam-go-sdk"
 )
@@ -60,7 +61,9 @@ type OidcLoginOptions struct {
 	Scope string
 	// SuccessRedirect is where to send the browser after a successful
 	// login. Falls back to the ReturnTo captured at login time (from the
-	// `?return_to=` query parameter), then to a 200 JSON summary.
+	// `?return_to=` query parameter; honoured only if it is a same-origin
+	// relative path or ReturnToAllowed accepts it), then to a 200 JSON
+	// summary. SuccessRedirect is operator configuration and is not checked.
 	SuccessRedirect string
 	// OnSuccess is called with the validated token set once the exchange
 	// succeeds — the hook where an application establishes its OWN session
@@ -70,6 +73,18 @@ type OidcLoginOptions struct {
 	// other application data captured at login time is available. May be
 	// nil.
 	OnSuccess func(w http.ResponseWriter, r *http.Request, tokens axiam.OidcTokenSet, entry axiam.OidcStateEntry)
+	// ReturnToAllowed optionally widens the default return_to rule (see
+	// safeReturnTo): it is consulted only for a value the default rule
+	// refuses, at login and again before the redirect, and the value is
+	// honoured only when it returns true — for example an allowlist of the
+	// application's other origins. A predicate that panics accepts nothing.
+	// There is no default predicate that accepts absolute URLs.
+	ReturnToAllowed func(string) bool
+	// BindingMaxAge is the binding cookie's Max-Age (CONTRACT.md §12.8 rule
+	// 1a). Set it to the TTL of Store's entries so the cookie does not
+	// outlive the state it is bound to. Zero means the default, 600 s; a
+	// value above 600 s is clamped to 600 s.
+	BindingMaxAge time.Duration
 	// Logger is a debug-only logger. It never receives token material,
 	// state, nonce, or the PKCE verifier. May be nil (off by default,
 	// matching this package's existing WithLogger convention).
@@ -83,10 +98,10 @@ type OidcLoginOptions struct {
 //
 // An optional `?return_to=` query parameter on the incoming request is
 // captured with the state entry and used as the post-login destination when
-// opts.SuccessRedirect is unset — the caller (this application) owns the
-// destination it names; that URL is never validated here (documented
-// open-redirect responsibility of whoever populates `return_to`, CONTRACT.md
-// §12 T1 judgment call 19).
+// opts.SuccessRedirect is unset, but only when it is a same-origin relative
+// path (CONTRACT.md §12.8 rule 3; see safeReturnTo) or opts.ReturnToAllowed
+// accepts it. A refused value is dropped, exactly as if none had been
+// supplied, and is checked again before the callback redirects.
 //
 // Discovery is fetched through OidcDiscover, so its per-origin cache and
 // single-flight de-duplication apply (§12.3 rule 6) — a busy login route
@@ -110,18 +125,33 @@ func OidcLoginHandler(opts OidcLoginOptions) http.Handler {
 			return
 		}
 
+		// Browser binding (§12.8 rule 1a): a fresh value per login, never a
+		// cookie the request presents; the entry keeps only its SHA-256.
+		bindValue, err := newBindingValue()
+		if err != nil {
+			logOidcDebug(opts.Logger, "oidc binding value generation failed")
+			writeOidcError(w, opts.Logger, http.StatusServiceUnavailable, "oidc_unavailable", "could not start the OIDC login flow")
+			return
+		}
+
 		entry := axiam.OidcStateEntry{
-			State:        request.State,
-			Nonce:        request.Nonce,
-			CodeVerifier: request.CodeVerifier,
-			RedirectURI:  opts.RedirectURI,
-			ReturnTo:     r.URL.Query().Get("return_to"),
+			State:         request.State,
+			Nonce:         request.Nonce,
+			CodeVerifier:  request.CodeVerifier,
+			RedirectURI:   opts.RedirectURI,
+			ReturnTo:      returnToIfAllowed(opts.Logger, r.URL.Query().Get("return_to"), opts.ReturnToAllowed),
+			BindingDigest: bindingDigest(bindValue),
 		}
 		if err := opts.Store.Save(entry); err != nil {
 			logOidcDebug(opts.Logger, "oidc state store save failed", "reason", err.Error())
 			writeOidcError(w, opts.Logger, http.StatusServiceUnavailable, "oidc_unavailable", "could not persist login state")
 			return
 		}
+
+		// The response carries the binding Set-Cookie and the state-bearing
+		// authorize URL: no cache may keep it.
+		w.Header().Set("Cache-Control", "no-store")
+		setBindingCookie(w, opts.RedirectURI, bindValue, opts.BindingMaxAge)
 
 		http.Redirect(w, r, request.URL, http.StatusFound)
 	})
@@ -141,6 +171,12 @@ func OidcLoginHandler(opts OidcLoginOptions) http.Handler {
 func OidcCallbackHandler(opts OidcLoginOptions) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
+
+		// Every callback response (redirect, JSON, error) is uncacheable.
+		w.Header().Set("Cache-Control", "no-store")
+
+		// §12.8 rule 1d: every callback response clears the binding cookie.
+		clearBindingCookie(w, opts.RedirectURI)
 
 		if idpErr := query.Get("error"); idpErr != "" {
 			message := idpErr
@@ -165,7 +201,17 @@ func OidcCallbackHandler(opts OidcLoginOptions) http.Handler {
 		entry, ok := opts.Store.Consume(state)
 		if !ok {
 			logOidcDebug(opts.Logger, "no stored login state for the callback state")
-			writeOidcError(w, opts.Logger, http.StatusUnauthorized, "authentication_failed", "unknown, expired, or already-used login state")
+			writeOidcError(w, opts.Logger, http.StatusUnauthorized, "authentication_failed", errOidcStateRefused)
+			return
+		}
+
+		// Browser binding (§12.8 rule 1c): the entry is already consumed, so
+		// the state stays single-use whatever happens next. A missing
+		// cookie, a digest-less entry or a different digest is the SAME
+		// uniform 401 — before any code exchange and before OnSuccess.
+		if !bindingMatches(entry, presentedBinding(r, opts.RedirectURI)) {
+			logOidcDebug(opts.Logger, "oidc callback refused: binding cookie missing or mismatched")
+			writeOidcError(w, opts.Logger, http.StatusUnauthorized, "authentication_failed", errOidcStateRefused)
 			return
 		}
 
@@ -196,7 +242,9 @@ func OidcCallbackHandler(opts OidcLoginOptions) http.Handler {
 
 		destination := opts.SuccessRedirect
 		if destination == "" {
-			destination = entry.ReturnTo
+			// Checked again: a caller-supplied store, or an entry written by
+			// older glue, may hold a value this glue would not have stored.
+			destination = returnToIfAllowed(opts.Logger, entry.ReturnTo, opts.ReturnToAllowed)
 		}
 		if destination != "" {
 			http.Redirect(w, r, destination, http.StatusFound)
@@ -212,6 +260,11 @@ func OidcCallbackHandler(opts OidcLoginOptions) http.Handler {
 		_ = json.NewEncoder(w).Encode(body)
 	})
 }
+
+// errOidcStateRefused is the one message of the uniform 401 for an unknown,
+// expired or already-used state and for a failed browser binding, so the
+// refusal does not say which check failed (§12.8 rule 1c).
+const errOidcStateRefused = "unknown, expired, or already-used login state"
 
 // writeOidcError writes the standardized JSON error body (matching
 // nethttp.go's errorBody/writeError shape) for an OIDC login-glue failure.
