@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `middleware.OidcLoginHandler` / `OidcCallbackHandler` now bind the OIDC
+  callback to the browser that started the login (CONTRACT.md §12.8 rule 1;
+  login CSRF, go-sdk #125). The login route sets the `__Host-axiam_oidc_bind`
+  cookie (`axiam_oidc_bind`, without `Secure`, on an `http` loopback
+  `redirect_uri`) and stores its SHA-256 in the new
+  `OidcStateEntry.BindingDigest`; the callback answers the uniform `401`, with
+  no code exchange and no `OnSuccess`, when the cookie is missing or does not
+  match, and clears the cookie on every response.
+- **Custom `OidcStateStore` implementations must persist and return
+  `OidcStateEntry.BindingDigest`.** A store that drops the field makes every
+  callback fail closed. `MemoryOidcStateStore` needs no change.
+- In-flight logins started before an upgrade have no digest and are refused;
+  the user starts the login again.
+
 ## [1.6.0] - 2026-12-16
 
 ### Changed

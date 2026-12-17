@@ -110,18 +110,30 @@ func OidcLoginHandler(opts OidcLoginOptions) http.Handler {
 			return
 		}
 
+		// Browser binding (§12.8 rule 1a): a fresh value per login, never a
+		// cookie the request presents; the entry keeps only its SHA-256.
+		bindValue, err := newBindingValue()
+		if err != nil {
+			logOidcDebug(opts.Logger, "oidc binding value generation failed")
+			writeOidcError(w, opts.Logger, http.StatusServiceUnavailable, "oidc_unavailable", "could not start the OIDC login flow")
+			return
+		}
+
 		entry := axiam.OidcStateEntry{
-			State:        request.State,
-			Nonce:        request.Nonce,
-			CodeVerifier: request.CodeVerifier,
-			RedirectURI:  opts.RedirectURI,
-			ReturnTo:     r.URL.Query().Get("return_to"),
+			State:         request.State,
+			Nonce:         request.Nonce,
+			CodeVerifier:  request.CodeVerifier,
+			RedirectURI:   opts.RedirectURI,
+			ReturnTo:      r.URL.Query().Get("return_to"),
+			BindingDigest: bindingDigest(bindValue),
 		}
 		if err := opts.Store.Save(entry); err != nil {
 			logOidcDebug(opts.Logger, "oidc state store save failed", "reason", err.Error())
 			writeOidcError(w, opts.Logger, http.StatusServiceUnavailable, "oidc_unavailable", "could not persist login state")
 			return
 		}
+
+		setBindingCookie(w, opts.RedirectURI, bindValue)
 
 		http.Redirect(w, r, request.URL, http.StatusFound)
 	})
@@ -141,6 +153,9 @@ func OidcLoginHandler(opts OidcLoginOptions) http.Handler {
 func OidcCallbackHandler(opts OidcLoginOptions) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
+
+		// §12.8 rule 1d: every callback response clears the binding cookie.
+		clearBindingCookie(w, opts.RedirectURI)
 
 		if idpErr := query.Get("error"); idpErr != "" {
 			message := idpErr
@@ -165,7 +180,17 @@ func OidcCallbackHandler(opts OidcLoginOptions) http.Handler {
 		entry, ok := opts.Store.Consume(state)
 		if !ok {
 			logOidcDebug(opts.Logger, "no stored login state for the callback state")
-			writeOidcError(w, opts.Logger, http.StatusUnauthorized, "authentication_failed", "unknown, expired, or already-used login state")
+			writeOidcError(w, opts.Logger, http.StatusUnauthorized, "authentication_failed", errOidcStateRefused)
+			return
+		}
+
+		// Browser binding (§12.8 rule 1c): the entry is already consumed, so
+		// the state stays single-use whatever happens next. A missing
+		// cookie, a digest-less entry or a different digest is the SAME
+		// uniform 401 — before any code exchange and before OnSuccess.
+		if !bindingMatches(entry, presentedBinding(r, opts.RedirectURI)) {
+			logOidcDebug(opts.Logger, "oidc callback refused: binding cookie missing or mismatched")
+			writeOidcError(w, opts.Logger, http.StatusUnauthorized, "authentication_failed", errOidcStateRefused)
 			return
 		}
 
@@ -212,6 +237,11 @@ func OidcCallbackHandler(opts OidcLoginOptions) http.Handler {
 		_ = json.NewEncoder(w).Encode(body)
 	})
 }
+
+// errOidcStateRefused is the one message of the uniform 401 for an unknown,
+// expired or already-used state and for a failed browser binding, so the
+// refusal does not say which check failed (§12.8 rule 1c).
+const errOidcStateRefused = "unknown, expired, or already-used login state"
 
 // writeOidcError writes the standardized JSON error body (matching
 // nethttp.go's errorBody/writeError shape) for an OIDC login-glue failure.

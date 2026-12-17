@@ -38,6 +38,13 @@ type OidcStateEntry struct {
 	// ReturnTo is optional application-owned data, e.g. the page the user
 	// was heading to before login.
 	ReturnTo string
+	// BindingDigest is the lower-case hex SHA-256 of the browser-binding
+	// cookie value the login route set (CONTRACT.md §12.8 rule 1a). The
+	// callback refuses (uniform 401) any entry whose digest is empty or
+	// does not match the cookie the callback request presents, so a custom
+	// OidcStateStore MUST persist and return this field unchanged: a store
+	// that drops it makes every callback fail closed.
+	BindingDigest string
 }
 
 // OidcStateStore is an OPTIONAL server-side store for in-flight OidcBegin

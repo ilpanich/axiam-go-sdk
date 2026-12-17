@@ -1145,6 +1145,23 @@ mux.Handle("/login", middleware.OidcLoginHandler(opts))
 mux.Handle("/auth/callback", middleware.OidcCallbackHandler(opts))
 ```
 
+**The callback is bound to the browser that started the login (CONTRACT.md
+§12.8).** `OidcLoginHandler` draws 32 random bytes per login, sets them as the
+cookie `__Host-axiam_oidc_bind` (`HttpOnly; Secure; SameSite=Lax; Path=/`, no
+`Domain`, `Max-Age` 600) and stores their SHA-256 on the state entry as
+`OidcStateEntry.BindingDigest`. `OidcCallbackHandler` consumes the entry
+first, then refuses with the same `401` it returns for an unknown state — with
+no code exchange and no `OnSuccess` — when the cookie is missing, the entry
+has no digest, or the digests differ; every callback response clears the
+cookie. Serve both routes over HTTPS: on an `http:` `redirect_uri` that is not
+`localhost`, `127.0.0.1` or `[::1]` the browser drops the `__Host-` cookie and
+every callback fails closed; on an `http` loopback `redirect_uri` (local
+development) the glue uses the non-`Secure` name `axiam_oidc_bind` instead.
+**A custom `axiam.OidcStateStore` must persist and return `BindingDigest`
+unchanged** (an entry that comes back without it is refused), and a
+multi-instance deployment needs the cookie to reach whichever instance serves
+the callback (it is host-scoped, so any instance behind the same host does).
+
 `access_token`, `refresh_token`, `id_token`, `client_secret` and
 `code_verifier` are all `Sensitive` (§7/§12.5) — including while a
 `code_verifier` sits inside an `AuthorizationRequest` or an `OidcStateStore`

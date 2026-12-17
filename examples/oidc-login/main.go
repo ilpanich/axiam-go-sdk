@@ -11,6 +11,14 @@
 // §12.4), and either redirects to the destination captured at login time or
 // replies with a token-free JSON summary.
 //
+// The login route also sets the browser-binding cookie
+// (__Host-axiam_oidc_bind; axiam_oidc_bind on the http loopback redirect URI
+// used by default here) and stores its SHA-256 on the state entry
+// (OidcStateEntry.BindingDigest); the callback refuses, with the same 401 as
+// an unknown state, any request that does not carry it (CONTRACT.md §12.8).
+// A shared OidcStateStore replacing the in-memory one must persist
+// BindingDigest.
+//
 // The caller — this example — owns all login state: the SDK's core §12
 // operations (OidcBegin/OidcExchange) never store state/nonce/code_verifier
 // themselves; MemoryOidcStateStore is what lets the two separate HTTP
