@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Contract 1.72: re-vendored `CONTRACT.md`. §12.8 now binds the Go SDK's login glue; no new rule, no
+  new operation. The Go SDK's `middleware.OidcLoginHandler` / `OidcCallbackHandler` now conform to
+  §12.8 rules 1–4.
+
 ### Security
 
 - `middleware.OidcLoginHandler` / `OidcCallbackHandler` now bind the OIDC
