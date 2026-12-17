@@ -11,6 +11,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -93,8 +94,23 @@ func bindingCookie(redirectURI, value string, maxAge int) *http.Cookie {
 	}
 }
 
-func setBindingCookie(w http.ResponseWriter, redirectURI, value string) {
-	http.SetCookie(w, bindingCookie(redirectURI, value, oidcBindCookieMaxAge))
+// bindingMaxAgeSeconds maps the integrator's BindingMaxAge to the cookie's
+// Max-Age in seconds: zero (or negative) is the 600 s default, anything above
+// the store's maximum TTL is clamped to it, and a sub-second value rounds up
+// to one second.
+func bindingMaxAgeSeconds(d time.Duration) int {
+	if d <= 0 || d > axiam.OidcStateTTL {
+		return oidcBindCookieMaxAge
+	}
+	secs := int((d + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	return secs
+}
+
+func setBindingCookie(w http.ResponseWriter, redirectURI, value string, maxAge time.Duration) {
+	http.SetCookie(w, bindingCookie(redirectURI, value, bindingMaxAgeSeconds(maxAge)))
 }
 
 // clearBindingCookie emits the clearing Set-Cookie (same name, Path and
@@ -135,8 +151,9 @@ func safeReturnTo(v string) bool {
 
 // returnToIfAllowed returns v when the default rule accepts it or, only for a
 // value the default rule refuses, when allow accepts it; otherwise "". A
-// predicate that panics accepts nothing.
-func returnToIfAllowed(v string, allow func(string) bool) (out string) {
+// predicate that panics accepts nothing (and is logged at debug level without
+// the value).
+func returnToIfAllowed(logger *slog.Logger, v string, allow func(string) bool) (out string) {
 	if v == "" {
 		return ""
 	}
@@ -148,6 +165,7 @@ func returnToIfAllowed(v string, allow func(string) bool) (out string) {
 	}
 	defer func() {
 		if recover() != nil {
+			logOidcDebug(logger, "oidc return_to predicate panicked; return_to refused")
 			out = ""
 		}
 	}()

@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	axiam "github.com/ilpanich/axiam-go-sdk"
 )
@@ -717,5 +719,73 @@ func TestOidcReturnToAllowed_WidensOnlyRefusedValues(t *testing.T) {
 	boom := OidcLoginOptions{ReturnToAllowed: func(string) bool { panic("boom") }}
 	if got := returnToLogin(t, boom, "https://app.example/x"); got != "" {
 		t.Errorf("panicking predicate accepted %q", got)
+	}
+}
+
+// ---- review follow-ups: Max-Age, Cache-Control, predicate panic log ---------
+
+func TestOidcLoginHandler_BindingMaxAgeAndNoStore(t *testing.T) {
+	cases := []struct {
+		name string
+		in   time.Duration
+		want int
+	}{
+		{"zero is default", 0, 600},
+		{"shorter store ttl", 60 * time.Second, 60},
+		{"above 600 clamps", 3600 * time.Second, 600},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := OidcLoginHandler(OidcLoginOptions{
+				Client: &fakeOidcLoginClient{}, Store: axiam.NewMemoryOidcStateStore(0),
+				RedirectURI: "https://app.test/callback", BindingMaxAge: tc.in,
+			})
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login", nil))
+			var got *http.Cookie
+			for _, c := range rec.Result().Cookies() {
+				if c.Name == "__Host-axiam_oidc_bind" {
+					got = c
+				}
+			}
+			if got == nil || got.MaxAge != tc.want {
+				t.Fatalf("cookie = %+v, want Max-Age %d", got, tc.want)
+			}
+			if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+				t.Fatalf("login Cache-Control = %q, want no-store", cc)
+			}
+		})
+	}
+}
+
+func TestOidcCallbackHandler_AlwaysNoStore(t *testing.T) {
+	h := newBindingHarness("https://app.test/callback")
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"refused": h.callback(nil),
+		"bad": func() *httptest.ResponseRecorder {
+			rec := httptest.NewRecorder()
+			h.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/callback", nil))
+			return rec
+		}(),
+	} {
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("%s: Cache-Control = %q, want no-store", name, cc)
+		}
+	}
+	rec := returnToCallback(t, OidcLoginOptions{}, "/dashboard")
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("success redirect: Cache-Control = %q, want no-store", cc)
+	}
+}
+
+func TestOidcReturnTo_PredicatePanicIsLoggedWithoutValue(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	got := returnToIfAllowed(logger, "https://secret.example/x", func(string) bool { panic("boom") })
+	if got != "" {
+		t.Fatalf("panicking predicate accepted %q", got)
+	}
+	if !strings.Contains(buf.String(), "predicate panicked") || strings.Contains(buf.String(), "secret.example") {
+		t.Fatalf("log = %q", buf.String())
 	}
 }

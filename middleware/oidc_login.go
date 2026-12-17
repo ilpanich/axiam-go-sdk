@@ -24,6 +24,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	axiam "github.com/ilpanich/axiam-go-sdk"
 )
@@ -79,6 +80,11 @@ type OidcLoginOptions struct {
 	// application's other origins. A predicate that panics accepts nothing.
 	// There is no default predicate that accepts absolute URLs.
 	ReturnToAllowed func(string) bool
+	// BindingMaxAge is the binding cookie's Max-Age (CONTRACT.md §12.8 rule
+	// 1a). Set it to the TTL of Store's entries so the cookie does not
+	// outlive the state it is bound to. Zero means the default, 600 s; a
+	// value above 600 s is clamped to 600 s.
+	BindingMaxAge time.Duration
 	// Logger is a debug-only logger. It never receives token material,
 	// state, nonce, or the PKCE verifier. May be nil (off by default,
 	// matching this package's existing WithLogger convention).
@@ -133,7 +139,7 @@ func OidcLoginHandler(opts OidcLoginOptions) http.Handler {
 			Nonce:         request.Nonce,
 			CodeVerifier:  request.CodeVerifier,
 			RedirectURI:   opts.RedirectURI,
-			ReturnTo:      returnToIfAllowed(r.URL.Query().Get("return_to"), opts.ReturnToAllowed),
+			ReturnTo:      returnToIfAllowed(opts.Logger, r.URL.Query().Get("return_to"), opts.ReturnToAllowed),
 			BindingDigest: bindingDigest(bindValue),
 		}
 		if err := opts.Store.Save(entry); err != nil {
@@ -142,7 +148,10 @@ func OidcLoginHandler(opts OidcLoginOptions) http.Handler {
 			return
 		}
 
-		setBindingCookie(w, opts.RedirectURI, bindValue)
+		// The response carries the binding Set-Cookie and the state-bearing
+		// authorize URL: no cache may keep it.
+		w.Header().Set("Cache-Control", "no-store")
+		setBindingCookie(w, opts.RedirectURI, bindValue, opts.BindingMaxAge)
 
 		http.Redirect(w, r, request.URL, http.StatusFound)
 	})
@@ -162,6 +171,9 @@ func OidcLoginHandler(opts OidcLoginOptions) http.Handler {
 func OidcCallbackHandler(opts OidcLoginOptions) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
+
+		// Every callback response (redirect, JSON, error) is uncacheable.
+		w.Header().Set("Cache-Control", "no-store")
 
 		// §12.8 rule 1d: every callback response clears the binding cookie.
 		clearBindingCookie(w, opts.RedirectURI)
@@ -232,7 +244,7 @@ func OidcCallbackHandler(opts OidcLoginOptions) http.Handler {
 		if destination == "" {
 			// Checked again: a caller-supplied store, or an entry written by
 			// older glue, may hold a value this glue would not have stored.
-			destination = returnToIfAllowed(entry.ReturnTo, opts.ReturnToAllowed)
+			destination = returnToIfAllowed(opts.Logger, entry.ReturnTo, opts.ReturnToAllowed)
 		}
 		if destination != "" {
 			http.Redirect(w, r, destination, http.StatusFound)

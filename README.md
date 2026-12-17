@@ -1162,6 +1162,11 @@ unchanged** (an entry that comes back without it is refused), and a
 multi-instance deployment needs the cookie to reach whichever instance serves
 the callback (it is host-scoped, so any instance behind the same host does).
 
+The binding cookie lives 600 s by default; if your `OidcStateStore` expires
+entries sooner, set `OidcLoginOptions.BindingMaxAge` to the same TTL (values
+above 600 s are clamped). The login redirect and every callback response are
+sent with `Cache-Control: no-store`.
+
 **`return_to` is a same-origin path only (CONTRACT.md §12.8 rule 3).** The
 `?return_to=` captured at login is honoured only when it starts with a single
 `/`, not `//` or `/\`, and contains no `\` and no control character. It is

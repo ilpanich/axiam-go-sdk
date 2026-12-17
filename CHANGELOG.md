@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `OidcStateEntry.BindingDigest`; the callback answers the uniform `401`, with
   no code exchange and no `OnSuccess`, when the cookie is missing or does not
   match, and clears the cookie on every response.
+- New optional `OidcLoginOptions.BindingMaxAge time.Duration`: the binding
+  cookie's Max-Age (CONTRACT.md §12.8 rule 1a). Set it to the store's entry TTL;
+  zero keeps the 600 s default and larger values are clamped to 600 s. The login
+  redirect and every callback response now carry `Cache-Control: no-store`, and a
+  panicking `ReturnToAllowed` predicate is logged at debug level (never the
+  value) while still refusing the `return_to`.
 - **Custom `OidcStateStore` implementations must persist and return
   `OidcStateEntry.BindingDigest`.** A store that drops the field makes every
   callback fail closed. `MemoryOidcStateStore` needs no change.
