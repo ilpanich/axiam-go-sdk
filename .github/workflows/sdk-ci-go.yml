@@ -61,8 +61,10 @@ jobs:
       - name: Dependency vulnerability scan (CI-03)
         if: matrix.go == '1.26.12'
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
-          "$(go env GOPATH)/bin/govulncheck" ./...
+          # Built from tools/govulncheck, whose go.mod/go.sum pin the tool and
+          # every dependency; -mod=readonly fails on any drift from the lock file.
+          (cd tools/govulncheck && go build -mod=readonly -o "$RUNNER_TEMP/govulncheck" golang.org/x/vuln/cmd/govulncheck)
+          "$RUNNER_TEMP/govulncheck" ./...
 
       - name: Build examples (SC#1)
         run: go build ./examples/...
