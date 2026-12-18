@@ -2,9 +2,11 @@ package pqkex
 
 import (
 	"crypto/tls"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func godebugOptsOut() bool {
@@ -95,3 +97,47 @@ func TestRecorderChainsPreviousCallback(t *testing.T) {
 		t.Fatalf("called=%v last=%q", called, rec.Last())
 	}
 }
+
+// CONTRACT.md §6.3: FlooredHTTPClient raises, never lowers, and never mutates
+// what it was given.
+func TestFlooredHTTPClient(t *testing.T) {
+	minOf := func(hc *http.Client) uint16 {
+		tr, ok := hc.Transport.(*http.Transport)
+		if !ok || tr.TLSClientConfig == nil {
+			t.Fatalf("no *http.Transport TLS config on %#v", hc.Transport)
+		}
+		return tr.TLSClientConfig.MinVersion
+	}
+
+	if hc := FlooredHTTPClient(nil, 7*time.Second); minOf(hc) != tls.VersionTLS13 || hc.Timeout != 7*time.Second {
+		t.Fatalf("nil client: MinVersion %x, Timeout %v", minOf(hc), hc.Timeout)
+	}
+	if hc := FlooredHTTPClient(&http.Client{}, 0); minOf(hc) != tls.VersionTLS13 {
+		t.Fatal("default transport not floored")
+	}
+
+	callerTLS := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: "x"}
+	callerTr := &http.Transport{TLSClientConfig: callerTLS}
+	caller := &http.Client{Transport: callerTr}
+	got := FlooredHTTPClient(caller, 0)
+	if got == caller || minOf(got) != tls.VersionTLS13 || got.Transport.(*http.Transport).TLSClientConfig.ServerName != "x" {
+		t.Fatal("caller transport not floored on a copy that keeps its settings")
+	}
+	if caller.Transport != callerTr || callerTLS.MinVersion != tls.VersionTLS12 {
+		t.Fatal("caller's client or TLS configuration was modified")
+	}
+
+	floored := &http.Client{Transport: &http.Transport{TLSClientConfig: NewClientConfig()}}
+	if FlooredHTTPClient(floored, 0) != floored {
+		t.Fatal("an already-floored client was copied")
+	}
+
+	custom := &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) { return nil, nil })}
+	if FlooredHTTPClient(custom, 0) != custom {
+		t.Fatal("a caller-owned RoundTripper was replaced")
+	}
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

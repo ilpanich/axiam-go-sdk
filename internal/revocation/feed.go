@@ -43,6 +43,8 @@ import (
 	"net/url"
 	"sync"
 	"time"
+
+	"github.com/ilpanich/axiam-go-sdk/internal/pqkex"
 )
 
 // FeedPath is the published feed's path, appended to a deployment's base URL.
@@ -128,7 +130,8 @@ type Feed struct {
 }
 
 // NewFeed polls {baseURL}/oauth2/revocations on the default interval, through
-// hc (nil means http.DefaultClient).
+// hc (nil means a client on the default transport). TLS never negotiates below
+// 1.3 (CONTRACT.md §6.3).
 //
 // A deployment that does not publish the feed is not an error here — that is
 // discovered on the first poll, and behaves as no feed at all from then on.
@@ -142,9 +145,8 @@ func NewFeed(hc *http.Client, baseURL string) (*Feed, error) {
 	feed.Path = FeedPath
 	feed.RawQuery = ""
 	feed.Fragment = ""
-	if hc == nil {
-		hc = http.DefaultClient
-	}
+	// CONTRACT.md §6.3: never below TLS 1.3, whichever client was supplied.
+	hc = pqkex.FlooredHTTPClient(hc, 0)
 	return &Feed{httpClient: hc, feedURL: feed.String(), pollInterval: DefaultPollInterval}, nil
 }
 

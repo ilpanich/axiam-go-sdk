@@ -17,6 +17,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
 
+	"github.com/ilpanich/axiam-go-sdk/internal/pqkex"
 	"github.com/ilpanich/axiam-go-sdk/internal/revocation"
 )
 
@@ -145,16 +146,17 @@ func NewVerifier(ctx context.Context, baseURL string, hc *http.Client) (*Verifie
 // Every fetch goes out on hc — the SDK's CA, client certificate and timeout
 // (C163-16); a nil hc means a default client with a 10 s timeout. Every fetch
 // is also bounded by its own 10 s timeout, whatever hc's, on a context no
-// caller can cancel. A TTL-driven refresh runs at most once per 60 s window,
+// caller can cancel. TLS never negotiates below 1.3: hc's *http.Transport is
+// used through a clone with that floor when it does not already carry it
+// (CONTRACT.md §6.3). A TTL-driven refresh runs at most once per 60 s window,
 // whatever max-age the server advertises.
 func NewVerifierForURL(_ context.Context, jwksURL string, hc *http.Client) (*Verifier, error) {
 	u, err := url.Parse(jwksURL)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		return nil, fmt.Errorf("jwks: invalid JWKS URL %q", jwksURL)
 	}
-	if hc == nil {
-		hc = &http.Client{Timeout: defaultFetchTimeout}
-	}
+	// CONTRACT.md §6.3: never below TLS 1.3, whichever client was supplied.
+	hc = pqkex.FlooredHTTPClient(hc, defaultFetchTimeout)
 	return &Verifier{hc: hc, jwksURL: jwksURL, now: time.Now, fetchTimeout: defaultFetchTimeout}, nil
 }
 

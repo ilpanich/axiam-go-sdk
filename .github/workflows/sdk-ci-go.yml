@@ -61,7 +61,7 @@ jobs:
       - name: Dependency vulnerability scan (CI-03)
         if: matrix.go == '1.26.12'
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           "$(go env GOPATH)/bin/govulncheck" ./...
 
       - name: Build examples (SC#1)
@@ -119,7 +119,7 @@ jobs:
 
       - name: Build the Rust server half
         working-directory: axiam
-        run: cargo build -p axiam-opaque --example interop
+        run: cargo build --locked -p axiam-opaque --example interop
 
       - name: Interop
         env:
