@@ -829,74 +829,8 @@ func (c *Client) Revoke(ctx context.Context, params RevokeParams) error {
 // Returns *AuthError, client-side with no wire call, when tenant or org
 // context cannot be resolved.
 func (c *Client) SsoStart(ctx context.Context, params SsoStartParams) (SsoStartResult, error) {
-	tenantID := params.TenantID
-	tenantSlug := params.TenantSlug
-	if tenantID == "" && tenantSlug == "" {
-		tenantSlug = c.tenantSlug
-	}
-
-	orgID := params.OrgID
-	orgSlug := params.OrgSlug
-	if orgID == "" && orgSlug == "" {
-		if c.org.id != nil {
-			orgID = c.org.id.String()
-		} else if c.org.slug != "" {
-			orgSlug = c.org.slug
-		} else if resolved, ok := c.resolvedOrgID(); ok {
-			orgID = resolved.String()
-		}
-	}
-
-	if tenantID == "" && tenantSlug == "" {
-		return SsoStartResult{}, &AuthError{Message: "SsoStart requires tenant context: pass TenantID or TenantSlug, or construct the Client with one (CONTRACT.md §5.1)"}
-	}
-	if orgID == "" && orgSlug == "" {
-		return SsoStartResult{}, &AuthError{Message: "SsoStart requires organization context: pass OrgID or OrgSlug, or construct the Client with WithOrgID/WithOrgSlug (CONTRACT.md §5.1)"}
-	}
-
-	body := map[string]string{
-		"federation_config_id": params.FederationConfigID,
-		"redirect_uri":         params.RedirectURI,
-	}
-	if tenantID != "" {
-		body["tenant_id"] = tenantID
-	} else {
-		body["tenant_slug"] = tenantSlug
-	}
-	if orgID != "" {
-		body["org_id"] = orgID
-	} else {
-		body["org_slug"] = orgSlug
-	}
-
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return SsoStartResult{}, &NetworkError{Message: fmt.Sprintf("failed to encode ssoStart request: %v", err)}
-	}
-
-	req, err := c.newRequest(ctx, http.MethodPost, ssoStartPath, bytes.NewReader(payload))
-	if err != nil {
-		return SsoStartResult{}, err
-	}
-
-	resp, err := c.doRequest(req)
-	if err != nil {
-		return SsoStartResult{}, err
-	}
-	defer resp.Body.Close()
-
-	// §12 port addendum item 12: the federation error body shape is
-	// undocumented — fall through to the generic §2 status mapping, never
-	// attempt to parse an OAuth2ErrorResponse here.
-	if resp.StatusCode != http.StatusOK {
-		return SsoStartResult{}, mapErrorResponse(resp)
-	}
-
-	var wire oidcStartResponseWire
-	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
-		return SsoStartResult{}, deserErr(err)
-	}
-	return SsoStartResult{AuthorizeURL: wire.AuthorizeURL, State: wire.State, ExpiresInSecs: wire.ExpiresInSecs}, nil
+	return c.startFederation(ctx, "SsoStart", ssoStartPath, params.FederationConfigID, params.RedirectURI,
+		federationWorkspace{TenantID: params.TenantID, TenantSlug: params.TenantSlug, OrgID: params.OrgID, OrgSlug: params.OrgSlug})
 }
 
 // ---------------------------------------------------------------------------
@@ -918,49 +852,12 @@ func (c *Client) SsoStart(ctx context.Context, params SsoStartParams) (SsoStartR
 // §12.4 does not apply here — no ID token ever reaches the SDK on the
 // federation path.
 func (c *Client) SsoComplete(ctx context.Context, params SsoCompleteParams) (SsoCompleteResult, error) {
-	body := map[string]string{"state": params.State, "code": params.Code}
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return SsoCompleteResult{}, &NetworkError{Message: fmt.Sprintf("failed to encode ssoComplete request: %v", err)}
-	}
-
-	req, err := c.newRequest(ctx, http.MethodPost, ssoCompletePath, bytes.NewReader(payload))
-	if err != nil {
-		return SsoCompleteResult{}, err
-	}
-
-	resp, err := c.doRequest(req)
-	if err != nil {
-		return SsoCompleteResult{}, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return SsoCompleteResult{}, mapErrorResponse(resp)
-	}
-
-	var wire ssoLoginSuccessResponseWire
-	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
-		return SsoCompleteResult{}, deserErr(err)
-	}
-
-	if err := c.absorbSessionCookies(); err != nil {
-		return SsoCompleteResult{}, err
-	}
-	// A completed federation sign-in is a new session, possibly as a
-	// different principal, and its response carries no LoginUserInfo:
-	// forget the previous principal's decisions (§17) and its §5.2 reach,
-	// so ActingTenant does not gate on a stale report (§5.2 rule 1).
-	c.onCredentialChange()
-	c.resetScopeUnknown()
-	c.replaceDeviceCredential()
-
-	return SsoCompleteResult{
-		UserID:      wire.UserID,
-		SessionID:   wire.SessionID,
-		ExpiresIn:   wire.ExpiresIn,
-		RedirectURI: wire.RedirectURI,
-	}, nil
+	return c.completeFederationSession(
+		ctx,
+		ssoCompletePath,
+		map[string]string{"state": params.State, "code": params.Code},
+		"ssoComplete",
+	)
 }
 
 // ---------------------------------------------------------------------------
@@ -990,23 +887,8 @@ func (c *Client) SsoComplete(ctx context.Context, params SsoCompleteParams) (Sso
 // refuse client-side when no workspace resolves — it sends the request. A
 // client-side refusal would be that same two-valued answer by another route.
 func (c *Client) SsoProviders(ctx context.Context, params SsoProvidersParams) (FederationProviderList, error) {
-	tenantID := params.TenantID
-	tenantSlug := params.TenantSlug
-	if tenantID == "" && tenantSlug == "" {
-		tenantSlug = c.tenantSlug
-	}
-
-	orgID := params.OrgID
-	orgSlug := params.OrgSlug
-	if orgID == "" && orgSlug == "" {
-		if c.org.id != nil {
-			orgID = c.org.id.String()
-		} else if c.org.slug != "" {
-			orgSlug = c.org.slug
-		} else if resolved, ok := c.resolvedOrgID(); ok {
-			orgID = resolved.String()
-		}
-	}
+	ws := c.resolveFederationWorkspace(federationWorkspace{TenantID: params.TenantID, TenantSlug: params.TenantSlug, OrgID: params.OrgID, OrgSlug: params.OrgSlug})
+	tenantID, tenantSlug, orgID, orgSlug := ws.TenantID, ws.TenantSlug, ws.OrgID, ws.OrgSlug
 
 	query := url.Values{}
 	if orgID != "" {
@@ -1084,74 +966,8 @@ func (c *Client) SsoProviders(ctx context.Context, params SsoProvidersParams) (F
 // *AuthError a 401 gets. It is not retried; the same origin will be refused
 // again.
 func (c *Client) SsoStartOauth2(ctx context.Context, params SsoStartOauth2Params) (SsoStartResult, error) {
-	tenantID := params.TenantID
-	tenantSlug := params.TenantSlug
-	if tenantID == "" && tenantSlug == "" {
-		tenantSlug = c.tenantSlug
-	}
-
-	orgID := params.OrgID
-	orgSlug := params.OrgSlug
-	if orgID == "" && orgSlug == "" {
-		if c.org.id != nil {
-			orgID = c.org.id.String()
-		} else if c.org.slug != "" {
-			orgSlug = c.org.slug
-		} else if resolved, ok := c.resolvedOrgID(); ok {
-			orgID = resolved.String()
-		}
-	}
-
-	if tenantID == "" && tenantSlug == "" {
-		return SsoStartResult{}, &AuthError{Message: "SsoStartOauth2 requires tenant context: pass TenantID or TenantSlug, or construct the Client with one (CONTRACT.md §5.1)"}
-	}
-	if orgID == "" && orgSlug == "" {
-		return SsoStartResult{}, &AuthError{Message: "SsoStartOauth2 requires organization context: pass OrgID or OrgSlug, or construct the Client with WithOrgID/WithOrgSlug (CONTRACT.md §5.1)"}
-	}
-
-	body := map[string]string{
-		"federation_config_id": params.FederationConfigID,
-		"redirect_uri":         params.RedirectURI,
-	}
-	if tenantID != "" {
-		body["tenant_id"] = tenantID
-	} else {
-		body["tenant_slug"] = tenantSlug
-	}
-	if orgID != "" {
-		body["org_id"] = orgID
-	} else {
-		body["org_slug"] = orgSlug
-	}
-
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return SsoStartResult{}, &NetworkError{Message: fmt.Sprintf("failed to encode ssoStartOauth2 request: %v", err)}
-	}
-
-	req, err := c.newRequest(ctx, http.MethodPost, ssoOAuth2StartPath, bytes.NewReader(payload))
-	if err != nil {
-		return SsoStartResult{}, err
-	}
-
-	resp, err := c.doRequest(req)
-	if err != nil {
-		return SsoStartResult{}, err
-	}
-	defer resp.Body.Close()
-
-	// The federation endpoints document no error schema — fall through to the
-	// generic §2 status mapping, never an OAuth2ErrorResponse parse, which
-	// §12.3 rule 3 scopes to `/oauth2/*`.
-	if resp.StatusCode != http.StatusOK {
-		return SsoStartResult{}, mapErrorResponse(resp)
-	}
-
-	var wire oauth2StartResponseWire
-	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
-		return SsoStartResult{}, deserErr(err)
-	}
-	return SsoStartResult{AuthorizeURL: wire.AuthorizeURL, State: wire.State, ExpiresInSecs: wire.ExpiresInSecs}, nil
+	return c.startFederation(ctx, "SsoStartOauth2", ssoOAuth2StartPath, params.FederationConfigID, params.RedirectURI,
+		federationWorkspace{TenantID: params.TenantID, TenantSlug: params.TenantSlug, OrgID: params.OrgID, OrgSlug: params.OrgSlug})
 }
 
 // ---------------------------------------------------------------------------
@@ -1207,6 +1023,96 @@ func (c *Client) SsoCompleteHandoff(ctx context.Context, params SsoCompleteHando
 		map[string]string{"code": params.Code},
 		"ssoCompleteHandoff",
 	)
+}
+
+// federationWorkspace names the tenant and organization a federation call
+// addresses: one tenant form (ID or slug) and one org form (ID or slug).
+type federationWorkspace struct {
+	TenantID, TenantSlug, OrgID, OrgSlug string
+}
+
+// resolveFederationWorkspace fills in whichever of the tenant and org forms
+// the caller left empty from the Client's own construction options (§5.1) and
+// from the org a prior Login resolved. A form the caller supplied is never
+// overridden.
+func (c *Client) resolveFederationWorkspace(ws federationWorkspace) federationWorkspace {
+	if ws.TenantID == "" && ws.TenantSlug == "" {
+		ws.TenantSlug = c.tenantSlug
+	}
+	if ws.OrgID == "" && ws.OrgSlug == "" {
+		if c.org.id != nil {
+			ws.OrgID = c.org.id.String()
+		} else if c.org.slug != "" {
+			ws.OrgSlug = c.org.slug
+		} else if resolved, ok := c.resolvedOrgID(); ok {
+			ws.OrgID = resolved.String()
+		}
+	}
+	return ws
+}
+
+// startFederation is the shared body of SsoStart and SsoStartOauth2 (step 1 of
+// an upstream login): resolve and require the workspace, POST the start body,
+// and decode the authorize URL and state. operation is the exported method
+// name and appears in the client-side refusals and the encode error.
+//
+// §12 port addendum item 12: the federation endpoints document no error
+// schema, so anything but 200 falls through to the generic §2 status mapping —
+// never an OAuth2ErrorResponse parse, which §12.3 rule 3 scopes to `/oauth2/*`.
+func (c *Client) startFederation(
+	ctx context.Context,
+	operation, path, federationConfigID, redirectURI string,
+	requested federationWorkspace,
+) (SsoStartResult, error) {
+	ws := c.resolveFederationWorkspace(requested)
+
+	if ws.TenantID == "" && ws.TenantSlug == "" {
+		return SsoStartResult{}, &AuthError{Message: operation + " requires tenant context: pass TenantID or TenantSlug, or construct the Client with one (CONTRACT.md §5.1)"}
+	}
+	if ws.OrgID == "" && ws.OrgSlug == "" {
+		return SsoStartResult{}, &AuthError{Message: operation + " requires organization context: pass OrgID or OrgSlug, or construct the Client with WithOrgID/WithOrgSlug (CONTRACT.md §5.1)"}
+	}
+
+	body := map[string]string{
+		"federation_config_id": federationConfigID,
+		"redirect_uri":         redirectURI,
+	}
+	if ws.TenantID != "" {
+		body["tenant_id"] = ws.TenantID
+	} else {
+		body["tenant_slug"] = ws.TenantSlug
+	}
+	if ws.OrgID != "" {
+		body["org_id"] = ws.OrgID
+	} else {
+		body["org_slug"] = ws.OrgSlug
+	}
+
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return SsoStartResult{}, &NetworkError{Message: fmt.Sprintf("failed to encode %s request: %v", strings.ToLower(operation[:1])+operation[1:], err)}
+	}
+
+	req, err := c.newRequest(ctx, http.MethodPost, path, bytes.NewReader(payload))
+	if err != nil {
+		return SsoStartResult{}, err
+	}
+
+	resp, err := c.doRequest(req)
+	if err != nil {
+		return SsoStartResult{}, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return SsoStartResult{}, mapErrorResponse(resp)
+	}
+
+	var wire oidcStartResponseWire
+	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
+		return SsoStartResult{}, deserErr(err)
+	}
+	return SsoStartResult{AuthorizeURL: wire.AuthorizeURL, State: wire.State, ExpiresInSecs: wire.ExpiresInSecs}, nil
 }
 
 // completeFederationSession is the shared body of the two session-establishing

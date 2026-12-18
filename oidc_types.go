@@ -542,6 +542,10 @@ type introspectionResponseWire struct {
 
 // oidcStartResponseWire is the 200 body of
 // `POST /api/v1/auth/federation/oidc/start` (wire schema OidcStartResponse).
+// (The plain-OAuth2 start, `POST /api/v1/auth/federation/oauth2/start`, answers
+// the same shape — wire schema OAuth2StartResponse — and is decoded into this
+// type too. Its PKCE verifier is not here and never will be: it stays
+// server-side, for the same reason the OIDC nonce does, §12.1 note 11.)
 type oidcStartResponseWire struct {
 	AuthorizeURL  string `json:"authorize_url"`
 	State         string `json:"state"`
@@ -1128,16 +1132,4 @@ type publicFederationProviderWire struct {
 // PublicFederationProvidersResponse).
 type publicFederationProvidersResponseWire struct {
 	Providers []publicFederationProviderWire `json:"providers"`
-}
-
-// oauth2StartResponseWire is the 200 body of
-// `POST /api/v1/auth/federation/oauth2/start` (wire schema
-// OAuth2StartResponse).
-//
-// The PKCE verifier is not here and never will be: it stays server-side in the
-// login-state row, for the same reason the OIDC nonce does (§12.1 note 11).
-type oauth2StartResponseWire struct {
-	AuthorizeURL  string `json:"authorize_url"`
-	State         string `json:"state"`
-	ExpiresInSecs int64  `json:"expires_in_secs"`
 }

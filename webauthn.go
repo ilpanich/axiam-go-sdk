@@ -372,24 +372,7 @@ func (c *Client) WebauthnSetupRegisterFinish(
 	if resp.StatusCode != http.StatusOK {
 		return LoginResult{}, mapWebauthnRegisterError(resp)
 	}
-	var wire loginSuccessResponseWire
-	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
-		return LoginResult{}, deserErr(err)
-	}
-	if err := c.absorbSessionCookies(); err != nil {
-		return LoginResult{}, err
-	}
-	result := LoginResult{
-		SessionID:         wire.SessionID.String(),
-		ExpiresIn:         wire.ExpiresIn,
-		OrganizationLevel: wire.User.OrganizationLevel,
-	}
-	principalScope(wire.User, &result)
-	// §5.2.2: remember where this principal lives, exactly as
-	// MfaSetupConfirm does — mirrored, not merely similar.
-	c.setPrincipalTenantID(result.PrincipalTenantID)
-	c.setScope(result.OrganizationLevel, result.ReachableTenantIDs)
-	return result, nil
+	return c.completeLogin(resp.Body)
 }
 
 // ---------------------------------------------------------------------------

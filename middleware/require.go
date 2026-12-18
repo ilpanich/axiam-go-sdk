@@ -354,27 +354,7 @@ func RequireRole(roles ...string) func(http.Handler) http.Handler {
 // class of 403 and a role failure is not it. With no options, every response
 // is byte-for-byte what RequireRole produced before this function existed.
 func RequireRoleWith(roles []string, opts ...RequireOption) func(http.Handler) http.Handler {
-	cfg := &requireConfig{}
-	for _, opt := range opts {
-		opt(cfg)
-	}
-	mcp := buildMCPChallenges("RequireRoleWith", cfg.resourceMetadataURL, "")
-
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			user, ok := UserFromContext(r.Context())
-			if !ok {
-				setMCPChallenge401FromRequest(w, r, mcp)
-				writeError(w, &config{}, http.StatusUnauthorized, "authentication_failed", "no authenticated AXIAM identity in request context")
-				return
-			}
-			if !hasAnyRole(user.Roles, roles) {
-				writeError(w, &config{}, http.StatusForbidden, "authorization_denied", "you do not have the required role for this action")
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
+	return requireClaim("RequireRoleWith", func(u *User) []string { return u.Roles }, roles, "role", opts)
 }
 
 // RequireScope returns a middleware (CONTRACT.md §11.2 rule 11 d,
@@ -395,27 +375,7 @@ func RequireScope(scopes ...string) func(http.Handler) http.Handler {
 // missing-identity 401 carries the challenge when
 // WithRequireResourceMetadataURL is set).
 func RequireScopeWith(scopes []string, opts ...RequireOption) func(http.Handler) http.Handler {
-	cfg := &requireConfig{}
-	for _, opt := range opts {
-		opt(cfg)
-	}
-	mcp := buildMCPChallenges("RequireScopeWith", cfg.resourceMetadataURL, "")
-
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			user, ok := UserFromContext(r.Context())
-			if !ok {
-				setMCPChallenge401FromRequest(w, r, mcp)
-				writeError(w, &config{}, http.StatusUnauthorized, "authentication_failed", "no authenticated AXIAM identity in request context")
-				return
-			}
-			if !hasAnyRole(user.Scopes, scopes) {
-				writeError(w, &config{}, http.StatusForbidden, "authorization_denied", "you do not have the required scope for this action")
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
+	return requireClaim("RequireScopeWith", func(u *User) []string { return u.Scopes }, scopes, "scope", opts)
 }
 
 // hasAnyRole reports whether userRoles contains at least one of required (an
@@ -434,4 +394,34 @@ func hasAnyRole(userRoles, required []string) bool {
 		}
 	}
 	return false
+}
+
+// requireClaim is the shared middleware of RequireRoleWith and RequireScopeWith:
+// a missing identity is a 401 authentication_failed (carrying the CONTRACT.md
+// §28.5 challenge when configured), and an identity none of whose claim values
+// (picked by claim) is in want is a 403 authorization_denied naming kind
+// ("role" or "scope"). name is the public constructor, for challenge
+// diagnostics.
+func requireClaim(name string, claim func(*User) []string, want []string, kind string, opts []RequireOption) func(http.Handler) http.Handler {
+	cfg := &requireConfig{}
+	for _, opt := range opts {
+		opt(cfg)
+	}
+	mcp := buildMCPChallenges(name, cfg.resourceMetadataURL, "")
+
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			user, ok := UserFromContext(r.Context())
+			if !ok {
+				setMCPChallenge401FromRequest(w, r, mcp)
+				writeError(w, &config{}, http.StatusUnauthorized, "authentication_failed", "no authenticated AXIAM identity in request context")
+				return
+			}
+			if !hasAnyRole(claim(user), want) {
+				writeError(w, &config{}, http.StatusForbidden, "authorization_denied", "you do not have the required "+kind+" for this action")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }

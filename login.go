@@ -359,25 +359,7 @@ func (c *Client) Login(ctx context.Context, email, password string) (LoginResult
 
 	switch resp.StatusCode {
 	case http.StatusOK:
-		var wire loginSuccessResponseWire
-		if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
-			return LoginResult{}, deserErr(err)
-		}
-		if err := c.absorbSessionCookies(); err != nil {
-			return LoginResult{}, err
-		}
-		result := LoginResult{
-			SessionID:         wire.SessionID.String(),
-			ExpiresIn:         wire.ExpiresIn,
-			OrganizationLevel: wire.User.OrganizationLevel,
-		}
-		principalScope(wire.User, &result)
-		// §5.2.2: remember where this principal lives, so a later
-		// OpaqueEnrollmentForSelf seals against the account's own tenant
-		// without a second round trip.
-		c.setPrincipalTenantID(result.PrincipalTenantID)
-		c.setScope(result.OrganizationLevel, result.ReachableTenantIDs)
-		return result, nil
+		return c.completeLogin(resp.Body)
 	case http.StatusAccepted:
 		var wire mfaRequiredResponseWire
 		if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
@@ -449,8 +431,17 @@ func (c *Client) VerifyMfa(ctx context.Context, mfaToken Sensitive, code string)
 		return LoginResult{}, mapErrorResponse(resp)
 	}
 
+	return c.completeLogin(resp.Body)
+}
+
+// completeLogin turns a 200 login-success body into a LoginResult and leaves
+// the client holding the session: it decodes the body, absorbs the session
+// cookies, and records the principal's tenant and reachable scope. Shared by
+// every endpoint that ends a sign-in with the same body (Login, VerifyMfa,
+// MfaSetupConfirm, the OPAQUE and WebAuthn completions).
+func (c *Client) completeLogin(body io.Reader) (LoginResult, error) {
 	var wire loginSuccessResponseWire
-	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
+	if err := json.NewDecoder(body).Decode(&wire); err != nil {
 		return LoginResult{}, deserErr(err)
 	}
 	if err := c.absorbSessionCookies(); err != nil {

@@ -280,25 +280,7 @@ func (c *Client) LoginOpaque(ctx context.Context, usernameOrEmail, password stri
 		}, nil
 	}
 
-	var wire loginSuccessResponseWire
-	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
-		return LoginResult{}, deserErr(err)
-	}
-	if err := c.absorbSessionCookies(); err != nil {
-		return LoginResult{}, err
-	}
-	result := LoginResult{
-		SessionID:         wire.SessionID.String(),
-		ExpiresIn:         wire.ExpiresIn,
-		OrganizationLevel: wire.User.OrganizationLevel,
-	}
-	principalScope(wire.User, &result)
-	// §5.2.2: remember where this principal lives, so a later
-	// OpaqueEnrollmentForSelf seals against the account's own tenant
-	// without a second round trip.
-	c.setPrincipalTenantID(result.PrincipalTenantID)
-	c.setScope(result.OrganizationLevel, result.ReachableTenantIDs)
-	return result, nil
+	return c.completeLogin(resp.Body)
 }
 
 // OpaqueEnrollment builds a registration record for password, to send with any
