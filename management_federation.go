@@ -196,7 +196,7 @@ func (a *FederationAPI) callFederationOIDCAuthorize(body OIDCAuthorizeRequest) m
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/federation/oidc/authorize",
 		path:         "/api/v1/federation/oidc/authorize",
-		body:         body,
+		body:         body.toWire(),
 	}
 }
 

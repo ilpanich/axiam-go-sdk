@@ -1242,6 +1242,17 @@ var sendableEmptyListFields = map[string]map[string]bool{
 	"SsfStreamInput": {"events_requested": true},
 }
 
+// stepUpOps are the operations whose registry request_body is `untyped` because
+// the spec's body is the nullable StepUpRequest {current_password} (CONTRACT
+// §5.2 rule 4, §27.16 (d)). The SDK exposes an OPTIONAL current_password
+// (*Sensitive) instead of a raw body: nil sends no body and no Content-Type, a
+// value sends exactly {"current_password": "..."}. An override here, not a hand
+// edit of the output, so -check keeps it.
+var stepUpOps = map[string]bool{
+	"users.delete_mfa_method": true,
+	"users.reset_mfa":         true,
+}
+
 // untypedStringFields lists the request members whose openapi.json format is
 // `uuid` but that an SDK models as a plain string (CONTRACT §27.11 rule 5,
 // contract 1.62): a UUID-typed member makes a malformed value unrepresentable,
@@ -1353,6 +1364,7 @@ var forceOptionalFields = map[string]map[string]bool{
 // an Inherits() helper reading a nil *bool as true.
 var inheritDefaultTrueTypes = map[string]bool{
 	"RoleAssignment":               true,
+	"UserRoleAssignment":           true,
 	"RoleUserAssignment":           true,
 	"RoleGroupAssignment":          true,
 	"RoleServiceAccountAssignment": true,
@@ -1638,6 +1650,8 @@ func operationArgs(ns, opName string, op operation) []arg {
 	}
 	if op.RequestBody == "schema" {
 		args = append(args, arg{"body", pascal(op.RequestSchema)})
+	} else if stepUpOps[ns+"."+opName] {
+		args = append(args, arg{"currentPassword", "*Sensitive"})
 	} else if op.RequestBody == "untyped" {
 		args = append(args, arg{"body", "any"})
 	}
@@ -1684,6 +1698,12 @@ func operationDoc(method, canonical string, op operation) string {
 	}
 	if note, ok := callSiteNotes[canonical]; ok {
 		text += "\n\n" + note
+	}
+	if stepUpOps[canonical] {
+		text += "\n\ncurrentPassword is the caller's own password (§5.2 rule 4, §27.16 (d)). " +
+			"Pass nil to send no body at all; pass a value to send exactly " +
+			"{\"current_password\": \"...\"}. The server requires it only when the account " +
+			"has a confirmed factor, and answers 401 when it is wrong."
 	}
 	if op.Method != "GET" {
 		text += "\n\nNot retried on failure (§27.4 rule 8): every write on this surface is " +
@@ -1871,6 +1891,8 @@ func emitOperation(b *strings.Builder, ns, opName string, op operation, handle s
 		} else {
 			bodyExpr = "body"
 		}
+	} else if stepUpOps[canonical] {
+		bodyExpr = "stepUpBody(currentPassword)"
 	} else if op.RequestBody == "untyped" {
 		bodyExpr = "body"
 	}
@@ -2236,6 +2258,8 @@ func callArguments(ns, opName string, op operation, secrets map[string]map[strin
 		} else {
 			args = append(args, literalFor(op.RequestSchema, secrets[op.RequestSchema], 0))
 		}
+	} else if stepUpOps[ns+"."+opName] {
+		args = append(args, "nil")
 	} else if op.RequestBody == "untyped" {
 		args = append(args, "map[string]any{}")
 	}

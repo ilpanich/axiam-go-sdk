@@ -20,7 +20,7 @@ Official Go client SDK for [AXIAM](https://github.com/ilpanich/axiam) — Access
 
 ## Contract conformance
 
-This SDK conforms to **contract 1.73** (1.62's surface, released as 1.1.0, plus the 1.63 clarifications — no session cookie or `X-CSRF-Token` on `/oauth2/*`, and the manifest's refusal of an unknown open-enum value — the 1.64 rule that `DeviceLogin` waits out a `429 rate_limit_exceeded` on a poll, and the 1.65 additions: native sign-in with a provider ID token, §37, and the `idp_hint` input of `OidcBegin` and `OidcPar`, §12.1 and §26.2 rule 8, and the 1.66 rule that a federated sign-in completes through the cookie jar that started it, §12.1 rule 12b, confirmed by test with no API change; the 1.68 rules — §10.1 rules 10–12, §11.2 rule 11 and the §8 signed authorization responses — and the 1.69 rules of §34.13: the logout token is verified by its `kid`, §12.7.3 rule 1, and the AMQP authorization requester offers no unsigned-response opt-out and logs the §8 consumer obligation 4 discard event): CONTRACT.md §1–§13 and §12.7, §14, §15, §17, §19,
+This SDK conforms to **contract 1.74** (1.62's surface, released as 1.1.0, plus the 1.63 clarifications — no session cookie or `X-CSRF-Token` on `/oauth2/*`, and the manifest's refusal of an unknown open-enum value — the 1.64 rule that `DeviceLogin` waits out a `429 rate_limit_exceeded` on a poll, and the 1.65 additions: native sign-in with a provider ID token, §37, and the `idp_hint` input of `OidcBegin` and `OidcPar`, §12.1 and §26.2 rule 8, and the 1.66 rule that a federated sign-in completes through the cookie jar that started it, §12.1 rule 12b, confirmed by test with no API change; the 1.68 rules — §10.1 rules 10–12, §11.2 rule 11 and the §8 signed authorization responses — and the 1.69 rules of §34.13: the logout token is verified by its `kid`, §12.7.3 rule 1, and the AMQP authorization requester offers no unsigned-response opt-out and logs the §8 consumer obligation 4 discard event): CONTRACT.md §1–§13 and §12.7, §14, §15, §17, §19,
 §20, §21, §22, §23, §24, §25, §26, §27, §28, §28.12, §29, §30, §31, §32, §33, §36 and §37, with §32.7
 and §33.2 signed (including §6.1 mTLS), and the §34.2 clarifications with the §34.4 rows
 contract 1.60 assigns it. §35 (certificate revocation lists) is informative and has no SDK
@@ -36,6 +36,29 @@ already claimed §1–§13: widening the range silently would turn a statement t
 when written into a different claim without anyone editing it. The §21.3.1 amendment of
 contract 1.58 (the seventh `mtls_endpoint_aliases` member,
 `backchannel_authentication_endpoint`) is decoded and honoured on an mTLS CIBA call.
+
+**Contract 1.74 (security audit remediation).** This SDK implements the SDK-facing changes of
+§34.18 and §38: provider linking in the browser (§38, below), the §27.16 additions (account lock
+reports, `Users().ListRoles` rows that name their `Source`, the step-up `current_password`), and
+the §5.2 rule 4 `current_password` on `MfaConfirm` and `WebauthnRegisterFinish`.
+
+- **§38 posture (§38.6).** Row 1, browser link: **MUST — implemented**
+  (`ListMyProviderLinks`, `StartProviderLink`, `CompleteProviderLink`, `UnlinkProvider`). Row 3,
+  native ID-token link: **MAY — not implemented**. Row 2, `Users().InviteProviderLink`:
+  **MUST — implemented**.
+- **Console sign-in only (§38.1 rule 9).** A token minted for an OAuth2 client — including one from
+  the §37 native sign-in — is refused `403` (`*AuthzError`); the SDK does not try another credential.
+- **One client, one cookie jar (rule 10).** `StartProviderLink` sets the binding cookie in the
+  `*Client`'s jar and `CompleteProviderLink` must run on that same `*Client`, or the server answers
+  `401`. The SDK never opens `AuthorizeURL`, follows a redirect, or makes PKCE or a nonce; the
+  application sends the browser and passes the returned `state` and `code` back.
+- **No retry (rule 12).** Each of these calls is sent once, a `GET` included. `AlreadyLinked: true`
+  is a success; `Link.ExternalAccount` is what to show the person.
+- **Secrets.** `current_password`, `invitation_token` and `code` are `Sensitive` and never appear in
+  an error or a log line.
+- `MfaConfirm(ctx, code, currentPassword...)` and `WebauthnRegisterFinish(ctx, ..., currentPassword...)`
+  take the password as an optional trailing argument, omitted from the body when absent.
+  `Users().DeleteMFAMethod` and `Users().ResetMFA` take an optional `*Sensitive` (nil sends no body).
 
 **Contract 1.73 §6.3 (TLS 1.3 minimum).** This SDK also conforms to §6.3 (§34.17 clauses a, b
 and d): every TLS transport it builds — REST, gRPC, AMQP, JWKS/discovery and §6.1 mTLS — sets
@@ -60,7 +83,7 @@ reports it per transport, and the negotiated group is readable on every transpor
 [Post-quantum key exchange](#post-quantum-key-exchange-62-contract-170). This is a statement
 about §6.2 alone; the conformance level above is unchanged by it.
 
-§27 is the management API — 202 administrative operations across 29 namespaces,
+§27 is the management API — 206 administrative operations across 29 namespaces,
 generated from the vendored [`management-registry.json`](./management-registry.json)
 and re-checked against it in CI. See [Management API (§27)](#management-api-27).
 
@@ -108,7 +131,7 @@ the release's other changes. What changed here:
 
 | Item | Here |
 |---|---|
-| (l) the `network` namespace | `client.Network()`: `ListSegments`/`ListSegmentsAll`, `CreateSegment`, `GetSegment`, `ReplaceSegment`, `DeleteSegment`, `ListProfiles`/`ListProfilesAll`, `CreateProfile`, `GetProfile`, `ReplaceProfile`, `DeleteProfile`, `GetPolicy`, `ReplacePolicy`: twelve operations, 202 across 29 namespaces in all. Every write is conditional on the version you read and is never retried; `DeleteSegment` and `DeleteProfile` take it as an `int64`. A `409` is a `*ConflictError` whose `ReasonCode` says which (`stale_version`, `strands_profile`, `duplicate_vlan`, ...; the vocabulary is open, an unknown value is surfaced verbatim). A `403` is an `*AuthzError` carrying `Action` and `ResourceID`. `POST /api/v1/network/decide` is FreeRADIUS's route and is not in this SDK. |
+| (l) the `network` namespace | `client.Network()`: `ListSegments`/`ListSegmentsAll`, `CreateSegment`, `GetSegment`, `ReplaceSegment`, `DeleteSegment`, `ListProfiles`/`ListProfilesAll`, `CreateProfile`, `GetProfile`, `ReplaceProfile`, `DeleteProfile`, `GetPolicy`, `ReplacePolicy`: twelve operations, 206 across 29 namespaces in all. Every write is conditional on the version you read and is never retried; `DeleteSegment` and `DeleteProfile` take it as an `int64`. A `409` is a `*ConflictError` whose `ReasonCode` says which (`stale_version`, `strands_profile`, `duplicate_vlan`, ...; the vocabulary is open, an unknown value is surfaced verbatim). A `403` is an `*AuthzError` carrying `Action` and `ResourceID`. `POST /api/v1/network/decide` is FreeRADIUS's route and is not in this SDK. |
 | (n), (u), (v), (w) `network` in the manifest | `ManagementManifest.Network`: a segment by site + kind + name (`kind` is the wire spelling, `"access"` or `"quarantine"`), a profile by its segment, the policy a singleton; planned policy, segments, profiles. `filter_ids` compare as a set and a repeat is refused at `Plan` with zero wire calls; every member is judged on the value as the read returns it, so a `SessionTimeoutSecs` above the tenant's cap plans an `Update` whose `Apply` the server refuses with `403`, reported as the step's failure. A `409` fails its step and `StepOutcome.ReasonCode` / `ManifestFailure.ReasonCode` carry the reason. **No pruning**: this SDK's manifest deletes nothing in any namespace, so `network` has none either. |
 | (e) the change-taking form | `SsfStream.ToInputWith(SsfStreamChanges{...})` applies the changes over the read, sends `EventsRequested` and `ExpectedUpdatedAt` as read, and cuts `EventsRequested` to a lowered `EventsAllowed`. `ToInput()` remains; cutting is the caller's duty there. |
 | (f), (g) | Already held: a request member that can be unset is a pointer, an assigned `nil` is omitted and `null` is never sent; `SsfStream.UpdatedAt` and `SCIMTargetResponse.UpdatedAt` are the server's own strings. |
@@ -2134,7 +2157,7 @@ it genuinely answers `false` when that artifact is absent.
 
 ## Management API (§27)
 
-202 administrative operations across 29 namespaces, reached as
+206 administrative operations across 29 namespaces, reached as
 `client.<Namespace>().<Operation>(ctx, ...)`. Acquiring a handle performs no I/O,
 so there is nothing to cache and nothing to close:
 
@@ -2161,7 +2184,7 @@ _, err = client.Users().Update(ctx, user.ID, axiam.UpdateUserRequest{
 
 | Rule | What it means here |
 |------|--------------------|
-| §27.2 | Namespaced, not flat. Twenty namespaces have a `List` and fourteen a `Get`; flattening 202 operations onto `*Client` would bury the eight §1 methods most callers want. |
+| §27.2 | Namespaced, not flat. Twenty namespaces have a `List` and fourteen a `Get`; flattening 206 operations onto `*Client` would bury the eight §1 methods most callers want. |
 | §27.4 rule 1 | No session, no wire call — `Login` first, or an `*AuthError` before anything is sent. |
 | §27.4 rule 3 | `{org_id}` and `{tenant_id}` default from the client. `.InOrg(...)` / `.ForTenant(...)` override them and return a *new* handle. |
 | §27.4 rule 4 | `Page.Total` is the whole set. `ListAll` walks it, and stops on an empty page even if `Total` disagrees. Bare-array reads such as `Scopes().List` return a slice, not a page. `PageRequest.Search` filters **server-side**, before `Offset`/`Limit`, and `ListAll` carries the term across the whole walk. |

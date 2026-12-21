@@ -145,9 +145,10 @@ type webauthnChallengeWire struct {
 }
 
 type webauthnRegisterFinishBody struct {
-	StateToken     string          `json:"state_token"`
-	CredentialName string          `json:"credential_name"`
-	Response       json.RawMessage `json:"response"`
+	StateToken      string          `json:"state_token"`
+	CredentialName  string          `json:"credential_name"`
+	Response        json.RawMessage `json:"response"`
+	CurrentPassword *string         `json:"current_password,omitempty"`
 }
 
 type webauthnFinishBody struct {
@@ -225,11 +226,18 @@ func (c *Client) WebauthnRegisterStart(ctx context.Context) (WebauthnChallenge, 
 // status — not a permission problem with the user. The server's message is
 // surfaced verbatim (§24.4 rule 1), because it is the only way the person
 // holding the key learns a different one would work.
+//
+// currentPassword is the caller's own password (CONTRACT §5.2 rule 4, contract
+// 1.74), variadic only so existing call sites keep compiling: pass at most one.
+// The server requires it (400 validation_error) when the account already has a
+// confirmed factor and answers 401 when it is wrong; that 401 counts toward
+// lockout and is never re-sent. Omitted, the key is absent from the body.
 func (c *Client) WebauthnRegisterFinish(
 	ctx context.Context,
 	stateToken Sensitive,
 	credentialName string,
 	response any,
+	currentPassword ...Sensitive,
 ) (WebauthnCredential, error) {
 	if err := c.ensureOpen(); err != nil {
 		return WebauthnCredential{}, err
@@ -244,9 +252,10 @@ func (c *Client) WebauthnRegisterFinish(
 	}
 
 	resp, err := c.webauthnPost(ctx, webauthnRegisterFinishPath, webauthnRegisterFinishBody{
-		StateToken:     stateToken.expose(),
-		CredentialName: credentialName,
-		Response:       raw,
+		StateToken:      stateToken.expose(),
+		CredentialName:  credentialName,
+		Response:        raw,
+		CurrentPassword: optionalSensitive(currentPassword),
 	})
 	if err != nil {
 		return WebauthnCredential{}, err

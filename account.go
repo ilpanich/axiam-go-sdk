@@ -159,13 +159,18 @@ func (c *Client) MfaEnroll(ctx context.Context) (MfaEnrollment, error) {
 // MfaConfirm performs POST /api/v1/auth/mfa/confirm (CONTRACT.md §25.1) —
 // activate the factor MfaEnroll offered, by proving a code derived from its
 // secret.
-func (c *Client) MfaConfirm(ctx context.Context, totpCode string) (bool, error) {
+//
+// currentPassword is the caller's own password (CONTRACT §5.2 rule 4, contract
+// 1.74). It is variadic only so existing call sites keep compiling: pass at
+// most one. The server requires it, with a 400 validation_error, when the
+// account already has a confirmed factor, and answers 401 when it is wrong —
+// which counts toward lockout, so a 401 is never retried here. Omitted, the
+// key is absent from the body.
+func (c *Client) MfaConfirm(ctx context.Context, totpCode string, currentPassword ...Sensitive) (bool, error) {
 	if err := c.ensureOpen(); err != nil {
 		return false, err
 	}
-	body := struct {
-		TotpCode string `json:"totp_code"`
-	}{TotpCode: totpCode}
+	body := mfaConfirmBody{TotpCode: totpCode, CurrentPassword: optionalSensitive(currentPassword)}
 
 	resp, err := c.accountPost(ctx, mfaConfirmPath, body)
 	if err != nil {
@@ -181,6 +186,23 @@ func (c *Client) MfaConfirm(ctx context.Context, totpCode string) (bool, error) 
 		return false, deserErr(err)
 	}
 	return wire.MfaEnabled, nil
+}
+
+// mfaConfirmBody is the MfaConfirmRequest wire body. CurrentPassword is a plain
+// string only here, at the socket; it is omitted when the caller gave none.
+type mfaConfirmBody struct {
+	TotpCode        string  `json:"totp_code"`
+	CurrentPassword *string `json:"current_password,omitempty"`
+}
+
+// optionalSensitive unwraps the optional trailing Sensitive of a variadic
+// parameter for the socket. The empty list yields nil, so the JSON key is absent.
+func optionalSensitive(v []Sensitive) *string {
+	if len(v) == 0 {
+		return nil
+	}
+	raw := v[0].expose()
+	return &raw
 }
 
 // ---------------------------------------------------------------------------
