@@ -172,7 +172,7 @@ func TestManagementSurface_UsersListMFAMethods(t *testing.T) {
 func TestManagementSurface_UsersDeleteMFAMethod(t *testing.T) {
 	srv, c := managementServer(t)
 	srv.mount(http.MethodDelete, "/api/v1/users/"+exampleID.String()+"/mfa-methods/example", 204, "")
-	if err := c.Users().DeleteMFAMethod(context.Background(), exampleID, "example"); err != nil {
+	if err := c.Users().DeleteMFAMethod(context.Background(), exampleID, "example", nil); err != nil {
 		t.Fatalf("users.delete_mfa_method: %v", err)
 	}
 }
@@ -181,7 +181,7 @@ func TestManagementSurface_UsersDeleteMFAMethod(t *testing.T) {
 func TestManagementSurface_UsersResetMFA(t *testing.T) {
 	srv, c := managementServer(t)
 	srv.mount(http.MethodPost, "/api/v1/users/"+exampleID.String()+"/reset-mfa", 204, "")
-	if err := c.Users().ResetMFA(context.Background(), exampleID); err != nil {
+	if err := c.Users().ResetMFA(context.Background(), exampleID, nil); err != nil {
 		t.Fatalf("users.reset_mfa: %v", err)
 	}
 }
@@ -198,7 +198,7 @@ func TestManagementSurface_UsersUnlock(t *testing.T) {
 // TestManagementSurface_UsersListRoles exercises users.list_roles.
 func TestManagementSurface_UsersListRoles(t *testing.T) {
 	srv, c := managementServer(t)
-	srv.mount(http.MethodGet, "/api/v1/users/"+exampleID.String()+"/roles", 200, `[{"role":{"created_at":"2026-08-26T00:00:00Z","description":"example","id":"11111111-1111-4111-8111-111111111111","is_global":true,"name":"example","tenant_id":"11111111-1111-4111-8111-111111111111","updated_at":"2026-08-26T00:00:00Z"}}]`)
+	srv.mount(http.MethodGet, "/api/v1/users/"+exampleID.String()+"/roles", 200, `[{"role":{"created_at":"2026-08-26T00:00:00Z","description":"example","id":"11111111-1111-4111-8111-111111111111","is_global":true,"name":"example","tenant_id":"11111111-1111-4111-8111-111111111111","updated_at":"2026-08-26T00:00:00Z"},"source":"direct"}]`)
 	if _, err := c.Users().ListRoles(context.Background(), exampleID); err != nil {
 		t.Fatalf("users.list_roles: %v", err)
 	}
@@ -210,6 +210,45 @@ func TestManagementSurface_UsersListSessions(t *testing.T) {
 	srv.mount(http.MethodGet, "/api/v1/users/"+exampleID.String()+"/sessions", 200, `[{"amr":[],"authenticated_at":"example","created_at":"example","expires_at":"example","id":"11111111-1111-4111-8111-111111111111","refresh_replay_grace_accepted":1,"refresh_replay_refused":1,"refresh_replay_verdict":"example"}]`)
 	if _, err := c.Users().ListSessions(context.Background(), exampleID); err != nil {
 		t.Fatalf("users.list_sessions: %v", err)
+	}
+}
+
+// TestManagementSurface_UsersListLockReports exercises users.list_lock_reports.
+func TestManagementSurface_UsersListLockReports(t *testing.T) {
+	srv, c := managementServer(t)
+	srv.mount(http.MethodGet, "/api/v1/account-lock-reports", 200, `{"items":[{"change_id":"11111111-1111-4111-8111-111111111111","changed_at":"2026-08-26T00:00:00Z","id":"11111111-1111-4111-8111-111111111111","lock_incomplete":true,"new_email":"example","old_email":"example","previous_address_restored":true,"reported_at":"2026-08-26T00:00:00Z","status":"open","tenant_id":"11111111-1111-4111-8111-111111111111","user_id":"11111111-1111-4111-8111-111111111111"}],"limit":50,"offset":0,"total":1}`)
+	if _, err := c.Users().ListLockReports(context.Background(), "", Limited(50)); err != nil {
+		t.Fatalf("users.list_lock_reports: %v", err)
+	}
+	if _, err := c.Users().ListLockReportsAll(context.Background(), "", Limited(50)); err != nil {
+		t.Fatalf("users.list_lock_reports (all): %v", err)
+	}
+}
+
+// TestManagementSurface_UsersGetLockReport exercises users.get_lock_report.
+func TestManagementSurface_UsersGetLockReport(t *testing.T) {
+	srv, c := managementServer(t)
+	srv.mount(http.MethodGet, "/api/v1/account-lock-reports/"+exampleID.String()+"", 200, `{"change_id":"11111111-1111-4111-8111-111111111111","changed_at":"2026-08-26T00:00:00Z","id":"11111111-1111-4111-8111-111111111111","lock_incomplete":true,"new_email":"example","old_email":"example","previous_address_restored":true,"reported_at":"2026-08-26T00:00:00Z","status":"open","tenant_id":"11111111-1111-4111-8111-111111111111","user_id":"11111111-1111-4111-8111-111111111111"}`)
+	if _, err := c.Users().GetLockReport(context.Background(), exampleID); err != nil {
+		t.Fatalf("users.get_lock_report: %v", err)
+	}
+}
+
+// TestManagementSurface_UsersResolveLockReport exercises users.resolve_lock_report.
+func TestManagementSurface_UsersResolveLockReport(t *testing.T) {
+	srv, c := managementServer(t)
+	srv.mount(http.MethodPost, "/api/v1/account-lock-reports/"+exampleID.String()+"/unlock", 200, `{"account_status":"Active","password_reset_sent":true,"report":{"change_id":"11111111-1111-4111-8111-111111111111","changed_at":"2026-08-26T00:00:00Z","id":"11111111-1111-4111-8111-111111111111","lock_incomplete":true,"new_email":"example","old_email":"example","previous_address_restored":true,"reported_at":"2026-08-26T00:00:00Z","status":"open","tenant_id":"11111111-1111-4111-8111-111111111111","user_id":"11111111-1111-4111-8111-111111111111"}}`)
+	if _, err := c.Users().ResolveLockReport(context.Background(), exampleID, UnlockRequest{Outcome: UnlockOutcomeRestorePrevious}); err != nil {
+		t.Fatalf("users.resolve_lock_report: %v", err)
+	}
+}
+
+// TestManagementSurface_UsersInviteProviderLink exercises users.invite_provider_link.
+func TestManagementSurface_UsersInviteProviderLink(t *testing.T) {
+	srv, c := managementServer(t)
+	srv.mount(http.MethodPost, "/api/v1/users/"+exampleID.String()+"/federation-link-invitations", 201, `{"expires_at":"2026-08-26T00:00:00Z","federation_config_id":"11111111-1111-4111-8111-111111111111","id":"11111111-1111-4111-8111-111111111111","mail_sent":true,"user_id":"11111111-1111-4111-8111-111111111111"}`)
+	if _, err := c.Users().InviteProviderLink(context.Background(), exampleID, CreateFederationLinkInvitationRequest{FederationConfigID: exampleID}); err != nil {
+		t.Fatalf("users.invite_provider_link: %v", err)
 	}
 }
 
@@ -1113,8 +1152,8 @@ func TestManagementSurface_FederationDeleteLink(t *testing.T) {
 // TestManagementSurface_FederationOIDCAuthorize exercises federation.oidc_authorize.
 func TestManagementSurface_FederationOIDCAuthorize(t *testing.T) {
 	srv, c := managementServer(t)
-	srv.mount(http.MethodPost, "/api/v1/federation/oidc/authorize", 200, `{"url":"example"}`)
-	if _, err := c.Federation().OIDCAuthorize(context.Background(), OIDCAuthorizeRequest{ConfigID: exampleID, Nonce: "example", RedirectURI: "example", State: "example"}); err != nil {
+	srv.mount(http.MethodPost, "/api/v1/federation/oidc/authorize", 200, `{"state":"example","url":"example"}`)
+	if _, err := c.Federation().OIDCAuthorize(context.Background(), OIDCAuthorizeRequest{ConfigID: exampleID, Nonce: "example", RedirectURI: "example"}); err != nil {
 		t.Fatalf("federation.oidc_authorize: %v", err)
 	}
 }
@@ -1122,7 +1161,7 @@ func TestManagementSurface_FederationOIDCAuthorize(t *testing.T) {
 // TestManagementSurface_FederationOIDCCallback exercises federation.oidc_callback.
 func TestManagementSurface_FederationOIDCCallback(t *testing.T) {
 	srv, c := managementServer(t)
-	srv.mount(http.MethodPost, "/api/v1/federation/oidc/callback", 200, `{"federation_link_id":"11111111-1111-4111-8111-111111111111","newly_provisioned":true,"user_id":"11111111-1111-4111-8111-111111111111"}`)
+	srv.mount(http.MethodPost, "/api/v1/federation/oidc/callback", 200, `{"external_account":"example","federation_link_id":"11111111-1111-4111-8111-111111111111","newly_provisioned":true,"user_id":"11111111-1111-4111-8111-111111111111"}`)
 	if _, err := c.Federation().OIDCCallback(context.Background(), OIDCCallbackRequest{Code: "example", ConfigID: exampleID, Nonce: "example", RedirectURI: "example", State: "example"}); err != nil {
 		t.Fatalf("federation.oidc_callback: %v", err)
 	}
@@ -2289,11 +2328,15 @@ var generatedSurface = []string{
 	"users.delete",
 	"users.delete_mfa_method",
 	"users.get",
+	"users.get_lock_report",
+	"users.invite_provider_link",
 	"users.list",
+	"users.list_lock_reports",
 	"users.list_mfa_methods",
 	"users.list_roles",
 	"users.list_sessions",
 	"users.reset_mfa",
+	"users.resolve_lock_report",
 	"users.unlock",
 	"users.update",
 	"webauthn_policy.compliance_report",
@@ -2329,6 +2372,7 @@ func TestGeneratedSecretFieldsAreSensitive(t *testing.T) {
 		{GeneratedPGPKey{}, "GeneratedPgpKey", "private_key_armored"},
 		{ImportCACertificateRequest{}, "ImportCaCertificateRequest", "private_key_pem"},
 		{OAuth2ClientCreatedResponse{}, "OAuth2ClientCreatedResponse", "client_secret"},
+		{OIDCAuthorizeRequest{}, "OidcAuthorizeRequest", "current_password"},
 		{RotateSecretResponse{}, "RotateSecretResponse", "client_secret"},
 		{SCIMTargetInput{}, "ScimTargetInput", "credential"},
 		{ServiceAccountCreatedResponse{}, "ServiceAccountCreatedResponse", "client_secret"},
@@ -2336,6 +2380,7 @@ func TestGeneratedSecretFieldsAreSensitive(t *testing.T) {
 		{SsfStreamInput{}, "SsfStreamInput", "authorization_header"},
 		{UpdateDirectoryConfig{}, "UpdateDirectoryConfig", "bind_secret"},
 		{UpdateFederationConfigRequest{}, "UpdateFederationConfigRequest", "client_secret"},
+		{UpdateUserRequest{}, "UpdateUserRequest", "current_password"},
 		{UpdateWebhookRequest{}, "UpdateWebhookRequest", "secret"},
 	} {
 		typ := reflect.TypeOf(tc.model)
@@ -2370,8 +2415,8 @@ func TestGeneratedSecretFieldsAreSensitive(t *testing.T) {
 // that dropped one operation and gained another.
 func TestGeneratedSurfaceCoversTheRegistry(t *testing.T) {
 	expected := expectedSurface(t)
-	if len(generatedSurface) != 202 {
-		t.Fatalf("generated surface has %d operations, registry declares 202", len(generatedSurface))
+	if len(generatedSurface) != 206 {
+		t.Fatalf("generated surface has %d operations, registry declares 206", len(generatedSurface))
 	}
 	if len(generatedSurface) != len(expected) {
 		t.Fatalf("generated %d operations, registry declares %d", len(generatedSurface), len(expected))

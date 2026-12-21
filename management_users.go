@@ -109,7 +109,7 @@ func (a *UsersAPI) callUsersUpdate(userID uuid.UUID, body UpdateUserRequest) man
 		method:       http.MethodPut,
 		pathTemplate: "/api/v1/users/{user_id}",
 		path:         fmt.Sprintf("/api/v1/users/%s", userID.String()),
-		body:         body,
+		body:         body.toWire(),
 	}
 }
 
@@ -161,41 +161,53 @@ func (a *UsersAPI) ListMFAMethods(ctx context.Context, userID uuid.UUID) ([]MFAM
 
 // callUsersDeleteMFAMethod builds the users.delete_mfa_method call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
-func (a *UsersAPI) callUsersDeleteMFAMethod(userID uuid.UUID, methodID string) managementCall {
+func (a *UsersAPI) callUsersDeleteMFAMethod(userID uuid.UUID, methodID string, currentPassword *Sensitive) managementCall {
 	return managementCall{
 		operation:    "users.delete_mfa_method",
 		method:       http.MethodDelete,
 		pathTemplate: "/api/v1/users/{user_id}/mfa-methods/{method_id}",
 		path:         fmt.Sprintf("/api/v1/users/%s/mfa-methods/%s", userID.String(), url.PathEscape(methodID)),
+		body:         stepUpBody(currentPassword),
 	}
 }
 
 // DeleteMFAMethod issues DELETE /api/v1/users/{user_id}/mfa-methods/{method_id}.
 //
+// currentPassword is the caller's own password (§5.2 rule 4, §27.16
+// (d)). Pass nil to send no body at all; pass a value to send exactly
+// {"current_password": "..."}. The server requires it only when the
+// account has a confirmed factor, and answers 401 when it is wrong.
+//
 // Not retried on failure (§27.4 rule 8): every write on this surface is
 // issued exactly once, including the ones that look idempotent.
-func (a *UsersAPI) DeleteMFAMethod(ctx context.Context, userID uuid.UUID, methodID string) error {
-	call := a.callUsersDeleteMFAMethod(userID, methodID)
+func (a *UsersAPI) DeleteMFAMethod(ctx context.Context, userID uuid.UUID, methodID string, currentPassword *Sensitive) error {
+	call := a.callUsersDeleteMFAMethod(userID, methodID, currentPassword)
 	return sendManagementNoContent(ctx, a.c, call)
 }
 
 // callUsersResetMFA builds the users.reset_mfa call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
-func (a *UsersAPI) callUsersResetMFA(userID uuid.UUID) managementCall {
+func (a *UsersAPI) callUsersResetMFA(userID uuid.UUID, currentPassword *Sensitive) managementCall {
 	return managementCall{
 		operation:    "users.reset_mfa",
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/users/{user_id}/reset-mfa",
 		path:         fmt.Sprintf("/api/v1/users/%s/reset-mfa", userID.String()),
+		body:         stepUpBody(currentPassword),
 	}
 }
 
 // ResetMFA issues POST /api/v1/users/{user_id}/reset-mfa.
 //
+// currentPassword is the caller's own password (§5.2 rule 4, §27.16
+// (d)). Pass nil to send no body at all; pass a value to send exactly
+// {"current_password": "..."}. The server requires it only when the
+// account has a confirmed factor, and answers 401 when it is wrong.
+//
 // Not retried on failure (§27.4 rule 8): every write on this surface is
 // issued exactly once, including the ones that look idempotent.
-func (a *UsersAPI) ResetMFA(ctx context.Context, userID uuid.UUID) error {
-	call := a.callUsersResetMFA(userID)
+func (a *UsersAPI) ResetMFA(ctx context.Context, userID uuid.UUID, currentPassword *Sensitive) error {
+	call := a.callUsersResetMFA(userID, currentPassword)
 	return sendManagementNoContent(ctx, a.c, call)
 }
 
@@ -231,9 +243,9 @@ func (a *UsersAPI) callUsersListRoles(userID uuid.UUID) managementCall {
 }
 
 // ListRoles issues GET /api/v1/users/{user_id}/roles.
-func (a *UsersAPI) ListRoles(ctx context.Context, userID uuid.UUID) ([]RoleAssignment, error) {
+func (a *UsersAPI) ListRoles(ctx context.Context, userID uuid.UUID) ([]UserRoleAssignment, error) {
 	call := a.callUsersListRoles(userID)
-	return sendManagement[[]RoleAssignment](ctx, a.c, call)
+	return sendManagement[[]UserRoleAssignment](ctx, a.c, call)
 }
 
 // callUsersListSessions builds the users.list_sessions call. Shared by the operation and its
@@ -251,4 +263,97 @@ func (a *UsersAPI) callUsersListSessions(userID uuid.UUID) managementCall {
 func (a *UsersAPI) ListSessions(ctx context.Context, userID uuid.UUID) ([]SessionResponse, error) {
 	call := a.callUsersListSessions(userID)
 	return sendManagement[[]SessionResponse](ctx, a.c, call)
+}
+
+// callUsersListLockReports builds the users.list_lock_reports call. Shared by the operation and its
+// auto-paging form, so the path, query and body are decided in one place.
+func (a *UsersAPI) callUsersListLockReports(status string, page PageRequest) managementCall {
+	query := url.Values{}
+	if status != "" {
+		query.Set("status", status)
+	}
+	query = pageQuery(page, query)
+	return managementCall{
+		operation:    "users.list_lock_reports",
+		method:       http.MethodGet,
+		pathTemplate: "/api/v1/account-lock-reports",
+		path:         "/api/v1/account-lock-reports",
+		query:        query,
+	}
+}
+
+// ListLockReports issues GET /api/v1/account-lock-reports.
+func (a *UsersAPI) ListLockReports(ctx context.Context, status string, page PageRequest) (Page[AccountLockReport], error) {
+	call := a.callUsersListLockReports(status, page)
+	return sendManagement[Page[AccountLockReport]](ctx, a.c, call)
+}
+
+// ListLockReportsAll walks users.list_lock_reports to exhaustion, concatenating every page.
+//
+// The auto-paging form §27.4 rule 4 requires. It stops on an empty page
+// even if Total disagrees, so a misreporting server costs one wasted
+// request rather than an unbounded loop.
+func (a *UsersAPI) ListLockReportsAll(ctx context.Context, status string, start PageRequest) ([]AccountLockReport, error) {
+	return collectPages(ctx, start, func(ctx context.Context, p PageRequest) (Page[AccountLockReport], error) {
+		return a.ListLockReports(ctx, status, p)
+	})
+}
+
+// callUsersGetLockReport builds the users.get_lock_report call. Shared by the operation and its
+// auto-paging form, so the path, query and body are decided in one place.
+func (a *UsersAPI) callUsersGetLockReport(reportID uuid.UUID) managementCall {
+	return managementCall{
+		operation:    "users.get_lock_report",
+		method:       http.MethodGet,
+		pathTemplate: "/api/v1/account-lock-reports/{report_id}",
+		path:         fmt.Sprintf("/api/v1/account-lock-reports/%s", reportID.String()),
+	}
+}
+
+// GetLockReport issues GET /api/v1/account-lock-reports/{report_id}.
+func (a *UsersAPI) GetLockReport(ctx context.Context, reportID uuid.UUID) (AccountLockReport, error) {
+	call := a.callUsersGetLockReport(reportID)
+	return sendManagement[AccountLockReport](ctx, a.c, call)
+}
+
+// callUsersResolveLockReport builds the users.resolve_lock_report call. Shared by the operation and its
+// auto-paging form, so the path, query and body are decided in one place.
+func (a *UsersAPI) callUsersResolveLockReport(reportID uuid.UUID, body UnlockRequest) managementCall {
+	return managementCall{
+		operation:    "users.resolve_lock_report",
+		method:       http.MethodPost,
+		pathTemplate: "/api/v1/account-lock-reports/{report_id}/unlock",
+		path:         fmt.Sprintf("/api/v1/account-lock-reports/%s/unlock", reportID.String()),
+		body:         body,
+	}
+}
+
+// ResolveLockReport issues POST /api/v1/account-lock-reports/{report_id}/unlock.
+//
+// Not retried on failure (§27.4 rule 8): every write on this surface is
+// issued exactly once, including the ones that look idempotent.
+func (a *UsersAPI) ResolveLockReport(ctx context.Context, reportID uuid.UUID, body UnlockRequest) (UnlockResponse, error) {
+	call := a.callUsersResolveLockReport(reportID, body)
+	return sendManagement[UnlockResponse](ctx, a.c, call)
+}
+
+// callUsersInviteProviderLink builds the users.invite_provider_link call. Shared by the operation and its
+// auto-paging form, so the path, query and body are decided in one place.
+func (a *UsersAPI) callUsersInviteProviderLink(userID uuid.UUID, body CreateFederationLinkInvitationRequest) managementCall {
+	return managementCall{
+		operation:    "users.invite_provider_link",
+		method:       http.MethodPost,
+		pathTemplate: "/api/v1/users/{user_id}/federation-link-invitations",
+		path:         fmt.Sprintf("/api/v1/users/%s/federation-link-invitations", userID.String()),
+		body:         body,
+	}
+}
+
+// InviteProviderLink issues POST /api/v1/users/{user_id}/federation-link-invitations.
+//
+// Not retried on failure (§27.4 rule 8): every write on this surface is
+// issued exactly once, including the ones that look idempotent.
+func (a *UsersAPI) InviteProviderLink(ctx context.Context, userID uuid.UUID, body CreateFederationLinkInvitationRequest) (FederationLinkInvitationResponse, error) {
+	call := a.callUsersInviteProviderLink(userID, body)
+	return sendManagement[FederationLinkInvitationResponse](ctx, a.c, call)
 }

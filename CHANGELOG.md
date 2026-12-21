@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Contract 1.74 (security audit remediation): re-vendored `CONTRACT.md`, `openapi.json` and
+  `management-registry.json` (206 operations in 29 namespaces, was 202). New `users` operations:
+  `ListLockReports`/`ListLockReportsAll`, `GetLockReport`, `ResolveLockReport` (§27.16) and
+  `InviteProviderLink`. New §38 browser link operations on `*Client`: `ListMyProviderLinks`,
+  `StartProviderLink`, `CompleteProviderLink`, `UnlinkProvider` (one `*Client`/cookie jar from start to
+  completion, never retried, secrets `Sensitive`). The native ID-token link (§38 row 3) is a MAY and is
+  not implemented.
+
+### Changed (source-breaking, contract 1.74)
+
+- `Users().ListRoles` returns `[]UserRoleAssignment` (was `[]RoleAssignment`): the same fields plus
+  `Source` (open enum, `direct` or `group`), `GroupID` and `GroupName` (§27.16 (a)).
+- `Users().DeleteMFAMethod` and `Users().ResetMFA` take a trailing `currentPassword *Sensitive` in
+  place of the raw `body any`; nil sends no body and no `Content-Type` (§5.2 rule 4, §27.16 (d)).
+- `UpdateUserRequest.CurrentPassword` and `OIDCAuthorizeRequest.CurrentPassword` are `*Sensitive`
+  (§5.2 rule 4, §27.16 (b), (f)); `OIDCAuthorizeResponse.State` and `OIDCCallbackResponse.ExternalAccount`
+  are new required response members.
+- `MfaConfirm` and `WebauthnRegisterFinish` accept an optional trailing `currentPassword ...Sensitive`
+  (source-compatible).
+
 ### Changed
 
 - Contract 1.72: re-vendored `CONTRACT.md`. §12.8 now binds the Go SDK's login glue; no new rule, no
