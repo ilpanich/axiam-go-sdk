@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-21
+
 ### Added
 
 - Contract 1.74 (security audit remediation): re-vendored `CONTRACT.md`, `openapi.json` and
@@ -16,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `StartProviderLink`, `CompleteProviderLink`, `UnlinkProvider` (one `*Client`/cookie jar from start to
   completion, never retried, secrets `Sensitive`). The native ID-token link (§38 row 3) is a MAY and is
   not implemented.
+
+- Implement contract 1.74 — provider linking, lock reports, role sources, step-up
+
+- Enforce the TLS 1.3 floor on every transport (contract 1.72 §6.3); pin CI tools
 
 ### Changed (source-breaking, contract 1.74)
 
@@ -42,6 +48,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (accepted). README documents the floor and the caller-owned transports (§6.3 rule 4).
 - CI: `govulncheck` pinned to v1.11.0 instead of `@latest`, and the interop job builds the Rust
   helper with `cargo build --locked`.
+
+- Bump google.golang.org/grpc
+
+- Share login, federation and claim-guard helpers to remove duplicated blocks
+
+- Leave generated code out of duplication detection
+
+- re-vendor contract 1.73 (TLS 1.3 minimum renumbered from 1.72)
+
+- Import coverage into SonarQube analysis
+
+- Add SonarQube Cloud analysis with secretless (OIDC) authentication
+
+- re-sync CONTRACT.md to 1.72 (SB-05)
+
+### Fixed
+
+- Guard the OIDC return_to redirect with a named check
+
+- Build govulncheck from a lock-file-enforced tools module
+
+- Stop presenting the tag gate as a release control (SB-25, N10)
+
+- Resolve origin/main unambiguously in the tag-on-main gate (SB-23, N9)
+
+- login-glue review follow-ups: binding Max-Age, no-store, predicate panic log (SB-06/SB-07, C4/C5)
+
+- Validate return_to in the OIDC login glue (SB-07, C5)
+
+- Bind the OIDC callback to the browser that started the login (SB-06, C4)
 
 ### Security
 
