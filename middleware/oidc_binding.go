@@ -149,28 +149,37 @@ func safeReturnTo(v string) bool {
 	return true
 }
 
-// returnToIfAllowed returns v when the default rule accepts it or, only for a
-// value the default rule refuses, when allow accepts it; otherwise "". A
-// predicate that panics accepts nothing (and is logged at debug level without
-// the value).
-func returnToIfAllowed(logger *slog.Logger, v string, allow func(string) bool) (out string) {
-	if v == "" {
-		return ""
-	}
-	if safeReturnTo(v) {
+// returnToIfAllowed returns v when isValidRedirect accepts it; otherwise "".
+func returnToIfAllowed(logger *slog.Logger, v string, allow func(string) bool) string {
+	if isValidRedirect(logger, v, allow) {
 		return v
 	}
+	return ""
+}
+
+// isValidRedirect reports whether v may be used as the post-login redirect:
+// when the default rule (safeReturnTo) accepts it or, only for a value the
+// default rule refuses, when allow accepts it. A predicate that panics
+// accepts nothing (and is logged at debug level without the value).
+//
+// Every return_to value reaches http.Redirect only through this check; its
+// name also lets static analysers (CodeQL go/unvalidated-url-redirection)
+// recognise it as the redirect guard.
+func isValidRedirect(logger *slog.Logger, v string, allow func(string) bool) (ok bool) {
+	if v == "" {
+		return false
+	}
+	if safeReturnTo(v) {
+		return true
+	}
 	if allow == nil {
-		return ""
+		return false
 	}
 	defer func() {
 		if recover() != nil {
 			logOidcDebug(logger, "oidc return_to predicate panicked; return_to refused")
-			out = ""
+			ok = false
 		}
 	}()
-	if allow(v) {
-		return v
-	}
-	return ""
+	return allow(v)
 }
