@@ -7,11 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-22
+
 ### Changed
 
 - Dependencies: `golang.org/x/crypto` 0.62.0, `golang.org/x/net` 0.65.0, `golang.org/x/sys` 0.51.0,
   `golang.org/x/text` 0.45.0 (indirect; monthly refresh). Go support window unchanged: floor 1.26, newest 1.27,
   CI on 1.26.12 / 1.27.5.
+
+- Monthly dependency and toolchain update (2026-12)
 
 ## [1.7.0] - 2026-12-21
 
