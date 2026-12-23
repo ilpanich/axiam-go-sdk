@@ -151,6 +151,8 @@ func WithNow(now func() time.Time) Option {
 // header with no v1 pair is always a failure (CONTRACT.md §13.3 rule 3) —
 // Verify never treats "nothing to check" as success.
 //
+// An empty secret is refused (ReasonSignatureMismatch) before anything else.
+//
 // The verification algorithm, in order:
 //  1. Parse signatureHeader into its "t" and "v1" pair(s). Malformed
 //     structure (empty header, no t, more than one t) -> ReasonMalformedHeader.
@@ -172,6 +174,12 @@ func Verify(secret axiam.Sensitive, signatureHeader string, body []byte, opts ..
 	cfg := config{tolerance: defaultTolerance, now: time.Now}
 	for _, opt := range opts {
 		opt(&cfg)
+	}
+
+	// A MAC under an empty key can be computed by anybody, so it verifies
+	// nothing: refuse it rather than accept every delivery.
+	if secret == "" {
+		return Event{}, &VerifyError{Reason: ReasonSignatureMismatch}
 	}
 
 	tRaw, v1s, err := parseSignatureHeader(signatureHeader)

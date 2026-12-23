@@ -290,3 +290,16 @@ func assertVerifyError(t *testing.T, err error, wantReason Reason) {
 		t.Fatalf("errors.Is(err, ErrVerify) = false, want true")
 	}
 }
+
+// An empty secret is a key everybody knows: a MAC computed under it proves
+// nothing about the sender, so Verify refuses it (H-046).
+func TestVerify_EmptySecret_Rejected(t *testing.T) {
+	body := []byte(`{"event":"user.created"}`)
+	ts := int64(1785700000)
+	header := signHeader(t, "", ts, body)
+
+	_, err := Verify(axiam.Sensitive(""), header, body, WithNow(fixedNow(ts)))
+	if !errors.Is(err, ErrVerify) {
+		t.Fatalf("expected ErrVerify for an empty secret, got %v", err)
+	}
+}
