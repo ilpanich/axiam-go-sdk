@@ -103,6 +103,7 @@ func TestBoundClaimSurvivesParsing(t *testing.T) {
 func TestValidateClaimsDoesNotApplyRule9(t *testing.T) {
 	exp := int64(1 << 40)
 	claims := Claims{
+		Subject:      "user-123",
 		TenantID:     "acme",
 		Exp:          &exp,
 		Confirmation: &Confirmation{X5tS256: testThumbprint},

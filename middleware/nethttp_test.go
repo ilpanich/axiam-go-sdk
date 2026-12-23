@@ -521,3 +521,37 @@ func assertJSONErrorBody(t *testing.T, body []byte) {
 		t.Fatal("expected a non-empty JSON error body")
 	}
 }
+
+// A token that names no subject must not authenticate: every later per-request
+// decision is made for UserID, and an empty one names nobody (H-045).
+func TestMiddleware_RejectsTokenWithoutSubject(t *testing.T) {
+	priv, pubJWK := generateTestKey(t, "kid-1")
+	jwksSrv := newTestJWKSServer(t, pubJWK)
+	verifier := newTestVerifier(t, jwksSrv)
+
+	exp := time.Now().Add(time.Hour).Unix()
+	cases := map[string]map[string]any{
+		"absent sub": {"tenant_id": testConfiguredTenant, "exp": exp},
+		"empty sub":  {"sub": "", "tenant_id": testConfiguredTenant, "exp": exp},
+		"null sub":   {"sub": nil, "tenant_id": testConfiguredTenant, "exp": exp},
+	}
+	for name, payload := range cases {
+		t.Run(name, func(t *testing.T) {
+			raw, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatalf("marshal payload: %v", err)
+			}
+			rec := &recordingHandler{}
+			h := Middleware(verifier, testConfiguredTenant)(rec.handler())
+			req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+			req.Header.Set("Authorization", "Bearer "+signTestTokenRaw(t, priv, "kid-1", raw))
+			w := httptest.NewRecorder()
+
+			h.ServeHTTP(w, req)
+
+			if rec.called || w.Code != http.StatusUnauthorized {
+				t.Fatalf("expected 401 and no handler call, got %d (called=%v)", w.Code, rec.called)
+			}
+		})
+	}
+}

@@ -33,6 +33,9 @@ var (
 	// credential, which §10.1 rule 2 requires be rejected rather than treated
 	// as "no expiry constraint". This is the SEC-080 defect.
 	ErrMissingExp = errors.New("jwks: token has no exp claim")
+	// ErrMissingSub reports a token whose sub claim is absent or empty: it
+	// names no subject, so it authenticates nobody.
+	ErrMissingSub = errors.New("jwks: token has no sub claim")
 	// ErrExpired reports an exp claim in the past (beyond ClockSkewLeeway).
 	ErrExpired = errors.New("jwks: token has expired")
 	// ErrNotYetValid reports an nbf claim in the future (beyond
@@ -97,6 +100,12 @@ func ValidateClaims(claims Claims, opts ValidationOptions) error {
 	}
 	if claims.TenantID == "" || claims.TenantID != opts.Tenant {
 		return ErrTenantMismatch
+	}
+
+	// sub: REQUIRED and non-empty. It is who every later decision is made
+	// for, so a token naming nobody authenticates nobody.
+	if claims.Subject == "" {
+		return ErrMissingSub
 	}
 
 	now := opts.currentTime()

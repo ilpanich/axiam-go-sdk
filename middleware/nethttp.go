@@ -84,6 +84,8 @@ type errorBody struct {
 //     bound a token to a tenant (TS CR-03 carry-forward).
 //  5. iss         — checked only when WithExpectedIssuer is configured.
 //  6. aud         — checked only when WithExpectedAudience is configured.
+//     sub         — REQUIRED and non-empty: a token naming no subject is
+//     rejected.
 //  7. clock skew  — jwks.ClockSkewLeeway (60 s), a named constant applied to
 //     rules 2 and 3, deliberately not operator-configurable.
 //  9. cnf         — a token carrying "cnf" is not a bearer token, and MUST

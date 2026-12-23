@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `webhook.Verify` refuses an empty secret (`ReasonSignatureMismatch`). A MAC under an empty key can
   be computed by anybody. **Upgrade note:** a receiver configured with no secret now rejects every
   delivery.
+- The route guards and `VerifyAccessToken` refuse a token whose `sub` is missing or empty.
 
 ## [1.7.1] - 2026-12-22
 

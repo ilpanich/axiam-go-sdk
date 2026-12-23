@@ -238,7 +238,7 @@ func TestValidationOptions_CurrentTimeDefaultsToWallClock(t *testing.T) {
 	}
 
 	// And a token valid against the wall clock passes with no seam at all.
-	c := Claims{TenantID: testTenant, Exp: at(time.Now().Add(time.Hour))}
+	c := Claims{Subject: "user-123", TenantID: testTenant, Exp: at(time.Now().Add(time.Hour))}
 	if err := ValidateClaims(c, ValidationOptions{Tenant: testTenant}); err != nil {
 		t.Fatalf("wall-clock validation should pass, got %v", err)
 	}
