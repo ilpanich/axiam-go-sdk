@@ -185,7 +185,8 @@ func (s eventConsumerSpec) discard(d AckableDelivery, reason string, logger secu
 //     event naming the first reason that applies; handler is NEVER invoked.
 //   - handler(ctx, event) returns nil -> Ack.
 //   - handler returns ErrDrop -> Nack(false) (poison message).
-//   - handler returns any other error -> Nack(true) (transient, requeue).
+//   - handler returns any other error -> Nack(true) (transient, requeue), and
+//     the nonce is released so that the redelivery is not read as a replay.
 //
 // This is the load-bearing, separately-testable unit backing Consume's
 // per-delivery loop — generic over AckableDelivery so it is exercised
@@ -227,6 +228,11 @@ func verifyAndDispatch(ctx context.Context, delivery AckableDelivery, spec event
 			delivery.Nack(false)
 			return
 		}
+		// The delivery was not processed: give its nonce back, or the
+		// redelivery this asks for is discarded as a replay.
+		if replay != nil {
+			replay.forget(meta.Nonce)
+		}
 		delivery.Nack(true)
 		return
 	}
@@ -253,7 +259,9 @@ func verifyAndDispatch(ctx context.Context, delivery AckableDelivery, spec event
 // logged) any delivery whose key_version is below 2, whose issued_at falls
 // outside a ±5-minute freshness window of the consumer's clock (overridable
 // via WithSkew), or whose nonce has already been seen within that window
-// (replay). The nonce dedup set is in-memory only and is bounded by a TTL of
+// (replay). The one exception is a delivery the handler sent back with a
+// plain error: its nonce is released, so the redelivery is processed. The
+// nonce dedup set is in-memory only and is bounded by a TTL of
 // 2×skew, so it resets on process restart — this is a defense-in-depth
 // client-side check; the server maintains the durable nonce store.
 //

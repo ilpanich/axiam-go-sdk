@@ -441,3 +441,39 @@ func indexOf(haystack, needle string) int {
 	}
 	return -1
 }
+
+// A delivery the handler sent back for redelivery was not processed, so the
+// broker's redelivery of it is not a replay (H-058). Once it is acked or
+// dropped, the same nonce is one.
+func TestVerifyAndDispatch_RequeuedDeliveryIsNotAReplay(t *testing.T) {
+	key := []byte(fixtureSigningKey)
+	for name, final := range map[string]error{"then acked": nil, "then dropped": ErrDrop} {
+		t.Run(name, func(t *testing.T) {
+			data := signedTestBody(t, key, "read")
+			guard := newReplayGuard(defaultSkew)
+			outcomes := []error{errors.New("transient downstream failure"), final}
+			calls := 0
+			handler := func(_ context.Context, _ Event) error {
+				calls++
+				return outcomes[calls-1]
+			}
+
+			first := newRecordingDelivery(data)
+			verifyAndDispatch(context.Background(), first, testAuthzSpec, key, handler, &recordingLogger{}, guard)
+			if _, requeued, _ := first.counts(); requeued != 1 {
+				t.Fatalf("expected the failed delivery to be requeued")
+			}
+
+			verifyAndDispatch(context.Background(), newRecordingDelivery(data), testAuthzSpec, key, handler, &recordingLogger{}, guard)
+			if calls != 2 {
+				t.Fatalf("expected the redelivery to reach the handler, got %d calls", calls)
+			}
+
+			third := newRecordingDelivery(data)
+			verifyAndDispatch(context.Background(), third, testAuthzSpec, key, handler, &recordingLogger{}, guard)
+			if _, _, dropped := third.counts(); calls != 2 || dropped != 1 {
+				t.Fatalf("expected a settled nonce to be refused as a replay, got %d calls", calls)
+			}
+		})
+	}
+}

@@ -90,6 +90,14 @@ func (g *replayGuard) check(meta replayMeta) error {
 	return nil
 }
 
+// forget releases a nonce check recorded, for a delivery that is going back to
+// the broker unprocessed.
+func (g *replayGuard) forget(nonce string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.seen, nonce)
+}
+
 // gateError is a replay-protection refusal: reason is its rule 4 discard
 // reason. The message carries no nonce, timestamp or signature value.
 type gateError struct {

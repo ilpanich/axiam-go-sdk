@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   be computed by anybody. **Upgrade note:** a receiver configured with no secret now rejects every
   delivery.
 - The route guards and `VerifyAccessToken` refuse a token whose `sub` is missing or empty.
+- The AMQP event consumer releases a delivery's nonce when the handler's error requeues it, so the
+  redelivery is processed instead of being discarded as a replay.
 
 ## [1.7.1] - 2026-12-22
 
