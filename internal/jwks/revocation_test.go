@@ -64,7 +64,7 @@ func verifierFor(t *testing.T) (*Verifier, func(sid string) []byte, ValidationOp
 			SessionID: sid,
 		})
 	}
-	return v, sign, ValidationOptions{Tenant: "tenant-abc"}
+	return v, sign, ValidationOptions{Tenant: "tenant-abc", AcceptAnyTenantAudience: true}
 }
 
 func feedAt(t *testing.T, srv *httptest.Server) *revocation.Feed {
@@ -161,7 +161,7 @@ func TestVerifyAccessToken_TheFeedNeverTurnsARejectIntoAnAccept(t *testing.T) {
 		Exp:       at(time.Now().Add(-time.Hour)),
 		SessionID: liveSid,
 	})
-	if _, err := v.VerifyAccessToken(ctx, expired, ValidationOptions{Tenant: "tenant-abc"}); !errors.Is(err, ErrExpired) {
+	if _, err := v.VerifyAccessToken(ctx, expired, ValidationOptions{Tenant: "tenant-abc", AcceptAnyTenantAudience: true}); !errors.Is(err, ErrExpired) {
 		t.Fatalf("err = %v, want ErrExpired", err)
 	}
 }

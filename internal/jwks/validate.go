@@ -5,6 +5,9 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -47,6 +50,14 @@ var (
 	// ErrAudienceMismatch reports an aud claim that does not contain the
 	// configured expected audience (§10.1 rule 6).
 	ErrAudienceMismatch = errors.New("jwks: token aud does not contain the configured expected audience")
+	// ErrGuardConfiguration reports a verification asked for with no audience
+	// policy, or a contradictory one (§10.1 "Rule 6 at start-up", contract
+	// 1.75). It says nothing about any token and is not an authentication
+	// failure: the application's configuration must be fixed.
+	ErrGuardConfiguration = errors.New("axiam: invalid audience configuration")
+	// ErrPermissionToken reports a UMA permission token (an RPT: the payload
+	// has a `permissions` member) that was not accepted (§10.1 rule 14).
+	ErrPermissionToken = errors.New("jwks: token is a UMA permission token (RPT)")
 	// ErrSessionRevoked reports a token whose "sid" the attached §10.4
 	// revocation feed lists as revoked (contract 1.44).
 	//
@@ -59,17 +70,33 @@ var (
 // ValidationOptions carries the relying party's expectations for
 // ValidateClaims.
 //
-// Tenant is REQUIRED (§10.1 rule 4). ExpectedIssuer and ExpectedAudience are
-// CONDITIONAL (§10.1 rules 5 and 6): the empty string means "not configured,
-// so not checked" — never "expect the empty string". No issuer or audience
-// value is hardcoded anywhere in this SDK.
+// Tenant is REQUIRED (§10.1 rule 4). ExpectedIssuer is CONDITIONAL (rule 5):
+// the empty string means "not configured, so not checked". An audience is
+// REQUIRED (rule 6, contract 1.75): set ExpectedAudience or ExpectedAudiences,
+// or opt out with AcceptAnyTenantAudience. No issuer or audience value is
+// hardcoded or filled in anywhere in this SDK.
 type ValidationOptions struct {
 	// Tenant is the tenant this guard serves. Empty fails closed.
 	Tenant string
 	// ExpectedIssuer, when non-empty, is compared against the token's iss.
 	ExpectedIssuer string
-	// ExpectedAudience, when non-empty, must appear in the token's aud.
+	// ExpectedAudience is the one-element form of ExpectedAudiences. A blank
+	// value counts as not configured.
 	ExpectedAudience string
+	// ExpectedAudiences accepts a token whose aud contains at least one of
+	// these, compared exactly. An empty list, or one with a blank member,
+	// counts as not configured. Setting both fields is allowed only when they
+	// name the same set.
+	ExpectedAudiences []string
+	// AcceptAnyTenantAudience skips the audience check: a token issued for any
+	// audience of this tenant is accepted, including one minted for another
+	// resource server or for a machine. Every other rule still applies.
+	AcceptAnyTenantAudience bool
+	// AcceptPermissionTokens admits a well-formed UMA permission token (RPT),
+	// for a service that is itself a UMA resource server (§10.1 rule 14). The
+	// caller must then look at Claims.Permissions: a genuine RPT proves no
+	// authority beyond that list.
+	AcceptPermissionTokens bool
 
 	// now is a testing seam only; nil means time.Now. It is unexported so it
 	// can never be reached from configuration.
@@ -81,6 +108,47 @@ func (o ValidationOptions) currentTime() time.Time {
 		return o.now()
 	}
 	return time.Now()
+}
+
+// audiences returns the configured audience set (nil when none is) and reports
+// whether the two ways of stating it contradict each other.
+func (o ValidationOptions) audiences() (set []string, conflict bool) {
+	one := configuredAudiences([]string{o.ExpectedAudience})
+	many := configuredAudiences(o.ExpectedAudiences)
+	switch {
+	case many == nil:
+		return one, false
+	case one == nil:
+		return many, false
+	}
+	return many, slices.ContainsFunc(many, func(a string) bool { return a != one[0] })
+}
+
+func configuredAudiences(values []string) []string {
+	if len(values) == 0 || slices.ContainsFunc(values, func(v string) bool { return strings.TrimSpace(v) == "" }) {
+		return nil
+	}
+	return values
+}
+
+// CheckAudiencePolicy reports, as an ErrGuardConfiguration, options that name
+// neither an expected audience nor the opt-out, or both.
+func (o ValidationOptions) CheckAudiencePolicy() error {
+	set, conflict := o.audiences()
+	switch {
+	case conflict:
+		return fmt.Errorf("%w: ExpectedAudience and ExpectedAudiences name different sets; set one of them", ErrGuardConfiguration)
+	case set == nil && !o.AcceptAnyTenantAudience:
+		return fmt.Errorf("%w: set an expected audience (middleware.WithExpectedAudience, "+
+			"TokenValidationOptions.ExpectedAudience) - \"axiam:user\" for a resource server that serves "+
+			"people, \"axiam:m2m\" for one that serves machines - or opt out with "+
+			"middleware.WithAcceptAnyTenantAudience() (AcceptAnyTenantAudience), which accepts any "+
+			"audience of this tenant", ErrGuardConfiguration)
+	case set != nil && o.AcceptAnyTenantAudience:
+		return fmt.Errorf("%w: an expected audience (WithExpectedAudience) and the opt-out "+
+			"(WithAcceptAnyTenantAudience) are both set; keep one", ErrGuardConfiguration)
+	}
+	return nil
 }
 
 // ValidateClaims applies CONTRACT.md §10.1 rules 2–7 to already
@@ -129,24 +197,19 @@ func ValidateClaims(claims Claims, opts ValidationOptions) error {
 		return ErrIssuerMismatch
 	}
 
-	// Rule 6 — aud: checked only when an expected audience is configured. An
-	// absent aud can never contain the expectation, so it fails closed here
-	// without a special case.
-	if opts.ExpectedAudience != "" && !containsString(claims.Audience, opts.ExpectedAudience) {
+	// Rule 6 — aud: must contain one of the expected audiences. An absent aud
+	// can never contain one, so it fails closed here without a special case.
+	// That an audience (or the opt-out) is configured at all is
+	// CheckAudiencePolicy's, asked before a token is read.
+	audiences, _ := opts.audiences()
+	if audiences != nil && !slices.ContainsFunc(audiences, func(a string) bool { return containsString(claims.Audience, a) }) {
 		return ErrAudienceMismatch
 	}
 
 	return nil
 }
 
-func containsString(haystack []string, needle string) bool {
-	for _, v := range haystack {
-		if v == needle {
-			return true
-		}
-	}
-	return false
-}
+func containsString(haystack []string, needle string) bool { return slices.Contains(haystack, needle) }
 
 // ErrUnverifiableConfirmation is returned when a token's "cnf" claim names a
 // confirmation method this SDK cannot check.

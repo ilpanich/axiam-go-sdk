@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/ilpanich/axiam-go-sdk/internal/jwks"
@@ -73,21 +74,30 @@ type errorBody struct {
 //  1. signature   — alg pinned to EdDSA BEFORE any key lookup, so `alg: none`
 //     and HS-family confusion are rejected without consulting a
 //     key.
+//
 //  2. exp         — REQUIRED. A token with no exp, or a non-numeric exp, is
 //     rejected; an absent exp is a permanent credential, not an
 //     absent constraint.
+//
 //  3. nbf         — honoured when present; a future nbf is rejected. Absent
 //     nbf is valid.
+//
 //  4. tenant_id   — REQUIRED and asserted against configuredTenant. An absent
 //     claim, or an empty configuredTenant, is rejected: the JWKS
 //     is organization-wide, so signature validity alone does not
 //     bound a token to a tenant (TS CR-03 carry-forward).
+//
 //  5. iss         — checked only when WithExpectedIssuer is configured.
-//  6. aud         — checked only when WithExpectedAudience is configured.
+//
+//  6. aud         — must contain a WithExpectedAudience value. Middleware
+//     PANICS unless one is given or WithAcceptAnyTenantAudience is
+//     (contract 1.75).
 //     sub         — REQUIRED and non-empty: a token naming no subject is
 //     rejected.
+//
 //  7. clock skew  — jwks.ClockSkewLeeway (60 s), a named constant applied to
 //     rules 2 and 3, deliberately not operator-configurable.
+//
 //  9. cnf         — a token carrying "cnf" is not a bearer token, and MUST
 //     NOT be accepted as one (contract 1.51). This guard's evidence is the
 //     TLS peer certificate net/http records on r.TLS for a request that
@@ -100,6 +110,10 @@ type errorBody struct {
 //     credential — a token lifted off a device (CONTRACT.md §6.1, whose
 //     access tokens are certificate-bound by default) therefore opened any
 //     route this middleware guarded.
+//
+//  14. permissions — a UMA permission token is refused unless
+//     WithAcceptPermissionTokens is set; User.IsPermissionToken then says
+//     so, and a handler behind this guard alone must read User.Permissions.
 //
 // Every rejection produces the same opaque 401 body, so a caller learns
 // nothing about WHICH rule it tripped.
@@ -127,13 +141,28 @@ func Middleware(verifier jwksVerifier, configuredTenant string, opts ...Option) 
 		opt(cfg)
 	}
 
+	audiences := cfg.expectedAudiences
+	validation := jwks.ValidationOptions{
+		Tenant:                  configuredTenant,
+		ExpectedIssuer:          cfg.expectedIssuer,
+		ExpectedAudiences:       audiences,
+		AcceptAnyTenantAudience: cfg.acceptAnyTenantAudience,
+		AcceptPermissionTokens:  cfg.acceptPermissionTokens,
+	}
+
 	// §28.5 rule 2: a resource server that publishes "tokens for me carry
 	// this aud" and does not check aud is opened by a token minted for a
 	// different resource server. Refused at construction, before a single
 	// request is served — see buildMCPChallenges's doc comment for why this
 	// is a panic rather than a returned error.
-	if cfg.resourceMetadataURL != "" && cfg.expectedAudience == "" {
-		panic("axiam: middleware.WithResourceMetadataURL requires middleware.WithExpectedAudience to also be set (CONTRACT.md §28.5 rule 2): a resource server that publishes an audience and does not check it is opened by a token minted for a different resource server")
+	// Rule 3: with several, a second audience would admit tokens the document
+	// does not announce.
+	if cfg.resourceMetadataURL != "" && (cfg.acceptAnyTenantAudience || len(audiences) != 1 || strings.TrimSpace(audiences[0]) == "") {
+		panic("axiam: middleware.WithResourceMetadataURL requires middleware.WithExpectedAudience with exactly one value, and no middleware.WithAcceptAnyTenantAudience (CONTRACT.md §28.5 rule 2): a resource server that publishes an audience and does not check it is opened by a token minted for a different resource server")
+	}
+	// §10.1 "Rule 6 at start-up": refuse before the first request.
+	if err := validation.CheckAudiencePolicy(); err != nil {
+		panic(err.Error())
 	}
 	mcp := buildMCPChallenges("Middleware", cfg.resourceMetadataURL, "")
 
@@ -186,11 +215,7 @@ func Middleware(verifier jwksVerifier, configuredTenant string, opts ...Option) 
 			if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
 				proofs.CertificateThumbprint = jwks.CertificateThumbprintS256(r.TLS.PeerCertificates[0].Raw)
 			}
-			claims, err := verifier.VerifyAccessTokenWithProofs(r.Context(), []byte(token), jwks.ValidationOptions{
-				Tenant:           configuredTenant,
-				ExpectedIssuer:   cfg.expectedIssuer,
-				ExpectedAudience: cfg.expectedAudience,
-			}, proofs)
+			claims, err := verifier.VerifyAccessTokenWithProofs(r.Context(), []byte(token), validation, proofs)
 			if err != nil {
 				// One opaque body for every §10.1 rejection: a caller must not
 				// learn which claim failed. §28.4/§28.8: a credential WAS
@@ -214,11 +239,13 @@ func Middleware(verifier jwksVerifier, configuredTenant string, opts ...Option) 
 			}
 
 			user := &User{
-				UserID:   claims.Subject,
-				TenantID: claims.TenantID,
-				Roles:    claims.Roles,
-				HasRoles: claims.HasRoles,
-				Scopes:   claims.Scopes,
+				UserID:            claims.Subject,
+				TenantID:          claims.TenantID,
+				Roles:             claims.Roles,
+				HasRoles:          claims.HasRoles,
+				Scopes:            claims.Scopes,
+				IsPermissionToken: claims.IsPermissionToken,
+				Permissions:       claims.Permissions,
 			}
 
 			ctx := withUser(r.Context(), user)
@@ -294,8 +321,11 @@ func writeError(w http.ResponseWriter, cfg *config, status int, errCode, message
 type config struct {
 	logger              *slog.Logger
 	expectedIssuer      string
-	expectedAudience    string
+	expectedAudiences   []string
 	resourceMetadataURL string
+
+	acceptAnyTenantAudience bool
+	acceptPermissionTokens  bool
 }
 
 // Option configures optional Middleware behavior.
@@ -318,17 +348,41 @@ func WithExpectedIssuer(issuer string) Option {
 	return func(c *config) { c.expectedIssuer = issuer }
 }
 
-// WithExpectedAudience configures the `aud` value this guard requires
-// (CONTRACT.md §10.1 rule 6). The check is CONDITIONAL: unset (the default)
-// means no audience check is performed at all; once set, a token whose `aud`
-// does not contain the value — including a token carrying no `aud` at all —
-// is rejected.
+// WithExpectedAudience names the `aud` values this guard accepts (CONTRACT.md
+// §10.1 rule 6): a token is admitted when its `aud` contains at least one of
+// them, compared exactly. Middleware refuses to start (panics) with neither
+// this nor WithAcceptAnyTenantAudience. No value, a blank one or a list with a
+// blank member (an unset environment variable) counts as not set; it never
+// means "any".
 //
-// A guard fronting a user-facing resource server SHOULD configure
-// "axiam:user" (§10.1 rule 6). It is not defaulted, because a service-to-
-// service guard legitimately expects a different audience.
-func WithExpectedAudience(audience string) Option {
-	return func(c *config) { c.expectedAudience = audience }
+// Use "axiam:user" for a resource server that serves people and "axiam:m2m"
+// for one that serves machines. Nothing is defaulted. A later call replaces an
+// earlier one.
+func WithExpectedAudience(audiences ...string) Option {
+	audiences = slices.Clone(audiences)
+	if slices.ContainsFunc(audiences, func(a string) bool { return strings.TrimSpace(a) == "" }) {
+		audiences = nil
+	}
+	return func(c *config) { c.expectedAudiences = audiences }
+}
+
+// WithAcceptAnyTenantAudience opts out of the audience check: the guard then
+// admits an access token issued for any audience of the configured tenant,
+// including one minted for another resource server or for a machine. Every
+// other §10.1 rule still applies. It cannot be combined with
+// WithExpectedAudience or WithResourceMetadataURL.
+func WithAcceptAnyTenantAudience() Option {
+	return func(c *config) { c.acceptAnyTenantAudience = true }
+}
+
+// WithAcceptPermissionTokens admits UMA permission tokens (RPTs), which the
+// guard refuses by default (§10.1 rule 14). It is for a service that is itself
+// a UMA resource server, and does not replace WithExpectedAudience (an RPT
+// carries "axiam:user"). The identity then has IsPermissionToken set; reaching
+// a handler proves only that the token is genuine, so the handler must read
+// User.Permissions, or sit behind RequireAccess, which does.
+func WithAcceptPermissionTokens() Option {
+	return func(c *config) { c.acceptPermissionTokens = true }
 }
 
 // WithResourceMetadataURL turns on CONTRACT.md §28's MCP resource-server

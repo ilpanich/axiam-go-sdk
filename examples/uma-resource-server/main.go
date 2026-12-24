@@ -42,6 +42,8 @@ func main() {
 	ctx := context.Background()
 	baseURL := getenv("AXIAM_BASE_URL", "https://localhost:8443")
 	tenantSlug := getenv("AXIAM_TENANT_SLUG", "acme")
+	// The guard and the token endpoint both need the tenant UUID.
+	tenantID := os.Getenv("AXIAM_TENANT_ID")
 	listenAddr := getenv("AXIAM_LISTEN_ADDR", "127.0.0.1:8081")
 
 	client, err := axiam.NewClient(baseURL, tenantSlug,
@@ -62,7 +64,8 @@ func main() {
 	// a user token, and not this client's ambient session — the SDK will not
 	// substitute either, and the Protection API would refuse them anyway.
 	session, err := client.LoginClientCredentials(ctx, axiam.LoginClientCredentialsParams{
-		Scope: axiam.UmaProtectionScope,
+		Scope:    axiam.UmaProtectionScope,
+		TenantID: tenantID,
 	})
 	if err != nil {
 		log.Fatalf("failed to mint a PAT: %v", err)
@@ -113,7 +116,14 @@ func main() {
 		middleware.WithUmaChallenge(challenger),
 	)(http.HandlerFunc(invoiceHandler)))
 
-	guarded := middleware.Middleware(verifier, tenantSlug)(mux)
+	// The RPT a caller comes back with carries aud "axiam:user", and is refused
+	// unless the guard opts in (§10.1 rule 14): this service is a UMA resource
+	// server. RequireAccess then holds it to the permissions it names; a route
+	// behind the guard alone would have to read User.Permissions itself.
+	guarded := middleware.Middleware(verifier, tenantID,
+		middleware.WithExpectedAudience("axiam:user"),
+		middleware.WithAcceptPermissionTokens(),
+	)(mux)
 
 	fmt.Printf("registered invoice-7 as %s\n", registered.ID)
 	fmt.Printf("try:  curl -i http://%s/invoices/%s\n", listenAddr, registered.ID)

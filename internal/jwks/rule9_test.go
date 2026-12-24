@@ -108,7 +108,7 @@ func TestValidateClaimsDoesNotApplyRule9(t *testing.T) {
 		Exp:          &exp,
 		Confirmation: &Confirmation{X5tS256: testThumbprint},
 	}
-	if err := ValidateClaims(claims, ValidationOptions{Tenant: "acme"}); err != nil {
+	if err := ValidateClaims(claims, ValidationOptions{Tenant: "acme", AcceptAnyTenantAudience: true}); err != nil {
 		t.Fatalf("ValidateClaims checks rules 2-7, not rule 9: %v", err)
 	}
 	if err := VerifyCertificateBinding(claims, ""); err == nil {

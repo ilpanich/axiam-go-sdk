@@ -185,7 +185,7 @@ func TestMiddleware_AllowsValidTenant(t *testing.T) {
 	jwksSrv := newTestJWKSServer(t, pubJWK)
 	verifier := newTestVerifier(t, jwksSrv)
 
-	mw := Middleware(verifier, testConfiguredTenant)
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())
 
 	rec := &recordingHandler{}
 	h := mw(rec.handler())
@@ -210,7 +210,7 @@ func TestMiddleware_AllowsValidTenant_ViaCookie(t *testing.T) {
 	jwksSrv := newTestJWKSServer(t, pubJWK)
 	verifier := newTestVerifier(t, jwksSrv)
 
-	mw := Middleware(verifier, testConfiguredTenant)
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())
 
 	rec := &recordingHandler{}
 	h := mw(rec.handler())
@@ -235,7 +235,7 @@ func TestMiddleware_RejectsMissingOrInvalidToken(t *testing.T) {
 	jwksSrv := newTestJWKSServer(t, pubJWK)
 	verifier := newTestVerifier(t, jwksSrv)
 
-	mw := Middleware(verifier, testConfiguredTenant)
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())
 
 	t.Run("no credentials", func(t *testing.T) {
 		rec := &recordingHandler{}
@@ -303,7 +303,7 @@ func TestMiddleware_RejectsCrossTenant(t *testing.T) {
 	jwksSrv := newTestJWKSServer(t, pubJWK)
 	verifier := newTestVerifier(t, jwksSrv)
 
-	mw := Middleware(verifier, testConfiguredTenant)
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())
 
 	rec := &recordingHandler{}
 	h := mw(rec.handler())
@@ -341,7 +341,7 @@ func TestMiddleware_InjectsUser(t *testing.T) {
 	jwksSrv := newTestJWKSServer(t, pubJWK)
 	verifier := newTestVerifier(t, jwksSrv)
 
-	mw := Middleware(verifier, testConfiguredTenant)
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())
 
 	var gotUser *User
 	var gotOK bool
@@ -399,7 +399,7 @@ func TestMiddleware_CookieAuthStateChanging_WithoutCSRFHeader_Rejected(t *testin
 	jwksSrv := newTestJWKSServer(t, pubJWK)
 	verifier := newTestVerifier(t, jwksSrv)
 
-	mw := Middleware(verifier, testConfiguredTenant)
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())
 
 	rec := &recordingHandler{}
 	h := mw(rec.handler())
@@ -429,7 +429,7 @@ func TestMiddleware_CookieAuthStateChanging_WithMatchingCSRFHeader_Allowed(t *te
 	jwksSrv := newTestJWKSServer(t, pubJWK)
 	verifier := newTestVerifier(t, jwksSrv)
 
-	mw := Middleware(verifier, testConfiguredTenant)
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())
 
 	rec := &recordingHandler{}
 	h := mw(rec.handler())
@@ -456,7 +456,7 @@ func TestMiddleware_BearerAuthStateChanging_WithoutCSRF_Allowed(t *testing.T) {
 	jwksSrv := newTestJWKSServer(t, pubJWK)
 	verifier := newTestVerifier(t, jwksSrv)
 
-	mw := Middleware(verifier, testConfiguredTenant)
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())
 
 	rec := &recordingHandler{}
 	h := mw(rec.handler())
@@ -485,7 +485,7 @@ func TestMiddleware_CookieAuthSafeMethod_WithoutCSRF_Allowed(t *testing.T) {
 	jwksSrv := newTestJWKSServer(t, pubJWK)
 	verifier := newTestVerifier(t, jwksSrv)
 
-	mw := Middleware(verifier, testConfiguredTenant)
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())
 
 	rec := &recordingHandler{}
 	h := mw(rec.handler())
@@ -542,7 +542,7 @@ func TestMiddleware_RejectsTokenWithoutSubject(t *testing.T) {
 				t.Fatalf("marshal payload: %v", err)
 			}
 			rec := &recordingHandler{}
-			h := Middleware(verifier, testConfiguredTenant)(rec.handler())
+			h := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())(rec.handler())
 			req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 			req.Header.Set("Authorization", "Bearer "+signTestTokenRaw(t, priv, "kid-1", raw))
 			w := httptest.NewRecorder()

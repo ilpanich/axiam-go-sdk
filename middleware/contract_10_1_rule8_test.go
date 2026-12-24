@@ -66,7 +66,7 @@ func TestContract101_Rule8_GuardDecidesOnTheCallerTokenAndNoOther(t *testing.T) 
 	expired := signTestToken(t, priv, "kid-1", expiredClaims)
 
 	rv := &recordingVerifier{inner: real}
-	mw := Middleware(rv, testConfiguredTenant)
+	mw := Middleware(rv, testConfiguredTenant, WithAcceptAnyTenantAudience())
 
 	rec := &recordingHandler{}
 	h := mw(rec.handler())
@@ -104,7 +104,7 @@ func TestContract101_Rule8_NoIdentityIsInjectedOnRejection(t *testing.T) {
 	priv, pubJWK := generateTestKey(t, "kid-1")
 	jwksSrv := newTestJWKSServer(t, pubJWK)
 	verifier := newTestVerifier(t, jwksSrv)
-	mw := Middleware(verifier, testConfiguredTenant)
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())
 
 	claims := validClaims()
 	claims.Exp = at(time.Now().Add(-2 * time.Hour))

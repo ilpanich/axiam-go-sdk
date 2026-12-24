@@ -125,7 +125,7 @@ func TestContract101_RequiredNegativeSet(t *testing.T) {
 	priv, pubJWK := generateTestKey(t, "kid-1")
 	jwksSrv := newTestJWKSServer(t, pubJWK)
 	verifier := newTestVerifier(t, jwksSrv)
-	mw := Middleware(verifier, testConfiguredTenant)
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())
 
 	t.Run("rule 2 — expired token", func(t *testing.T) {
 		claims := validClaims()
@@ -174,7 +174,7 @@ func TestContract101_RequiredNegativeSet(t *testing.T) {
 	})
 
 	t.Run("rule 4 — guard with NO configured tenant fails closed", func(t *testing.T) {
-		unconfigured := Middleware(verifier, "")
+		unconfigured := Middleware(verifier, "", WithAcceptAnyTenantAudience())
 		// A perfectly good token, and it must STILL be rejected: an
 		// unconfigured guard has nothing to assert tenant_id against.
 		assertRejected(t, unconfigured, signTestToken(t, priv, "kid-1", validClaims()))
@@ -197,28 +197,28 @@ func TestContract101_IssuerIsConditional(t *testing.T) {
 	verifier := newTestVerifier(t, jwksSrv)
 
 	t.Run("unconfigured — no issuer check at all", func(t *testing.T) {
-		mw := Middleware(verifier, testConfiguredTenant)
+		mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())
 		claims := validClaims()
 		claims.Issuer = "https://whoever.example.com"
 		assertAdmitted(t, mw, signTestToken(t, priv, "kid-1", claims))
 	})
 
 	t.Run("configured and matching", func(t *testing.T) {
-		mw := Middleware(verifier, testConfiguredTenant, WithExpectedIssuer("https://axiam.example.com"))
+		mw := Middleware(verifier, testConfiguredTenant, WithExpectedIssuer("https://axiam.example.com"), WithAcceptAnyTenantAudience())
 		claims := validClaims()
 		claims.Issuer = "https://axiam.example.com"
 		assertAdmitted(t, mw, signTestToken(t, priv, "kid-1", claims))
 	})
 
 	t.Run("configured and MISMATCHED", func(t *testing.T) {
-		mw := Middleware(verifier, testConfiguredTenant, WithExpectedIssuer("https://axiam.example.com"))
+		mw := Middleware(verifier, testConfiguredTenant, WithExpectedIssuer("https://axiam.example.com"), WithAcceptAnyTenantAudience())
 		claims := validClaims()
 		claims.Issuer = "https://evil.example.com"
 		assertRejected(t, mw, signTestToken(t, priv, "kid-1", claims))
 	})
 
 	t.Run("configured but the token carries NO iss — fails closed", func(t *testing.T) {
-		mw := Middleware(verifier, testConfiguredTenant, WithExpectedIssuer("https://axiam.example.com"))
+		mw := Middleware(verifier, testConfiguredTenant, WithExpectedIssuer("https://axiam.example.com"), WithAcceptAnyTenantAudience())
 		assertRejected(t, mw, signTestToken(t, priv, "kid-1", validClaims()))
 	})
 }
@@ -231,7 +231,7 @@ func TestContract101_AudienceIsConditional(t *testing.T) {
 	verifier := newTestVerifier(t, jwksSrv)
 
 	t.Run("unconfigured — no audience check at all", func(t *testing.T) {
-		mw := Middleware(verifier, testConfiguredTenant)
+		mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())
 		claims := validClaims()
 		claims.Audience = "someone-elses-api"
 		assertAdmitted(t, mw, signTestToken(t, priv, "kid-1", claims))
@@ -270,7 +270,7 @@ func TestContract101_PositiveShapes(t *testing.T) {
 	priv, pubJWK := generateTestKey(t, "kid-1")
 	jwksSrv := newTestJWKSServer(t, pubJWK)
 	verifier := newTestVerifier(t, jwksSrv)
-	mw := Middleware(verifier, testConfiguredTenant)
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())
 
 	t.Run("absent nbf is valid (rule 3)", func(t *testing.T) {
 		claims := validClaims()

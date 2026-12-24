@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -454,6 +455,11 @@ func (v *Verifier) VerifyAccessTokenWithProofs(ctx context.Context, token []byte
 }
 
 func (v *Verifier) verifyAccessToken(ctx context.Context, token []byte, opts ValidationOptions, proofs PresentedProofs) (Claims, error) {
+	// Before the token is read: this is the application's error, not the
+	// caller's (§10.1 "Rule 6 at start-up").
+	if err := opts.CheckAudiencePolicy(); err != nil {
+		return Claims{}, err
+	}
 	claims, err := v.VerifySignatureOnlyUnchecked(ctx, token)
 	if err != nil {
 		return Claims{}, err
@@ -469,6 +475,14 @@ func (v *Verifier) verifyAccessToken(ctx context.Context, token []byte, opts Val
 	}
 	if err := ValidateClaims(claims, opts); err != nil {
 		return Claims{}, err
+	}
+	// Rule 14 — a permission token is not a sign-in.
+	if claims.IsPermissionToken {
+		if !opts.AcceptPermissionTokens || claims.malformedPermissions {
+			return Claims{}, ErrPermissionToken
+		}
+		oldest := opts.currentTime().Add(-ClockSkewLeeway).Unix()
+		claims.Permissions = slices.DeleteFunc(claims.Permissions, func(p RPTPermission) bool { return p.Exp <= oldest })
 	}
 	// Rule 9 — a token carrying cnf is not a bearer token, and MUST NOT be
 	// accepted as one without evidence that satisfies it. Nil-safe: an

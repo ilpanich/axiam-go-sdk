@@ -6,8 +6,9 @@ package jwks
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 // Claims is the SDK's plain claims struct, matching the field names AXIAM
@@ -46,6 +47,16 @@ type Claims struct {
 	// WebAuthn state tokens it signs with the access-token key, and on nothing
 	// else; the access-token path refuses a token that has it (§10.1 rule 11).
 	HasPurpose bool
+	// IsPermissionToken reports whether the payload has a "permissions" member
+	// at all, whatever its value: the mark of a UMA permission token (RPT,
+	// §10.1 rule 14). Such a token is refused unless
+	// ValidationOptions.AcceptPermissionTokens is set.
+	IsPermissionToken bool
+	// Permissions is an accepted RPT's unexpired entries, possibly none. It is
+	// nil for a token that is not an RPT.
+	Permissions []RPTPermission
+	// malformedPermissions: the member is present but not a list of entries.
+	malformedPermissions bool
 	// Exp is the "exp" claim (Unix seconds), or nil when the token carried no
 	// exp at all. A nil Exp MUST be rejected by any guard (§10.1 rule 2);
 	// ValidateClaims does so.
@@ -81,6 +92,47 @@ type Claims struct {
 	// ValidateClaims does NOT check it — it cannot, having no access to the
 	// connection's peer certificate. Use VerifyCertificateBinding.
 	Confirmation *Confirmation
+}
+
+// RPTPermission is one entry of a UMA permission token's "permissions" claim:
+// the scopes it was issued for on one resource (§20).
+type RPTPermission struct {
+	// ResourceID is the resource's UUID.
+	ResourceID string
+	// ResourceScopes are the actions the entry names on that resource.
+	ResourceScopes []string
+	// Exp is the entry's own expiry, seconds since the epoch.
+	Exp int64
+}
+
+// parsePermissions reads a "permissions" claim; ok is false unless it is an
+// array of well-formed entries (§10.1 rule 14 item 3). `[]` is well-formed and
+// grants nothing; `null` is not an array.
+func parsePermissions(raw json.RawMessage) (out []RPTPermission, ok bool) {
+	var entries []*struct {
+		ResourceID     *string   `json:"resource_id"`
+		ResourceScopes []*string `json:"resource_scopes"`
+		Exp            *int64    `json:"exp"`
+	}
+	if json.Unmarshal(raw, &entries) != nil || entries == nil {
+		return nil, false
+	}
+	out = make([]RPTPermission, 0, len(entries))
+	for _, e := range entries {
+		if e == nil || e.ResourceID == nil || e.ResourceScopes == nil || e.Exp == nil ||
+			len(*e.ResourceID) != 36 || uuid.Validate(*e.ResourceID) != nil {
+			return nil, false
+		}
+		scopes := make([]string, 0, len(e.ResourceScopes))
+		for _, s := range e.ResourceScopes {
+			if s == nil {
+				return nil, false
+			}
+			scopes = append(scopes, *s)
+		}
+		out = append(out, RPTPermission{ResourceID: *e.ResourceID, ResourceScopes: scopes, Exp: *e.Exp})
+	}
+	return out, true
 }
 
 // Confirmation is the RFC 7800 "cnf" claim.
@@ -147,8 +199,10 @@ type rawClaims struct {
 	Scope    json.RawMessage `json:"scope"`
 	RolesRaw json.RawMessage `json:"roles"`
 	Purpose  json.RawMessage `json:"purpose"`
-	Sid      string          `json:"sid"`
-	Cnf      *rawCnf         `json:"cnf"`
+	// A RawMessage holds the literal `null` too, so presence is len > 0.
+	Permissions json.RawMessage `json:"permissions"`
+	Sid         string          `json:"sid"`
+	Cnf         *rawCnf         `json:"cnf"`
 }
 
 // rawCnf is the wire shape of the "cnf" claim. A pointer in rawClaims so that
@@ -226,7 +280,17 @@ func parseClaims(payload []byte) (Claims, error) {
 		}
 	}
 
+	var permissions []RPTPermission
+	isRPT, wellFormed := len(raw.Permissions) > 0, false
+	if isRPT {
+		permissions, wellFormed = parsePermissions(raw.Permissions)
+	}
+
 	return Claims{
+		IsPermissionToken:    isRPT,
+		Permissions:          permissions,
+		malformedPermissions: isRPT && !wellFormed,
+
 		Subject:    raw.Sub,
 		TenantID:   raw.TenantID,
 		OrgID:      raw.OrgID,
@@ -248,6 +312,9 @@ func parseClaims(payload []byte) (Claims, error) {
 	}, nil
 }
 
+// maxNumericDate bounds the magnitude of a time claim.
+const maxNumericDate = 1 << 53
+
 // numericDate converts a raw JSON value into a NumericDate (RFC 7519 §2: "A
 // JSON numeric value"). It returns (nil, nil) when the claim is absent or
 // JSON null, and an error when the claim is present but not a JSON number —
@@ -265,8 +332,12 @@ func numericDate(raw json.RawMessage) (*int64, error) {
 	if err := json.Unmarshal(raw, &seconds); err != nil {
 		return nil, fmt.Errorf("expected a JSON number: %w", err)
 	}
-	if math.IsNaN(seconds) || math.IsInf(seconds, 0) {
-		return nil, fmt.Errorf("expected a finite JSON number")
+	// Range first, converting after: an out-of-range float-to-int conversion
+	// is implementation-defined (and on amd64 turns a huge nbf into the far
+	// past), and time.Unix overflows long before int64 does. 2^53 is past
+	// every real date. NaN fails the check too.
+	if !(seconds >= -maxNumericDate && seconds <= maxNumericDate) {
+		return nil, fmt.Errorf("NumericDate is out of range")
 	}
 	// RFC 7519 permits a non-integer NumericDate; truncate toward zero, the
 	// same rounding every sibling SDK applies.

@@ -41,6 +41,8 @@ import (
 func main() {
 	baseURL := getenv("AXIAM_BASE_URL", "https://localhost:8443")
 	tenantSlug := getenv("AXIAM_TENANT_SLUG", "acme")
+	// The guard compares the token's tenant_id claim, which is a UUID.
+	tenantID := os.Getenv("AXIAM_TENANT_ID")
 	listenAddr := getenv("AXIAM_LISTEN_ADDR", "127.0.0.1:8080")
 
 	// NewJWKSVerifier is the middleware-guard-friendly entry point exposed
@@ -75,18 +77,16 @@ func main() {
 	// nbf, asserted tenant_id, and a bounded 60 s clock skew — and returns
 	// standardized 401/403 JSON before the handler runs on any failure.
 	//
-	// WithExpectedIssuer/WithExpectedAudience are the CONDITIONAL §10.1
-	// rule-5/rule-6 checks: they are unset by default (no check at all), and
-	// wired here only when this deployment actually has an expectation to
-	// assert. Nothing is hardcoded — both come from the environment.
-	guardOpts := []middleware.Option{}
+	// An audience is REQUIRED (§10.1 rule 6): Middleware panics without one.
+	// "axiam:user" is the audience of people's tokens; a service that serves
+	// machines expects "axiam:m2m". WithExpectedIssuer is optional.
+	guardOpts := []middleware.Option{
+		middleware.WithExpectedAudience(getenv("AXIAM_EXPECTED_AUDIENCE", "axiam:user")),
+	}
 	if issuer := os.Getenv("AXIAM_EXPECTED_ISSUER"); issuer != "" {
 		guardOpts = append(guardOpts, middleware.WithExpectedIssuer(issuer))
 	}
-	if audience := os.Getenv("AXIAM_EXPECTED_AUDIENCE"); audience != "" {
-		guardOpts = append(guardOpts, middleware.WithExpectedAudience(audience))
-	}
-	guarded := middleware.Middleware(verifier, tenantSlug, guardOpts...)(mux)
+	guarded := middleware.Middleware(verifier, tenantID, guardOpts...)(mux)
 
 	fmt.Printf("Listening on http://%s — GET /protected requires an AXIAM session; GET /docs/{id} additionally requires a documents:read authorization check\n", listenAddr)
 	if err := http.ListenAndServe(listenAddr, guarded); err != nil {

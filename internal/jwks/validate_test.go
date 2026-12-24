@@ -29,7 +29,7 @@ const (
 // baseOpts is a minimally-valid ValidationOptions: tenant configured, no
 // issuer/audience expectation, clock pinned.
 func baseOpts(now time.Time) ValidationOptions {
-	return ValidationOptions{Tenant: testTenant, now: fixedNow(now)}
+	return ValidationOptions{Tenant: testTenant, now: fixedNow(now), AcceptAnyTenantAudience: true}
 }
 
 // validClaims is a token that should pass every rule under baseOpts.
@@ -54,7 +54,7 @@ func TestValidateClaims_Rule4Tenant(t *testing.T) {
 	now := time.Unix(1_785_700_000, 0)
 
 	t.Run("unconfigured guard fails closed", func(t *testing.T) {
-		opts := ValidationOptions{Tenant: "", now: fixedNow(now)}
+		opts := ValidationOptions{Tenant: "", now: fixedNow(now), AcceptAnyTenantAudience: true}
 		if err := ValidateClaims(validClaims(now), opts); !errors.Is(err, ErrNoConfiguredTenant) {
 			t.Fatalf("want ErrNoConfiguredTenant, got %v", err)
 		}
@@ -230,7 +230,7 @@ func TestValidateClaims_Rule6Audience(t *testing.T) {
 // to time.Now rather than a zero Time (which would make every token expired).
 func TestValidationOptions_CurrentTimeDefaultsToWallClock(t *testing.T) {
 	before := time.Now()
-	got := ValidationOptions{Tenant: testTenant}.currentTime()
+	got := ValidationOptions{Tenant: testTenant, AcceptAnyTenantAudience: true}.currentTime()
 	after := time.Now()
 
 	if got.Before(before.Add(-time.Second)) || got.After(after.Add(time.Second)) {
@@ -239,7 +239,7 @@ func TestValidationOptions_CurrentTimeDefaultsToWallClock(t *testing.T) {
 
 	// And a token valid against the wall clock passes with no seam at all.
 	c := Claims{Subject: "user-123", TenantID: testTenant, Exp: at(time.Now().Add(time.Hour))}
-	if err := ValidateClaims(c, ValidationOptions{Tenant: testTenant}); err != nil {
+	if err := ValidateClaims(c, ValidationOptions{Tenant: testTenant, AcceptAnyTenantAudience: true}); err != nil {
 		t.Fatalf("wall-clock validation should pass, got %v", err)
 	}
 }
@@ -361,7 +361,7 @@ func TestVerifyAccessToken(t *testing.T) {
 		token := signEdDSA(t, priv, "kid-1", Claims{
 			Subject: "user-1", TenantID: testTenant, Exp: at(now.Add(time.Hour)),
 		})
-		got, err := v.VerifyAccessToken(ctx, token, ValidationOptions{Tenant: testTenant})
+		got, err := v.VerifyAccessToken(ctx, token, ValidationOptions{Tenant: testTenant, AcceptAnyTenantAudience: true})
 		if err != nil {
 			t.Fatalf("expected success, got %v", err)
 		}
@@ -373,7 +373,7 @@ func TestVerifyAccessToken(t *testing.T) {
 	t.Run("signature failure short-circuits before claim policy", func(t *testing.T) {
 		// HS256 is refused by the alg allowlist before any keyset lookup, so
 		// this must NOT surface as a claim error.
-		if _, err := v.VerifyAccessToken(ctx, signHS256(t), ValidationOptions{Tenant: testTenant}); err == nil {
+		if _, err := v.VerifyAccessToken(ctx, signHS256(t), ValidationOptions{Tenant: testTenant, AcceptAnyTenantAudience: true}); err == nil {
 			t.Fatal("expected a signature-layer rejection")
 		} else if errors.Is(err, ErrTenantMismatch) || errors.Is(err, ErrMissingExp) {
 			t.Fatalf("signature failure must not be reported as a claim failure: %v", err)
@@ -384,7 +384,7 @@ func TestVerifyAccessToken(t *testing.T) {
 		token := signEdDSA(t, priv, "kid-1", Claims{
 			Subject: "user-1", TenantID: otherTenant, Exp: at(now.Add(time.Hour)),
 		})
-		if _, err := v.VerifyAccessToken(ctx, token, ValidationOptions{Tenant: testTenant}); !errors.Is(err, ErrTenantMismatch) {
+		if _, err := v.VerifyAccessToken(ctx, token, ValidationOptions{Tenant: testTenant, AcceptAnyTenantAudience: true}); !errors.Is(err, ErrTenantMismatch) {
 			t.Fatalf("want ErrTenantMismatch, got %v", err)
 		}
 		// The raw primitive accepts exactly what the guard rejects — that
@@ -398,11 +398,23 @@ func TestVerifyAccessToken(t *testing.T) {
 		token := signEdDSA(t, priv, "kid-1", Claims{
 			Subject: "user-1", TenantID: testTenant, // Exp deliberately nil
 		})
-		if _, err := v.VerifyAccessToken(ctx, token, ValidationOptions{Tenant: testTenant}); !errors.Is(err, ErrMissingExp) {
+		if _, err := v.VerifyAccessToken(ctx, token, ValidationOptions{Tenant: testTenant, AcceptAnyTenantAudience: true}); !errors.Is(err, ErrMissingExp) {
 			t.Fatalf("want ErrMissingExp, got %v", err)
 		}
 		if _, err := v.VerifySignatureOnlyUnchecked(ctx, token); err != nil {
 			t.Fatalf("raw primitive should accept it, got %v", err)
 		}
 	})
+}
+
+// A time claim no clock can hold is refused, not converted: a huge nbf used to
+// wrap to the distant past and pass rule 3.
+func TestParseClaims_OutOfRangeTimeClaimsAreRefused(t *testing.T) {
+	for _, value := range []string{"1e300", "-1e300", "1e400", "9223372036854775807", `"1"`, "true"} {
+		for _, claim := range []string{"exp", "nbf"} {
+			if _, err := parseClaims([]byte(`{"` + claim + `":` + value + `}`)); err == nil {
+				t.Errorf("%s=%s was accepted", claim, value)
+			}
+		}
+	}
 }

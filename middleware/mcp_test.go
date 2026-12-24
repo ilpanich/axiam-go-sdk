@@ -147,7 +147,11 @@ func buildMCPApp(t *testing.T, verifier jwksVerifier, opts mcpAppOptions) mcpApp
 	}
 
 	var mwOpts []Option
-	mwOpts = append(mwOpts, WithExpectedAudience(opts.expectedAudience))
+	if opts.expectedAudience == "" {
+		mwOpts = append(mwOpts, WithAcceptAnyTenantAudience())
+	} else {
+		mwOpts = append(mwOpts, WithExpectedAudience(opts.expectedAudience))
+	}
 	if opts.resourceMetadataURL != "" {
 		mwOpts = append(mwOpts, WithResourceMetadataURL(opts.resourceMetadataURL))
 	}
@@ -527,7 +531,7 @@ func TestMCP_AudienceMismatchRefused(t *testing.T) {
 				t.Fatalf("panic message must name both options, got %q", msg)
 			}
 		}()
-		Middleware(verifier, mcpTenant, WithResourceMetadataURL(mcpFixtureMetadataURL))
+		Middleware(verifier, mcpTenant, WithResourceMetadataURL(mcpFixtureMetadataURL), WithAcceptAnyTenantAudience())
 	})
 }
 

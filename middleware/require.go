@@ -170,6 +170,11 @@ func RequireAuth(opts ...RequireOption) func(http.Handler) http.Handler {
 // after the §10 guard: it never extracts or verifies a token itself, only
 // consuming the identity Middleware already injected.
 //
+// With a permission-token identity (User.IsPermissionToken) the action and
+// resource must first be named by one of the token's entries, else 403 with no
+// check call; when they are, the ordinary check still runs and decides
+// (§11.2 rule 12).
+//
 // Behavior (CONTRACT.md §11.2):
 //   - No authenticated identity in context -> 401 authentication_failed.
 //   - resolve returns an error, or an empty resource id -> 400 invalid_request
@@ -234,6 +239,15 @@ func RequireAccess(checker AccessChecker, action string, resolve ResourceResolve
 					msg = err.Error()
 				}
 				writeError(w, logCfg, http.StatusBadRequest, "invalid_request", msg)
+				return
+			}
+
+			// §11.2 rule 12: an RPT narrows what its subject may do here and
+			// never widens it. Outside its entries: 403, and no check is made.
+			if user.IsPermissionToken && !user.permits(action, resourceID) {
+				logAuthzOutcome(cfg.logger, action, resourceID, "authorization denied: outside the permission token")
+				setUmaChallenge(w, r, cfg, action, resourceID)
+				writeError(w, logCfg, http.StatusForbidden, "authorization_denied", "you do not have permission to perform this action")
 				return
 			}
 
@@ -417,7 +431,8 @@ func requireClaim(name string, claim func(*User) []string, want []string, kind s
 				writeError(w, &config{}, http.StatusUnauthorized, "authentication_failed", "no authenticated AXIAM identity in request context")
 				return
 			}
-			if !hasAnyRole(claim(user), want) {
+			// §11.2 rule 12: never for an RPT, whatever claims it also has.
+			if user.IsPermissionToken || !hasAnyRole(claim(user), want) {
 				writeError(w, &config{}, http.StatusForbidden, "authorization_denied", "you do not have the required "+kind+" for this action")
 				return
 			}

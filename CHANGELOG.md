@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **BREAKING:** `middleware.Middleware` panics unless an expected audience
+  (`WithExpectedAudience`) or the new `WithAcceptAnyTenantAudience` opt-out is given, and also with
+  both; `VerifyAccessToken`/`VerifyAccessTokenWithProofs` return the new `ErrGuardConfiguration`
+  for the same (CONTRACT §10.1, H-059). `WithExpectedAudience` now takes several values.
+  **Upgrade note:** every guard built without an audience stops at start-up. Add
+  `WithExpectedAudience("axiam:user")` (people) or `("axiam:m2m")` (machines), or, only if any
+  audience of the tenant really is welcome, `WithAcceptAnyTenantAudience()`. Direct verifiers set
+  `ExpectedAudience(s)` or `AcceptAnyTenantAudience`.
+- **BREAKING:** UMA permission tokens (RPTs) are refused by the guard and by `VerifyAccessToken*`
+  (`ErrPermissionToken`), where they were accepted as sign-ins (§10.1 rule 14).
+  **Upgrade note:** a UMA resource server adds `WithAcceptPermissionTokens()`
+  (`AcceptPermissionTokens`) and reads `User.Permissions`, or uses `RequireAccess`; without it,
+  requests carrying an RPT answer 401. New: `User.IsPermissionToken`, `User.Permissions`,
+  `RPTPermission`, `Claims.IsPermissionToken`, `Claims.Permissions`.
+- With a permission-token identity, `RequireAccess` answers 403 without a check call unless an
+  entry names the resource and action; `RequireRole` and `RequireScope` answer 403 (§11.2 rule 12).
+- A time claim outside ±2^53 is refused. An enormous `nbf` used to wrap to the distant past and
+  pass.
 - `webhook.Verify` refuses an empty secret (`ReasonSignatureMismatch`). A MAC under an empty key can
   be computed by anybody. **Upgrade note:** a receiver configured with no secret now rejects every
   delivery.

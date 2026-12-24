@@ -862,7 +862,9 @@ in either the returned error or any log output.
 
 ```go
 verifier, err := axiam.NewJWKSVerifier(ctx, baseURL, nil)
-guarded := middleware.Middleware(verifier, tenantSlug)(mux)
+guarded := middleware.Middleware(verifier, tenantID, // the tenant UUID
+	middleware.WithExpectedAudience("axiam:user"),
+)(mux)
 
 // inside a handler:
 user, ok := middleware.UserFromContext(r.Context())
@@ -884,12 +886,13 @@ never a skipped check:
 | 3 | `nbf` | Honoured when present; an `nbf` in the future is rejected. An absent `nbf` is valid. |
 | 4 | `tenant_id` | **Required and asserted** against the configured tenant. An absent claim — or a guard constructed with an empty tenant — is rejected. The JWKS is organization-wide, so a valid signature alone never bounds a token to a tenant. |
 | 5 | `iss` | Checked **only** when `WithExpectedIssuer` is configured. Unset by default. |
-| 6 | `aud` | Checked **only** when `WithExpectedAudience` is configured. Unset by default. |
+| 6 | `aud` | Must contain one of the `WithExpectedAudience` values. **`Middleware` panics** unless one is given or `WithAcceptAnyTenantAudience` is (contract 1.75). |
 | 7 | clock skew | `axiam.ClockSkewLeeway` — a named 60-second constant applied to rules 2 and 3. Deliberately **not** operator-configurable. |
 | 9 | `cnf` | A token carrying `cnf` is **not** a bearer token, and is not accepted as one without evidence (contract 1.51). See below. |
 | 10 | `typ` (contract 1.68) | When the protected header carries `typ`, it must be `at+jwt` (ASCII case-insensitive, an `application/` prefix allowed). An MFA-challenge, WebAuthn-state or logout token is refused, and so is a pre-1.67 access token (`typ: JWT`). A token with no `typ` is not refused by this rule. |
 | 11 | `purpose` (contract 1.68) | A token carrying a `purpose` claim, `null` included, is refused: AXIAM signs its MFA and WebAuthn purpose tokens with the access-token key. |
 | 12 | `kid` (contract 1.68) | **Required.** The key is selected by the header's `kid`, enforced by the JWKS library's key-set verification: no `kid` is refused, with no fallback to the only key of the set. An unknown `kid` causes at most one JWKS re-fetch per 60 s cooldown window, however many such tokens arrive, and is then refused (§12.4 rule 2). |
+| 14 | `permissions` (contract 1.75) | A UMA permission token (RPT) is **refused** unless `WithAcceptPermissionTokens` is set. |
 
 Rules 10–12 apply to the access-token path only (`VerifyAccessToken*`, `Middleware` and
 everything built on it); the ID-token and logout-token verifiers keep their own rules (§10.1
@@ -898,17 +901,34 @@ carries `typ: JWT` and is refused by rule 10, so every such token answers 401 un
 refreshes it against a 1.67 or later server; upgrade the server first, or accept 401s for at most
 one access-token lifetime (15 minutes by default).
 
-`iss` and `aud` are conditional and default to unset; this SDK hardcodes no
-issuer or audience. Configure them when your deployment has an expectation to
-assert — a guard fronting a user-facing resource server should generally
-expect `axiam:user`:
+**Name the audience (required).** `iss` is checked only when configured. The audience is
+required: without one, a token minted for another resource server, or for a machine, would be a
+sign-in here. Expect `axiam:user` where people call you and `axiam:m2m` where machines do; give
+several values to accept any of them. Nothing is filled in for you, and a blank value (an unset
+environment variable) counts as not set.
 
 ```go
-guarded := middleware.Middleware(verifier, tenantSlug,
+guarded := middleware.Middleware(verifier, tenantID,
 	middleware.WithExpectedIssuer("https://axiam.example.com"),
 	middleware.WithExpectedAudience("axiam:user"),
 )(mux)
 ```
+
+`WithAcceptAnyTenantAudience()` switches the check off, deliberately: any access token of the
+tenant is then admitted. It cannot be combined with `WithExpectedAudience` or
+`WithResourceMetadataURL`. `VerifyAccessToken` and `VerifyAccessTokenWithProofs` apply the same
+rule through `TokenValidationOptions` (`ExpectedAudience` or `ExpectedAudiences`, or
+`AcceptAnyTenantAudience`); with neither they return `ErrGuardConfiguration` before reading the
+token, which is your configuration error and not a reason to answer 401.
+`VerifySignatureOnlyUnchecked` checks no claim and is unaffected.
+
+**UMA permission tokens.** A token with a `permissions` claim answers for those resources and
+scopes, not for everything its subject may do, so the guard refuses it (401). A service that is
+a UMA resource server sets `WithAcceptPermissionTokens()` as well as the audience
+(`AcceptPermissionTokens` when verifying directly). `User.IsPermissionToken` then marks the
+identity and `User.Permissions` lists its unexpired entries. Reaching a handler proves only that
+the token is genuine: **a handler behind `Middleware` alone must read `User.Permissions`**, or
+sit behind `RequireAccess` (below), which does.
 
 **Rule 9 (`cnf`), and the contract-1.51 fix (BREAKING).** Before contract 1.51,
 `VerifyAccessToken` — the only method `Middleware` ever called — applied rules
@@ -964,7 +984,8 @@ cacheable fetch per interval:
 ```go
 feed, err := axiam.NewRevocationFeed(nil, baseURL)
 verifier, err := axiam.NewJWKSVerifier(ctx, baseURL, nil)
-guarded := middleware.Middleware(verifier.WithRevocationFeed(feed), tenantSlug)(mux)
+guarded := middleware.Middleware(verifier.WithRevocationFeed(feed), tenantID,
+	middleware.WithExpectedAudience("axiam:user"))(mux)
 ```
 
 **It is not a control, and every property follows from that.** It is off unless
@@ -1002,6 +1023,10 @@ other AXIAM SDK uses. They run strictly *after* the §10 guard — they never
 extract or verify a token themselves, only consuming the identity
 `Middleware` already injected — and they perform no decision caching: every
 request re-checks.
+
+With a permission-token identity (`WithAcceptPermissionTokens`, above), `RequireAuth` admits it;
+`RequireAccess` requires one of its entries to name the resource and action before it asks the
+server (else 403, no check call); `RequireRole` and `RequireScope` always answer 403.
 
 ```go
 verifier, err := axiam.NewJWKSVerifier(ctx, baseURL, nil)
@@ -1554,6 +1579,12 @@ calls rather than by inspection:
 The requested scope is the AXIAM **action**, so the ticket asks for exactly the
 authority that was refused and the engine's deny rules keep applying to
 whatever RPT comes back.
+
+**Accept the RPT that comes back.** The guard refuses permission tokens by default, so the
+caller's retry answers 401 unless `Middleware` has `WithAcceptPermissionTokens()` next to
+`WithExpectedAudience("axiam:user")`. `RequireAccess` then needs an unexpired entry naming the
+resource and action, else 403 without asking the server, and when one does the ordinary check
+still runs and its answer is final.
 
 Both halves run end-to-end in [`examples/uma-resource-server`](examples/uma-resource-server)
 and [`examples/uma-client`](examples/uma-client).
@@ -2471,7 +2502,7 @@ mux := http.NewServeMux()
 middleware.ServeProtectedResourceMetadata(mux, metadata) // GET /.well-known/oauth-protected-resource/mcp
 
 verifier, err := axiam.NewJWKSVerifier(ctx, baseURL, nil)
-guarded := middleware.Middleware(verifier, tenantSlug,
+guarded := middleware.Middleware(verifier, tenantID,
     middleware.WithExpectedAudience(metadata.Document.Resource), // §10.1 rule 6 — §28 adds no second audience option
     middleware.WithResourceMetadataURL(metadata.MetadataURL),    // turns §28 on for this guard
 )(mux)
@@ -2481,8 +2512,8 @@ That one option, `WithResourceMetadataURL`, is what turns §28 on. **Unset —
 the default — every guard's behaviour is byte-for-byte identical to what it
 was before §28 existed**: no `WWW-Authenticate` on any response, no status
 changed, no path exempted. Once set, `WithExpectedAudience` on the *same*
-`Middleware` call becomes mandatory — `Middleware` panics at construction,
-naming both options, if it is not (CONTRACT.md §28.5 rule 2). A resource
+`Middleware` call becomes mandatory, with exactly one value —
+`Middleware` panics at construction, naming both options, if it is not (CONTRACT.md §28.5 rule 2). A resource
 server that publishes "tokens for me carry this `aud`" and then does not
 check `aud` is opened by a token minted for a different resource server, so
 this is refused rather than merely discouraged.
