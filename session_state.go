@@ -158,9 +158,10 @@ type refreshFlight struct {
 
 // signIn is one sign-in in progress: it is adopted whole, or not at all.
 type signIn struct {
-	ended uint64 // how often the session had been ended when it began
-	held  []heldCookies
-	csrf  string
+	ended   uint64 // how often the session had been ended when it began
+	started uint64 // its place in the order sign-ins were started
+	held    []heldCookies
+	csrf    string
 }
 
 func (t *signIn) keep(s *sending) {
@@ -175,14 +176,18 @@ func (t *signIn) keep(s *sending) {
 func (c *Client) beginSignIn() *signIn {
 	c.session.credMu.Lock()
 	defer c.session.credMu.Unlock()
-	return &signIn{ended: c.session.ended}
+	c.session.started++
+	return &signIn{ended: c.session.ended, started: c.session.started}
 }
 
-// stillWanted refuses a sign-in a logout or close has overtaken; the caller
-// holds credMu.
+// stillWanted refuses a sign-in that a logout or close has overtaken, or that
+// completes after a later-started one was adopted; the caller holds credMu.
 func (c *Client) stillWanted(t *signIn) error {
 	if c.session.ended != t.ended {
 		return &AuthError{Message: "the client was logged out or closed while signing in"}
+	}
+	if t.started < c.session.adopted {
+		return &AuthError{Message: "a sign-in started after this one has already been adopted"}
 	}
 	return nil
 }
@@ -191,6 +196,8 @@ func (c *Client) stillWanted(t *signIn) error {
 func (c *Client) newGeneration() {
 	c.session.credEpoch++
 	c.session.changedAt = sendmark.Tick()
+	// A refresh still on the wire belongs to the session that is gone.
+	c.session.inflight = nil
 }
 
 // adoptCookieSession replaces whatever the client holds with the cookie session
@@ -212,6 +219,7 @@ func (c *Client) adoptCookieSession(t *signIn, apply func()) error {
 		return err
 	}
 	c.forgetSession()
+	c.session.adopted = t.started
 	c.store(t.held, t.csrf)
 	c.keepSessionIdentity(uuidOrNil(claims.OrgID), uuidOrNil(claims.TenantID))
 	c.session.guard.Load().Seed(
@@ -227,17 +235,17 @@ func (c *Client) adoptCookieSession(t *signIn, apply func()) error {
 }
 
 // adoptBearer replaces the credential with a bearer token (the mTLS device
-// login, or an OAuth2 grant adopted as the Client's credential).
+// login, or an OAuth2 grant adopted as the Client's credential). It is a login:
+// the cookies, CSRF token and identifiers of the session held before go in the
+// same step, and what the sign-in's own responses set is not kept.
 func (c *Client) adoptBearer(t *signIn, apply func()) error {
 	c.session.credMu.Lock()
 	defer c.session.credMu.Unlock()
 	if err := c.stillWanted(t); err != nil {
 		return err
 	}
-	c.store(t.held, t.csrf)
-	c.session.guard.Store(&refreshguard.Guard{})
-	c.session.memo.clear()
-	c.resetScopeUnknown()
+	c.forgetSession()
+	c.session.adopted = t.started
 	c.session.signedOut = false
 	c.newGeneration()
 	apply()

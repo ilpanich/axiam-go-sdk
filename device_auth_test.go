@@ -517,18 +517,20 @@ func TestLogout_ClearsTheDeviceCredential(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	// A cookie session must exist for Logout to proceed (it reads the jti
-	// off the axiam_access cookie), so establish one before adopting the
-	// device credential on top of it — the mixed-mode scenario rule 4
-	// describes.
+	// A cookie session first, then the device credential on top of it: the
+	// mixed-mode scenario rule 4 describes.
 	if _, err := client.Login(context.Background(), randomPassword(t), randomPassword(t)); err != nil {
 		t.Fatalf("Login: %v", err)
 	}
 	if _, err := client.AuthenticateDevice(context.Background()); err != nil {
 		t.Fatalf("AuthenticateDevice: %v", err)
 	}
-	if err := client.Logout(context.Background()); err != nil {
-		t.Fatalf("Logout: %v", err)
+	// Adopting the device credential was a login: the cookie session held
+	// before is gone, so there is none left to end, which Logout reports while
+	// it drops the device credential.
+	var noSession *AuthError
+	if err := client.Logout(context.Background()); !errors.As(err, &noSession) {
+		t.Fatalf("Logout: want *AuthError, got %v", err)
 	}
 	// §9 rule 8: after a logout an authenticated call fails without being
 	// sent, so no credential can travel with it.

@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: adopting a bearer credential, and the order of sign-ins
+
+- **Adopting a bearer credential is a login** (client credentials, device grant, CIBA, native
+  sign-in, device login): the cookies, CSRF token and remembered identifiers of a session held before
+  are cleared in the same step. They used to be sent beside the adopted token.
+  Upgrade note: the earlier cookie session is no longer usable or logged out through this client; log
+  it out first, or keep it on a client of its own. `Logout` on a client that holds only an adopted
+  credential clears it and returns `*AuthError`, as before.
+- **Sign-ins are ordered by when they started.** One that completes after a later-started sign-in was
+  adopted returns `*AuthError`. A later-started sign-in that fails blocks nothing.
+- **A logout after a second login ends that login's session**, also while a refresh of the first is
+  unanswered.
+
+### Changed: a code exchange without an ID token is refused
+
+- `OidcExchange` returns `*AuthError` with reason `id_token_missing`
+  (`ReasonIDTokenMissing`) and drops the other tokens when the answer has no `id_token`.
+
+### Fixed: two manifest entries for one resource
+
+- Two `resources` entries with one name and one parent are refused by `Plan` and `Apply` before any
+  request.
+
 ### Fixed: manifest resources with a duplicate name under one parent
 
 - **`Manifest().Plan` and `Apply` refuse with `*NetworkError`, before any write, when the server

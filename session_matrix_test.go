@@ -777,6 +777,11 @@ var bearerSignIns = []signInKind{
 			OnUserCode: func(DeviceAuthorization) error { return nil }})
 		return err
 	}},
+	{"nativeSignIn", "/oauth2/token", func(s *matrixServer, c *Client) error {
+		_, err := c.LoginWithProviderIdToken(bg, LoginWithProviderIdTokenParams{Provider: "google", IDToken: "x", Nonce: "n",
+			AdoptAsCredential: true, Configuration: s.configuration(), TenantID: raceOrg})
+		return err
+	}},
 	{"ciba", "/oauth2/token", func(s *matrixServer, c *Client) error {
 		_, err := c.CibaAwait(bg, cibaStarted, CibaAwaitParams{AdoptAsCredential: true, Configuration: s.configuration(), TenantID: raceOrg, Clock: instantClock{}})
 		return err
