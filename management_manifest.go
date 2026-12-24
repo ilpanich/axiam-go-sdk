@@ -570,6 +570,7 @@ func validateManifest(m ManagementManifest) error {
 	for _, sa := range m.ServiceAccounts {
 		serviceAccountNames = append(serviceAccountNames, [2]string{sa.Key, sa.Name})
 	}
+	problems = append(problems, duplicateResources(m.Resources)...)
 	problems = append(problems, duplicateNames("role", roleNames)...)
 	problems = append(problems, duplicateNames("group", groupNames)...)
 	problems = append(problems, duplicateNames("user", userNames)...)
@@ -698,6 +699,22 @@ func duplicateNames(kind string, specs [][2]string) []string {
 			problems = append(problems, fmt.Sprintf("%s specs %q and %q both name %q", kind, key, spec[0], spec[1]))
 		} else {
 			first[spec[1]] = spec[0]
+		}
+	}
+	return problems
+}
+
+// duplicateResources names every pair of specs that describe one resource: a
+// resource is identified by its name within a parent (§27.6 rule 2).
+func duplicateResources(specs []ResourceSpec) []string {
+	first := map[[2]string]string{}
+	var problems []string
+	for _, r := range specs {
+		identity := [2]string{r.Name, r.Parent}
+		if key, seen := first[identity]; seen {
+			problems = append(problems, fmt.Sprintf("resource specs %q and %q both name %q under the same parent", key, r.Key, r.Name))
+		} else {
+			first[identity] = r.Key
 		}
 	}
 	return problems

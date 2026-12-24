@@ -1344,3 +1344,28 @@ func TestManifestAdditions_AResourceIsMatchedByNameWithinItsParent(t *testing.T)
 		}
 	})
 }
+
+func TestManifestAdditions_TwoEntriesForOneResourceAreRefusedWithZeroWireCalls(t *testing.T) {
+	m := ManagementManifest{Resources: []ResourceSpec{
+		{Key: "a", Name: "site", ResourceType: "site"},
+		{Key: "door", Name: "door", ResourceType: "door", Parent: "a"},
+		{Key: "again", Name: "door", ResourceType: "gate", Parent: "a"},
+	}}
+	srv, c := managementServer(t)
+	before := srv.totalCalls()
+	_, planErr := c.Manifest().Plan(context.Background(), m)
+	_, applyErr := c.Manifest().Apply(context.Background(), m)
+	for _, err := range []error{planErr, applyErr} {
+		if err == nil || !strings.Contains(err.Error(), `"door"`) {
+			t.Errorf("want a refusal naming the resource, got %v", err)
+		}
+	}
+	if srv.totalCalls() != before {
+		t.Fatalf("a refusal makes zero wire calls, made %d", srv.totalCalls()-before)
+	}
+	// The same name under two parents, and as a root, are three resources.
+	m.Resources[2].Parent = ""
+	if err := validateManifest(m); err != nil {
+		t.Fatalf("distinct identities: %v", err)
+	}
+}
