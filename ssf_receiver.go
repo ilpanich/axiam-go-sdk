@@ -685,9 +685,13 @@ func (r *SsfReceiver) judge(ctx context.Context, set string, expectedJti *string
 		return SecurityEvent{}, refuseSet(SetFailureInvalidRequest, "no jti")
 	}
 	// §10.1 "Time claims": also an nbf, though a SET has none of its own.
-	if nbf, has := claims["nbf"]; has {
-		if _, err := numericdate.Parse(nbf); err != nil {
+	if raw, has := claims["nbf"]; has {
+		nbf, err := numericdate.Parse(raw)
+		if err != nil {
 			return SecurityEvent{}, refuseSet(SetFailureInvalidRequest, "nbf is not a valid time")
+		}
+		if nbf > float64(r.now().Unix()+int64(SsfIatFutureSkew/time.Second)) {
+			return SecurityEvent{}, refuseSet(SetFailureInvalidRequest, "nbf is in the future")
 		}
 	}
 	iat, err := numericdate.Parse(claims["iat"])

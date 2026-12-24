@@ -242,6 +242,14 @@ func RequireAccess(checker AccessChecker, action string, resolve ResourceResolve
 				return
 			}
 
+			// §11.2 rule 13: with no user id there is nobody to ask about, and
+			// an empty subject_id must never reach the server.
+			if user.UserID == "" {
+				logAuthzOutcome(cfg.logger, action, resourceID, "authorization denied: no user id")
+				writeError(w, logCfg, http.StatusForbidden, "authorization_denied", "you do not have permission to perform this action")
+				return
+			}
+
 			// §11.2 rule 12: an RPT narrows what its subject may do here and
 			// never widens it. Outside its entries: 403, and no check is made.
 			if user.IsPermissionToken && !user.permits(action, resourceID) {

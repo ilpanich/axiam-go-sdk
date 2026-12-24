@@ -1205,3 +1205,19 @@ func (k setKey) signSetRaw(t *testing.T, claims string) string {
 		"." + base64.RawURLEncoding.EncodeToString([]byte(claims))
 	return input + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(k.priv, []byte(input)))
 }
+
+// §32.7: a SET with an nbf beyond the 300 s tolerance is refused.
+func TestSsfReceiver_AFutureNbfIsRefused(t *testing.T) {
+	key := newSetKey(t)
+	s := newSsfServer(t, key)
+	r, _ := newReceiver(t, s)
+	now := time.Now().Unix()
+	for _, ahead := range []int64{3600, 310} {
+		if got := refusalReason(t, r, key.signSet(t, with(setClaims(), "nbf", now+ahead))); got != SetFailureInvalidRequest {
+			t.Fatalf("nbf %d s ahead: got %s", ahead, got)
+		}
+	}
+	if _, err := r.VerifySet(context.Background(), key.signSet(t, with(setClaims(), "nbf", now+290))); err != nil {
+		t.Fatalf("nbf inside the tolerance: %v", err)
+	}
+}

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: guard and token checks
+
+- **A security event token with an `nbf` more than 300 s ahead is refused.**
+- **`RequireAccess` refuses a user with an empty id without a check call.**
+
 ### Fixed: sessions (CONTRACT.md §9 rules 8 and 9)
 
 - **A refresh that a login, logout or `Close` overtakes is discarded.** Its cookies and CSRF token are
