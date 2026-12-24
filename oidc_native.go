@@ -201,7 +201,7 @@ func (c *Client) LoginWithProviderIdToken(ctx context.Context, params LoginWithP
 		// Same posture as LoginClientCredentials (§37.2 rule 9): a new
 		// credential with no LoginUserInfo resets the §5.2 gate and replaces
 		// any adopted device credential.
-		if err := c.adoptBearer(signingIn, func() { c.adoptAsBearer(tokenSet.AccessToken) }); err != nil {
+		if err := c.adoptBearer(signingIn, func() { c.adoptAsBearer(tokenSet.AccessToken, nativeGrant) }); err != nil {
 			return OidcTokenSet{}, err
 		}
 	}

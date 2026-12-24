@@ -526,11 +526,10 @@ func TestLogout_ClearsTheDeviceCredential(t *testing.T) {
 		t.Fatalf("AuthenticateDevice: %v", err)
 	}
 	// Adopting the device credential was a login: the cookie session held
-	// before is gone, so there is none left to end, which Logout reports while
-	// it drops the device credential.
-	var noSession *AuthError
-	if err := client.Logout(context.Background()); !errors.As(err, &noSession) {
-		t.Fatalf("Logout: want *AuthError, got %v", err)
+	// before is gone, and a device token names no session, so Logout discards
+	// it and succeeds.
+	if err := client.Logout(context.Background()); err != nil {
+		t.Fatalf("Logout: %v", err)
 	}
 	// §9 rule 8: after a logout an authenticated call fails without being
 	// sent, so no credential can travel with it.

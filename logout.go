@@ -22,6 +22,11 @@ func (c *Client) Logout(ctx context.Context) error {
 	// The client holds nothing of the session from here on, whatever the
 	// server answers and whenever it does (§9 rule 9).
 	d := c.detach()
+	if d.sessionless {
+		// The adopted token names no session of this client's own: it is
+		// discarded and nothing is sent (§6.1 rule 11).
+		return nil
+	}
 
 	ctx, cancel := context.WithTimeout(ctx, totalTimeout(c.httpc.Timeout))
 	defer cancel()
@@ -49,6 +54,9 @@ func (c *Client) Logout(ctx context.Context) error {
 		if over, err := d.refresh(ctx); over || err != nil {
 			return err
 		}
+	}
+	if d.bearer != "" {
+		return d.sendBearer(ctx)
 	}
 	if d.access == "" {
 		return &AuthError{Message: "no active session to log out"}
@@ -86,6 +94,8 @@ type detached struct {
 	workspace     refreshRequestBody
 	workspaceSeen bool
 	flight        *refreshFlight
+	bearer        Sensitive // an native sign-in token, which ends its own session
+	sessionless   bool      // an adopted token that names no session
 }
 
 // detach takes what a logout needs and ends the session in one step.
@@ -105,6 +115,12 @@ func (c *Client) detach() *detached {
 	orgID, haveOrg := c.resolvedOrgID()
 	d.workspace = refreshRequestBody{TenantID: tenantID, OrgID: orgID}
 	d.workspaceSeen = haveTenant && haveOrg
+	switch token, grant := c.adoptedBearer(); {
+	case token != "" && grant == nativeGrant:
+		d.bearer = token
+	case token != "" || c.deviceCredential() != "":
+		d.sessionless = true
+	}
 	c.session.inflight = nil
 	c.endSession()
 	return d
@@ -174,6 +190,9 @@ func (d *detached) post(ctx context.Context, path string, body any, cookies []*h
 	if d.csrf != "" {
 		req.Header.Set("X-CSRF-Token", d.csrf)
 	}
+	if d.bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+d.bearer.expose())
+	}
 	for _, ck := range cookies {
 		req.AddCookie(ck)
 	}
@@ -216,6 +235,25 @@ func (d *detached) send(ctx context.Context) (*http.Response, error) {
 		return nil, &AuthError{Message: "access token has no session id (jti) to log out"}
 	}
 	return d.post(ctx, logoutPath, logoutRequestBody{SessionID: sessionID}, d.logoutWith)
+}
+
+// sendBearer ends the session of an native sign-in token, which authenticates
+// its own logout.
+func (d *detached) sendBearer(ctx context.Context) error {
+	var sessionID uuid.UUID
+	if claims, err := decodeUnverifiedClaims(d.bearer.expose()); err == nil {
+		// The server takes the session from the token; the body is not read.
+		sessionID, _ = uuid.Parse(claims.Jti)
+	}
+	resp, err := d.post(ctx, logoutPath, logoutRequestBody{SessionID: sessionID}, nil)
+	if err != nil {
+		return err
+	}
+	defer drain(resp)
+	if resp.StatusCode >= 300 {
+		return mapErrorResponse(resp)
+	}
+	return nil
 }
 
 // drain consumes and closes a response body so its connection can be reused.

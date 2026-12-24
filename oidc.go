@@ -237,6 +237,7 @@ type oidcState struct {
 
 	adoptedMu    sync.Mutex
 	adoptedToken Sensitive
+	adoptedGrant bearerGrant
 }
 
 // ---------------------------------------------------------------------------
@@ -704,7 +705,7 @@ func (c *Client) LoginClientCredentials(ctx context.Context, params LoginClientC
 		// must not survive it) and replaces any adopted §6.1 device
 		// credential (N4.4's "client-credentials adoption" is one of the
 		// session-establishing calls that does).
-		if err := c.adoptBearer(signingIn, func() { c.adoptAsBearer(tokenSet.AccessToken) }); err != nil {
+		if err := c.adoptBearer(signingIn, func() { c.adoptAsBearer(tokenSet.AccessToken, sessionlessGrant) }); err != nil {
 			return OidcTokenSet{}, err
 		}
 	}

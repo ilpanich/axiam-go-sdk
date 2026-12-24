@@ -412,13 +412,32 @@ func (c *Client) adoptOidcCredential(accessToken Sensitive) {
 	}
 }
 
+// bearerGrant is the grant an adopted token came from, which decides what a
+// logout does with it (§6.1 rule 11).
+type bearerGrant int
+
+const (
+	// sessionlessGrant: client_credentials and RFC 8628 name no session, and a
+	// CIBA token names the session of the device that approved.
+	sessionlessGrant bearerGrant = iota
+	nativeGrant                  // native sign-in: a session of its own
+)
+
 // adoptAsBearer replaces any device credential with an OAuth2 grant's access
 // token; adoptBearer has made the session change.
-func (c *Client) adoptAsBearer(accessToken Sensitive) {
+func (c *Client) adoptAsBearer(accessToken Sensitive, grant bearerGrant) {
 	c.replaceDeviceCredential()
 	c.session.oidc.adoptedMu.Lock()
 	defer c.session.oidc.adoptedMu.Unlock()
 	c.session.oidc.adoptedToken = accessToken
+	c.session.oidc.adoptedGrant = grant
+}
+
+// adoptedBearer is the adopted OAuth2 token, if any, and the grant it came from.
+func (c *Client) adoptedBearer() (Sensitive, bearerGrant) {
+	c.session.oidc.adoptedMu.Lock()
+	defer c.session.oidc.adoptedMu.Unlock()
+	return c.session.oidc.adoptedToken, c.session.oidc.adoptedGrant
 }
 
 // adoptedOidcCredential reads the currently adopted credential, if any (""

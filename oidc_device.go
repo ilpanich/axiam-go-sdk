@@ -416,7 +416,7 @@ func (c *Client) DeviceLogin(ctx context.Context, params DeviceLoginParams) (Oid
 				// comment in oidc.go's LoginClientCredentials — this is the
 				// same adoption shape, over the §14 device grant rather
 				// than client_credentials.
-				if err := c.adoptBearer(signingIn, func() { c.adoptAsBearer(tokenSet.AccessToken) }); err != nil {
+				if err := c.adoptBearer(signingIn, func() { c.adoptAsBearer(tokenSet.AccessToken, sessionlessGrant) }); err != nil {
 					return OidcTokenSet{}, err
 				}
 			}

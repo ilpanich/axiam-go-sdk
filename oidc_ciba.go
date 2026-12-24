@@ -740,7 +740,7 @@ func (c *Client) CibaAwait(ctx context.Context, initiated CibaInitiateResponse, 
 		}, bound)
 		if err == nil {
 			if params.AdoptAsCredential {
-				if err := c.adoptBearer(signingIn, func() { c.adoptAsBearer(set.AccessToken) }); err != nil {
+				if err := c.adoptBearer(signingIn, func() { c.adoptAsBearer(set.AccessToken, sessionlessGrant) }); err != nil {
 					return OidcTokenSet{}, err
 				}
 			}

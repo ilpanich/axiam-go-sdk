@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: a password or single-use proof is sent once
+
+- **A request with `current_password`, a TOTP code, a WebAuthn `state_token` or a provider-link
+  `state`, and the provider-link start, complete and unlink calls, are not replayed after a `401`**
+  and start no refresh. A wrong password used to be sent, and counted by the account lockout, twice.
+  With an access token the client knows to be gone, it refreshes before sending.
+  Upgrade note: a `401` from these calls now reaches the caller.
+
+### Fixed: redirects
+
+- **No redirect is followed for any request other than `GET` or `HEAD`**, whatever the host: the
+  call fails with `*NetworkError`. A `307`/`308` used to send the request, body included, again.
+  Upgrade note: give the client the final base URL.
+
+### Fixed: logout with an adopted credential
+
+- **`Logout` ends the session of an adopted native sign-in token.** With a client-credentials,
+  device-certificate, device-grant or CIBA token it discards the credential, sends nothing and
+  succeeds (it returned `*AuthError`).
+
 ### Changed: a gRPC call without an access token is not sent
 
 - **A channel built by `grpc.NewGRPCClient` refuses a call for which the interceptor attached no
@@ -22,8 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sign-in, device login): the cookies, CSRF token and remembered identifiers of a session held before
   are cleared in the same step. They used to be sent beside the adopted token.
   Upgrade note: the earlier cookie session is no longer usable or logged out through this client; log
-  it out first, or keep it on a client of its own. `Logout` on a client that holds only an adopted
-  credential clears it and returns `*AuthError`, as before.
+  it out first, or keep it on a client of its own.
 - **Sign-ins are ordered by when they started.** One that completes after a later-started sign-in was
   adopted returns `*AuthError`. A later-started sign-in that fails blocks nothing.
 - **A logout after a second login ends that login's session**, also while a refresh of the first is

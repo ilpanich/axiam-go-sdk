@@ -291,6 +291,10 @@ See [`examples/authz-check`](./examples/authz-check).
 ### One client, one session at a time (§9)
 
 A REST call answered `401` is refreshed and replayed once; concurrent calls share that one refresh.
+A request that carries the current password or a single-use proof (a TOTP code, a WebAuthn state
+token, a provider-link state) and the provider-link operations other than the list are sent once:
+their `401` is the answer and starts no refresh. When the access token is already gone, the client
+refreshes before sending them. No redirect is followed for any request other than `GET` or `HEAD`.
 A sign-in, `Logout` or `Close` overtakes everything sent before it: late answers are not stored,
 their requests are not repeated, waiting retries and device or CIBA polls are abandoned, and
 `ListAll` and manifest `Plan`/`Apply` stop before their next request. Sign-in, refresh and logout
@@ -300,6 +304,11 @@ have a total deadline, response body included.
 the access token has expired, or is refused, it refreshes once, privately, and logs out with the
 result; a refused refresh means the session is already over and `Logout` succeeds. Any other failure
 is returned, because the session may still be live at the server.
+
+With an adopted bearer credential, `Logout` sends a native sign-in token to the logout endpoint,
+which ends its session. A client-credentials, device-certificate, device-grant or CIBA token is only
+discarded: nothing is sent and `Logout` succeeds. An application that holds a refresh token from CIBA
+or the device grant ends that grant with `Revoke`.
 
 ### gRPC authorization checks (§1, §5, §9)
 
