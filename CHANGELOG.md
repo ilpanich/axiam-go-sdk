@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Documented and tested: `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` are offered after
+  `X25519MLKEM768` on REST, gRPC and AMQP by every supported Go version (§6.2 rule 7, PQ-1).
+  No `prefer_strongest_kex` option: `crypto/tls` ignores the order of a configured list.
+
 ### Security
 
 - **BREAKING:** `middleware.Middleware` panics unless an expected audience

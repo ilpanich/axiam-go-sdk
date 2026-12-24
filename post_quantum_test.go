@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -180,5 +181,42 @@ func TestPostQuantumKex_QueryMatchesClientHello(t *testing.T) {
 				t.Fatal("GODEBUG=tlsmlkem=0 still offered X25519MLKEM768")
 			}
 		})
+	}
+}
+
+// Required test 4 (contract 1.75, §6.2 rule 7): the further hybrid groups are
+// crypto/tls defaults on every supported Go (1.26+), so the SDK sets no list;
+// this pins what that default offers, and a handshake on one of them.
+func TestPostQuantumKex_REST_FurtherHybridGroups(t *testing.T) {
+	var offered []tls.CurveID
+	pki := pqkextest.NewPKI(t)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.TLS = pki.ServerConfig(tls.SecP256r1MLKEM768)
+	srv.TLS.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		offered = slices.Clone(hello.SupportedCurves)
+		return nil, nil
+	}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	client, err := NewClient(srv.URL, "acme", WithCustomCA(pki.CAPEM))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	if err := pqGet(client, srv.URL); err != nil {
+		t.Fatalf("SecP256r1MLKEM768-only handshake failed: %v", err)
+	}
+	if got := client.NegotiatedKeyExchangeGroup(); got != "SecP256r1MLKEM768" {
+		t.Fatalf("NegotiatedKeyExchangeGroup = %q", got)
+	}
+
+	hybrids := []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024}
+	if len(offered) < 4 || !slices.Equal(offered[:3], hybrids) || !slices.Contains(offered[3:], tls.X25519) {
+		t.Fatalf("supported_groups = %v", offered)
+	}
+	for _, pureMLKEM := range []tls.CurveID{0x0200, 0x0201, 0x0202} {
+		if slices.Contains(offered, pureMLKEM) {
+			t.Fatalf("a pure ML-KEM group is offered: %v", offered)
+		}
 	}
 }

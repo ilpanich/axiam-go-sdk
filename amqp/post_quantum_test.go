@@ -68,3 +68,11 @@ func TestPostQuantumKex_AMQP_NegotiatedGroupNilConnection(t *testing.T) {
 		t.Fatalf("transport without a TLS connection reported %q", got)
 	}
 }
+
+// Required test 4 (contract 1.75): a server accepting only SecP256r1MLKEM768.
+func TestPostQuantumKex_AMQP_FurtherHybridOnlyServer(t *testing.T) {
+	h := dialPQ(t, pqkextest.NewPKI(t), tls.SecP256r1MLKEM768)
+	if h.Err != nil || h.Group != tls.SecP256r1MLKEM768 {
+		t.Fatalf("negotiated %v: %v", h.Group, h.Err)
+	}
+}

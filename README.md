@@ -549,12 +549,25 @@ client offers the hybrid group first. This SDK does, on all three transports.
 
 **How it is offered.** The SDK does not set `tls.Config.CurvePreferences`: since Go 1.24 the
 runtime default *is* `X25519MLKEM768` first (followed, from Go 1.26, by `SecP256r1MLKEM768` and
-`SecP384r1MLKEM1024`, then X25519, P-256, P-384, P-521), and an X25519 key share is sent beside
-the hybrid one, so a classical-only server answers without a `HelloRetryRequest`. An explicit
+`SecP384r1MLKEM1024`, then the classical curves), and a classical key share is sent beside
+the hybrid one, so a classical-only server can usually answer without a `HelloRetryRequest`. An explicit
 list could not do better — `crypto/tls` ignores the *order* of an explicit `CurvePreferences`
 and only filters its own default order by it. The SDK configures only the `tls.Config` values
 it builds itself; `http.DefaultTransport`, GODEBUG and every caller-owned object are left as
 they are.
+
+**The further hybrid groups (§6.2 rule 7, contract 1.75).** `SecP256r1MLKEM768` and
+`SecP384r1MLKEM1024` are offered after `X25519MLKEM768` by every Go version this module supports
+(1.26 and later, the floor being 1.26), with no key share of their own and no pure ML-KEM group.
+`GODEBUG=tlssecpmlkem=0` or `tlsmlkem=0` removes them. The order of the classical curves follows
+your application's Go version: X25519, P-256, P-384, P-521 up to a `go 1.26` module, and P-384,
+P-521, X25519, P-256 from `go 1.27` (`GODEBUG=tlsdemote256ecc=0` restores the former). The SDK
+cannot reorder them.
+
+**No `prefer_strongest_kex` option (§6.2 rule 8).** The SDK declines it because `crypto/tls`
+ignores the order of `CurvePreferences` (since Go 1.24): `X25519MLKEM768` is always preferred
+over `SecP384r1MLKEM1024` when both are offered, and dropping the other groups instead would
+break the required fallback.
 
 **The capability query.** `axiam.PostQuantumKexAvailable()` returns a
 `PostQuantumKexSupport{REST, GRPC, AMQP bool}`; `client.PostQuantumKexAvailable()` answers REST
