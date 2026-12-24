@@ -67,7 +67,8 @@ func writeSecret(path, content string) error {
 }
 
 func newOperatorClient() (*axiam.Client, error) {
-	opts := []axiam.Option{}
+	// A password sign-in names the organization as well as the tenant (§5.1).
+	opts := []axiam.Option{axiam.WithOrgSlug(env("AXIAM_ORG", "globex"))}
 	if ca := os.Getenv("AXIAM_ORG_CA"); ca != "" {
 		pem, err := os.ReadFile(ca)
 		if err != nil {

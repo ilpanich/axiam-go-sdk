@@ -39,7 +39,9 @@ func randomSuffix() string {
 
 func main() {
 	ctx := context.Background()
-	client, err := axiam.NewClient(env("AXIAM_URL", "https://axiam.example.com"), env("AXIAM_TENANT", "acme"))
+	// A password sign-in names the organization as well as the tenant (§5.1).
+	client, err := axiam.NewClient(env("AXIAM_URL", "https://axiam.example.com"), env("AXIAM_TENANT", "acme"),
+		axiam.WithOrgSlug(env("AXIAM_ORG", "globex")))
 	if err != nil {
 		log.Fatal(err)
 	}

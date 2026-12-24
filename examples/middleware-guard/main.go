@@ -17,6 +17,9 @@
 // missing, 403 if denied, and 503 (fail closed) if the authz endpoint
 // itself is unreachable.
 //
+// Set AXIAM_TENANT_ID (the tenant UUID), AXIAM_SERVICE_CLIENT_ID and
+// AXIAM_SERVICE_CLIENT_SECRET.
+//
 // This example is illustrative/compilable — it starts a real net/http
 // server bound to AXIAM_LISTEN_ADDR (default 127.0.0.1:8080) and does not
 // require a live AXIAM server to `go build ./examples/middleware-guard/...`
@@ -35,6 +38,7 @@ import (
 	"os"
 
 	axiam "github.com/ilpanich/axiam-go-sdk"
+	"github.com/ilpanich/axiam-go-sdk/examples/internal/serviceaccount"
 	"github.com/ilpanich/axiam-go-sdk/middleware"
 )
 
@@ -57,9 +61,17 @@ func main() {
 	// The same *axiam.Client used for REST calls elsewhere in this SDK
 	// satisfies middleware.AccessChecker via its CheckAccessAs method
 	// (CONTRACT.md §11.2.2) — no separate authz client type is needed.
-	client, err := axiam.NewClient(baseURL, tenantSlug)
+	//
+	// The client asks about the caller of each request, so it signs in as a
+	// service account whose role grants authz:check_as. No sign-in, no server.
+	client, err := axiam.NewClient(baseURL, tenantSlug,
+		axiam.WithOidcClientID(os.Getenv("AXIAM_SERVICE_CLIENT_ID")),
+		axiam.WithOidcClientSecret(os.Getenv("AXIAM_SERVICE_CLIENT_SECRET")))
 	if err != nil {
 		log.Fatalf("failed to construct client: %v", err)
+	}
+	if err := serviceaccount.SignIn(context.Background(), client, tenantID, nil); err != nil {
+		log.Fatalf("service account sign-in: %v", err)
 	}
 
 	mux := http.NewServeMux()

@@ -18,6 +18,8 @@
 // comparing the nominated as_uri against the issuer this client already
 // trusts, and refusing when they differ.
 //
+// Set AXIAM_TENANT_ID to the tenant UUID.
+//
 // Run: go run ./examples/uma-client
 package main
 
@@ -126,6 +128,9 @@ func main() {
 		Ticket:        challenge.Ticket,
 		ClaimToken:    axiam.Sensitive(userToken),
 		Configuration: &configuration,
+		// The token endpoint takes the tenant UUID, and this client never
+		// signs in, so it cannot learn it on its own.
+		TenantID: os.Getenv("AXIAM_TENANT_ID"),
 	})
 	if err != nil {
 		fmt.Println("exchange failed; the ticket is spent either way —")

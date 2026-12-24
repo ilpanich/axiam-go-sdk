@@ -31,10 +31,13 @@
 // a reachable AXIAM server with an OIDC client registered for
 // AXIAM_OIDC_CLIENT_ID/AXIAM_OIDC_CLIENT_SECRET and AXIAM_OIDC_REDIRECT_URI.
 //
+// Set AXIAM_TENANT_ID to the tenant UUID.
+//
 // Run: go run ./examples/oidc-login
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
@@ -76,7 +79,7 @@ func main() {
 	store := axiam.NewMemoryOidcStateStore(0)
 
 	loginOptions := middleware.OidcLoginOptions{
-		Client:      client,
+		Client:      tenantClient{client, os.Getenv("AXIAM_TENANT_ID")},
 		Store:       store,
 		RedirectURI: redirectURI,
 		Scope:       "openid profile email",
@@ -109,6 +112,19 @@ func main() {
 	if err := http.ListenAndServe(listenAddr, mux); err != nil {
 		log.Fatalf("server exited: %v", err)
 	}
+}
+
+// tenantClient states the tenant UUID on the code exchange. The token endpoint
+// needs it, the callback handler passes none, and a relying party that never
+// signed in itself has none to resolve.
+type tenantClient struct {
+	*axiam.Client
+	tenantID string
+}
+
+func (c tenantClient) OidcExchange(ctx context.Context, params axiam.OidcExchangeParams) (axiam.OidcTokenSet, error) {
+	params.TenantID = c.tenantID
+	return c.Client.OidcExchange(ctx, params)
 }
 
 func getenv(key, fallback string) string {
