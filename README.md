@@ -1234,6 +1234,7 @@ bridge the login and callback requests:
 store := axiam.NewMemoryOidcStateStore(0) // 10-minute TTL, single-use consume
 opts := middleware.OidcLoginOptions{
 	Client: client, Store: store, RedirectURI: redirectURI, Scope: "openid profile",
+	TenantID: tenantID, // the tenant UUID; the code exchange sends it
 	OnSuccess: func(w http.ResponseWriter, r *http.Request, tokens axiam.OidcTokenSet, entry axiam.OidcStateEntry) {
 		// establish YOUR OWN application session here — the SDK never does.
 	},

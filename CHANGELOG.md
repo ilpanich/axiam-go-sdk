@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `middleware.OidcLoginOptions.TenantID`: the tenant UUID the callback sends on the code
+  exchange.
 - Documented and tested: `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` are offered after
   `X25519MLKEM768` on REST, gRPC and AMQP by every supported Go version (§6.2 rule 7, PQ-1).
   No `prefer_strongest_kex` option: `crypto/tls` ignores the order of a configured list.
@@ -72,6 +74,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The route guards and `VerifyAccessToken` refuse a token whose `sub` is missing or empty.
 - The AMQP event consumer releases a delivery's nonce when the handler's error requeues it, so the
   redelivery is processed instead of being discarded as a replay.
+
+### Fixed
+
+- **Sign-in through `middleware.OidcCallbackHandler` failed for an application that never signed
+  in**, because no tenant was sent. Set `OidcLoginOptions.TenantID`. With no tenant at all, both
+  login handlers now answer 500 naming the option.
 
 ## [1.7.1] - 2026-12-22
 

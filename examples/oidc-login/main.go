@@ -37,7 +37,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"log"
 	"net/http"
@@ -79,10 +78,13 @@ func main() {
 	store := axiam.NewMemoryOidcStateStore(0)
 
 	loginOptions := middleware.OidcLoginOptions{
-		Client:      tenantClient{client, os.Getenv("AXIAM_TENANT_ID")},
+		Client:      client,
 		Store:       store,
 		RedirectURI: redirectURI,
-		Scope:       "openid profile email",
+		// The tenant UUID: this relying party never signs in itself, so the
+		// code exchange has no other source for it.
+		TenantID: os.Getenv("AXIAM_TENANT_ID"),
+		Scope:    "openid profile email",
 		// GET /login?return_to=/dashboard is followed after sign-in; only a
 		// same-origin path is (CONTRACT.md §12.8 rule 3). To admit another
 		// origin, set ReturnToAllowed:
@@ -112,19 +114,6 @@ func main() {
 	if err := http.ListenAndServe(listenAddr, mux); err != nil {
 		log.Fatalf("server exited: %v", err)
 	}
-}
-
-// tenantClient states the tenant UUID on the code exchange. The token endpoint
-// needs it, the callback handler passes none, and a relying party that never
-// signed in itself has none to resolve.
-type tenantClient struct {
-	*axiam.Client
-	tenantID string
-}
-
-func (c tenantClient) OidcExchange(ctx context.Context, params axiam.OidcExchangeParams) (axiam.OidcTokenSet, error) {
-	params.TenantID = c.tenantID
-	return c.Client.OidcExchange(ctx, params)
 }
 
 func getenv(key, fallback string) string {
