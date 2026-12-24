@@ -112,9 +112,9 @@ func WithOidcClientID(clientID string) Option {
 
 // WithOidcClientSecret configures a confidential client's client_secret
 // (CONTRACT.md §12.1), held behind Sensitive (§12.5). Omit for a public
-// client: LoginClientCredentials, Introspect and Revoke then return an
-// *AuthError client-side, without a wire call (§12.1 note 4 — a public
-// client cannot call them).
+// client: LoginClientCredentials and Introspect then return an *AuthError
+// client-side, without a wire call (§12.1 note 4 — a public client cannot
+// call them). Revoke works for a public client.
 func WithOidcClientSecret(clientSecret string) Option {
 	return func(c *clientConfig) { c.oidcClientSecret = Sensitive(clientSecret) }
 }
@@ -778,22 +778,19 @@ func (c *Client) Introspect(ctx context.Context, params IntrospectParams) (Intro
 // *NetworkError (revoke returning void does not make a server error
 // "success").
 //
-// Returns *AuthError, client-side with no wire call, when the Client was
-// not constructed with WithOidcClientSecret.
+// A public client (no WithOidcClientSecret) sends its client_id alone.
 func (c *Client) Revoke(ctx context.Context, params RevokeParams) error {
 	configuration, err := c.resolveOidcConfiguration(ctx, params.Configuration)
 	if err != nil {
 		return err
 	}
-	secret, err := c.requireOidcClientSecret("Revoke")
-	if err != nil {
-		return err
-	}
-
 	form := url.Values{}
 	form.Set("token", params.Token.expose())
 	form.Set("client_id", c.session.oidc.clientID)
-	form.Set("client_secret", secret)
+	// A public client authenticates with its client_id alone (RFC 7009 §2.1).
+	if secret := c.session.oidc.clientSecret; secret != "" {
+		form.Set("client_secret", secret.expose())
+	}
 	if params.TokenTypeHint != "" {
 		form.Set("token_type_hint", params.TokenTypeHint)
 	}

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: `Revoke` for a public client
+
+- `Revoke` sends `client_id` alone when no client secret is configured (it returned `*AuthError`
+  without a request). `Introspect` still requires the secret.
+
 ### Fixed: a password or single-use proof is sent once
 
 - **A request with `current_password`, a TOTP code, a WebAuthn `state_token` or a provider-link

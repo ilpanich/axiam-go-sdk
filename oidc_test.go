@@ -680,16 +680,30 @@ func TestRevoke_5xxIsNetworkError(t *testing.T) {
 	}
 }
 
-func TestRevoke_RequiresClientSecret(t *testing.T) {
+// A public client revokes with its client_id alone (RFC 7009 §2.1); with a
+// secret the secret goes with it. Introspect still requires one.
+func TestRevoke_PublicClientSendsClientIDAlone(t *testing.T) {
+	var forms []url.Values
 	srv := newOidcTestServer(t)
+	srv.RevokeHandler = func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		forms = append(forms, r.PostForm)
+		w.WriteHeader(http.StatusOK)
+	}
 	client, err := NewClient(srv.URL, "acme", WithOidcClientID(testClientID))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	err = client.Revoke(context.Background(), RevokeParams{Token: Sensitive("t"), TenantID: testTenantID})
+	if err := client.Revoke(context.Background(), RevokeParams{Token: Sensitive("t"), TenantID: testTenantID}); err != nil {
+		t.Fatalf("Revoke: %v", err)
+	}
+	if len(forms) != 1 || forms[0].Get("client_id") != testClientID || forms[0].Get("token") != "t" || forms[0].Has("client_secret") {
+		t.Fatalf("form %v", forms)
+	}
 	var authErr *AuthError
+	_, err = client.Introspect(context.Background(), IntrospectParams{Token: Sensitive("t"), TenantID: testTenantID})
 	if !errors.As(err, &authErr) {
-		t.Fatalf("expected *AuthError, got %T: %v", err, err)
+		t.Fatalf("Introspect: expected *AuthError, got %T: %v", err, err)
 	}
 }
 
