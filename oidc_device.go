@@ -351,6 +351,7 @@ func (c *Client) DeviceLogin(ctx context.Context, params DeviceLoginParams) (Oid
 	if err := c.checkPin(ctx); err != nil {
 		return OidcTokenSet{}, err
 	}
+	signingIn := c.beginSignIn()
 	if params.OnUserCode == nil {
 		return OidcTokenSet{}, &AuthError{Message: "DeviceLogin requires OnUserCode: the user cannot approve a code no one displayed (CONTRACT.md §14.3 rule 2)"}
 	}
@@ -415,9 +416,9 @@ func (c *Client) DeviceLogin(ctx context.Context, params DeviceLoginParams) (Oid
 				// comment in oidc.go's LoginClientCredentials — this is the
 				// same adoption shape, over the §14 device grant rather
 				// than client_credentials.
-				c.resetScopeUnknown()
-				c.replaceDeviceCredential()
-				c.adoptOidcCredential(tokenSet.AccessToken)
+				if err := c.adoptBearer(signingIn, func() { c.adoptAsBearer(tokenSet.AccessToken) }); err != nil {
+					return OidcTokenSet{}, err
+				}
 			}
 			return tokenSet, nil
 		}

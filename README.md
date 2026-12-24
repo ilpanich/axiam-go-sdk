@@ -288,6 +288,19 @@ results, err := client.BatchCheck(ctx, []axiam.AccessCheck{
 
 See [`examples/authz-check`](./examples/authz-check).
 
+### One client, one session at a time (§9)
+
+A REST call answered `401` is refreshed and replayed once; concurrent calls share that one refresh.
+A sign-in, `Logout` or `Close` overtakes everything sent before it: late answers are not stored,
+their requests are not repeated, waiting retries and device or CIBA polls are abandoned, and
+`ListAll` and manifest `Plan`/`Apply` stop before their next request. Sign-in, refresh and logout
+have a total deadline, response body included.
+
+`Logout` holds nothing of the session from the start of the call, whatever the server answers. If
+the access token has expired, or is refused, it refreshes once, privately, and logs out with the
+result; a refused refresh means the session is already over and `Logout` succeeds. Any other failure
+is returned, because the session may still be live at the server.
+
 ### gRPC authorization checks (§1, §5, §9)
 
 ```go

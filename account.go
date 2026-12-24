@@ -137,7 +137,7 @@ func (c *Client) MfaEnroll(ctx context.Context) (MfaEnrollment, error) {
 	if err := c.ensureOpen(); err != nil {
 		return MfaEnrollment{}, err
 	}
-	resp, err := c.accountPost(ctx, mfaEnrollPath, struct{}{})
+	resp, err := c.authedPost(ctx, mfaEnrollPath, struct{}{})
 	if err != nil {
 		return MfaEnrollment{}, err
 	}
@@ -172,7 +172,7 @@ func (c *Client) MfaConfirm(ctx context.Context, totpCode string, currentPasswor
 	}
 	body := mfaConfirmBody{TotpCode: totpCode, CurrentPassword: optionalSensitive(currentPassword)}
 
-	resp, err := c.accountPost(ctx, mfaConfirmPath, body)
+	resp, err := c.authedPost(ctx, mfaConfirmPath, body)
 	if err != nil {
 		return false, err
 	}
@@ -252,17 +252,14 @@ func (c *Client) MfaSetupConfirm(ctx context.Context, setupToken Sensitive, totp
 	if err := c.ensureOpen(); err != nil {
 		return LoginResult{}, err
 	}
-	defer c.beginCredentialChange()()
-	c.onCredentialChange()
-	c.resetScopeUnknown()
-	c.replaceDeviceCredential()
+	signingIn := c.beginSignIn()
 
 	body := struct {
 		SetupToken string `json:"setup_token"`
 		TotpCode   string `json:"totp_code"`
 	}{SetupToken: setupToken.expose(), TotpCode: totpCode}
 
-	resp, err := c.accountPost(ctx, mfaSetupConfirmPath, body)
+	resp, err := c.signInPost(ctx, signingIn, mfaSetupConfirmPath, body)
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -271,7 +268,7 @@ func (c *Client) MfaSetupConfirm(ctx context.Context, setupToken Sensitive, totp
 	if resp.StatusCode != http.StatusOK {
 		return LoginResult{}, mapErrorResponse(resp)
 	}
-	return c.completeLogin(resp.Body)
+	return c.completeLogin(signingIn, resp.Body)
 }
 
 // ---------------------------------------------------------------------------
@@ -346,7 +343,7 @@ func (c *Client) ResendOwnVerification(ctx context.Context) error {
 	if err := c.ensureOpen(); err != nil {
 		return err
 	}
-	return c.accountPostNoContent(ctx, resendOwnVerificationPath, struct{}{})
+	return c.authedPostNoContent(ctx, resendOwnVerificationPath, struct{}{})
 }
 
 // ---------------------------------------------------------------------------
@@ -443,21 +440,58 @@ func (c *Client) ConfirmPasswordReset(ctx context.Context, confirmation Password
 // Internals
 // ---------------------------------------------------------------------------
 
-func (c *Client) accountPost(ctx context.Context, path string, body any) (*http.Response, error) {
+func (c *Client) jsonPost(ctx context.Context, path string, body any) (*http.Request, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, &NetworkError{Message: fmt.Sprintf("failed to encode request: %v", err)}
 	}
-	req, err := c.newRequest(ctx, http.MethodPost, path, bytes.NewReader(payload))
+	return c.newRequest(ctx, http.MethodPost, path, bytes.NewReader(payload))
+}
+
+func (c *Client) accountPost(ctx context.Context, path string, body any) (*http.Response, error) {
+	req, err := c.jsonPost(ctx, path, body)
 	if err != nil {
 		return nil, err
 	}
 	return c.doRequest(req)
 }
 
+// authedPost is accountPost for an operation on the signed-in account.
+func (c *Client) authedPost(ctx context.Context, path string, body any) (*http.Response, error) {
+	req, err := c.jsonPost(ctx, path, body)
+	if err != nil {
+		return nil, err
+	}
+	return c.doAuthed(req)
+}
+
+// signInPost is accountPost for the request that completes a sign-in.
+func (c *Client) signInPost(ctx context.Context, t *signIn, path string, body any) (*http.Response, error) {
+	req, err := c.jsonPost(ctx, path, body)
+	if err != nil {
+		return nil, err
+	}
+	return c.signInSend(t, req)
+}
+
 // accountPostNoContent POSTs and discards a success body.
 func (c *Client) accountPostNoContent(ctx context.Context, path string, body any) error {
 	resp, err := c.accountPost(ctx, path, body)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusAccepted, http.StatusNoContent:
+		return nil
+	default:
+		return mapErrorResponse(resp)
+	}
+}
+
+func (c *Client) authedPostNoContent(ctx context.Context, path string, body any) error {
+	resp, err := c.authedPost(ctx, path, body)
 	if err != nil {
 		return err
 	}

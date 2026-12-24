@@ -129,8 +129,11 @@ func TestSessionIdentifiersAreGoneAfterLogoutAndClose(t *testing.T) {
 			if err := c.Refresh(context.Background()); err == nil {
 				t.Fatal("Refresh succeeded")
 			}
-			if refreshes.Load() != 0 {
-				t.Fatalf("%d refresh calls", refreshes.Load())
+			// A logout of an expired session refreshes once, privately (§9
+			// rule 9); close reaches no server, and nothing follows either.
+			want := map[string]int32{"logout": 1, "close": 0}[name]
+			if refreshes.Load() != want {
+				t.Fatalf("%d refresh calls, want %d", refreshes.Load(), want)
 			}
 		})
 	}

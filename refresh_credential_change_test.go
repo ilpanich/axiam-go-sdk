@@ -138,10 +138,16 @@ func TestLateRefreshRestoresNothing(t *testing.T) {
 			s, _, _, _ := newHeldServer(t, status)
 			c := raceClient(t, s)
 			done := startRefresh(s, c)
-			if err := c.Logout(context.Background()); err != nil {
+			// Logout waits for the refresh on the wire (§9 rule 9), so it
+			// runs beside the release, which follows its local clearing.
+			generation := c.SessionGeneration()
+			ended := make(chan error, 1)
+			go func() { ended <- c.Logout(context.Background()) }()
+			waitFor(t, func() bool { return c.SessionGeneration() != generation })
+			close(s.release)
+			if err := <-ended; err != nil {
 				t.Fatal(err)
 			}
-			close(s.release)
 			wantAuthError(t, <-done)
 			assertSignedOut(t, s, c)
 		})
@@ -209,6 +215,10 @@ func TestLogoutClearsWhateverTheServerAnswers(t *testing.T) {
 					default:
 						w.WriteHeader(http.StatusNoContent)
 					}
+				case refreshPath:
+					// The private refresh of a logout whose access cookie is
+					// gone (§9 rule 9): the session is already over.
+					w.WriteHeader(http.StatusUnauthorized)
 				default:
 					checks++
 					_, _ = w.Write([]byte(`{"allowed":true}`))

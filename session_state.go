@@ -1,14 +1,18 @@
 package axiam
 
-// The session's credential state: what decides whether a refresh that was on
-// the wire may still be applied, or a request repeated (CONTRACT.md §9
-// rule 8), and the refusal that follows a logout.
+// The session's credential state: what one request may read from the session and
+// what its answer may write into it (CONTRACT.md §9 rules 8 to 10).
+//
+// Every request goes out through send, which binds it to the session it is sent
+// under. What its response sets is written only if that session is still the
+// current one. A sign-in is adopted in one step, or not at all.
 
 import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"sync"
+	"time"
 
 	"github.com/ilpanich/axiam-go-sdk/internal/refreshguard"
 	"github.com/ilpanich/axiam-go-sdk/internal/sendmark"
@@ -53,46 +57,191 @@ func (j *sessionJar) reset() {
 	j.inner = inner
 }
 
-// heldJar sends the real jar's cookies and keeps a response's Set-Cookie
-// aside: net/http stores cookies on receipt, before the SDK can know whether
-// the refresh that received them is still wanted.
-type heldJar struct {
-	real http.CookieJar
-	mu   sync.Mutex
-	held []heldCookies
-}
-
 type heldCookies struct {
 	u       *url.URL
 	cookies []*http.Cookie
 }
 
+// sendingJar is the jar one request is sent with. net/http stores cookies on
+// receipt, before the SDK can know whether the answer is still wanted, so this
+// jar keeps them aside. The cookies of the first hop were read together with the
+// session the request belongs to.
+type sendingJar struct {
+	c        *Client
+	epoch    uint64
+	outbound bool
+	first    string
+	cookies  []*http.Cookie
+
+	mu   sync.Mutex
+	held []heldCookies
+}
+
 // Cookies implements http.CookieJar.
-func (j *heldJar) Cookies(u *url.URL) []*http.Cookie { return j.real.Cookies(u) }
+func (j *sendingJar) Cookies(u *url.URL) []*http.Cookie {
+	if !j.outbound {
+		return nil
+	}
+	if u.String() == j.first {
+		return j.cookies
+	}
+	// A redirect: only while the session is still the one that sent it.
+	j.c.session.credMu.Lock()
+	defer j.c.session.credMu.Unlock()
+	if j.c.session.credEpoch != j.epoch {
+		return nil
+	}
+	return j.c.httpc.Jar.Cookies(u)
+}
 
 // SetCookies implements http.CookieJar.
-func (j *heldJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
+func (j *sendingJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.held = append(j.held, heldCookies{u: u, cookies: cookies})
 }
 
-// beginCredentialChange is called by every operation that establishes or ends
-// a session, before its request: a refresh already on the wire is discarded,
-// and none starts until the returned function runs.
-func (c *Client) beginCredentialChange() (end func()) {
-	s := c.session
-	s.credMu.Lock()
-	s.credEpoch++
-	s.changedAt = sendmark.Tick()
-	s.changing++
-	s.credMu.Unlock()
-	s.guard.Store(&refreshguard.Guard{})
-	return func() {
-		s.credMu.Lock()
-		s.changing--
-		s.credMu.Unlock()
+// sending is what is known of one request after it was answered.
+type sending struct {
+	epoch  uint64 // the session the request belongs to
+	access string // the access cookie it carried
+	held   []heldCookies
+	csrf   string // the response's X-CSRF-Token
+}
+
+func heldValue(held []heldCookies, name string) string {
+	value := ""
+	for _, h := range held {
+		for _, ck := range h.cookies {
+			if ck.Name == name && ck.MaxAge >= 0 {
+				value = ck.Value
+			}
+		}
 	}
+	return value
+}
+
+// commit writes what an answer set into the session, unless the session it was
+// sent under is gone. It reports whether it did.
+func (c *Client) commit(s *sending) bool {
+	c.session.credMu.Lock()
+	defer c.session.credMu.Unlock()
+	if c.session.credEpoch != s.epoch {
+		return false
+	}
+	c.store(s.held, s.csrf)
+	return true
+}
+
+// store writes cookies and a CSRF token; the caller holds credMu.
+func (c *Client) store(held []heldCookies, csrf string) {
+	for _, h := range held {
+		c.httpc.Jar.SetCookies(h.u, h.cookies)
+	}
+	if csrf != "" {
+		c.session.csrfMu.Lock()
+		c.session.csrfToken = csrf
+		c.session.csrfMu.Unlock()
+	}
+}
+
+// refreshFlight is the session refresh on the wire, kept so that a logout can
+// use its result instead of presenting the same single-use refresh token again.
+// The fields below done are set before it is closed.
+type refreshFlight struct {
+	done   chan struct{}
+	status int
+	held   []heldCookies
+	csrf   string
+	err    error
+}
+
+// signIn is one sign-in in progress: it is adopted whole, or not at all.
+type signIn struct {
+	ended uint64 // how often the session had been ended when it began
+	held  []heldCookies
+	csrf  string
+}
+
+func (t *signIn) keep(s *sending) {
+	t.held = append(t.held, s.held...)
+	if s.csrf != "" {
+		t.csrf = s.csrf
+	}
+}
+
+// beginSignIn is called by every sign-in and credential adoption before its
+// first request.
+func (c *Client) beginSignIn() *signIn {
+	c.session.credMu.Lock()
+	defer c.session.credMu.Unlock()
+	return &signIn{ended: c.session.ended}
+}
+
+// stillWanted refuses a sign-in a logout or close has overtaken; the caller
+// holds credMu.
+func (c *Client) stillWanted(t *signIn) error {
+	if c.session.ended != t.ended {
+		return &AuthError{Message: "the client was logged out or closed while signing in"}
+	}
+	return nil
+}
+
+// newGeneration records a session change; the caller holds credMu.
+func (c *Client) newGeneration() {
+	c.session.credEpoch++
+	c.session.changedAt = sendmark.Tick()
+}
+
+// adoptCookieSession replaces whatever the client holds with the cookie session
+// a sign-in's response established, in one step. A response without a readable
+// access token changes nothing.
+func (c *Client) adoptCookieSession(t *signIn, apply func()) error {
+	access := heldValue(t.held, accessCookie)
+	if access == "" {
+		return &AuthError{Message: "server response did not set the axiam_access cookie"}
+	}
+	claims, err := decodeUnverifiedClaims(access)
+	if err != nil {
+		return &AuthError{Message: "failed to decode access token claims: " + err.Error()}
+	}
+
+	c.session.credMu.Lock()
+	defer c.session.credMu.Unlock()
+	if err := c.stillWanted(t); err != nil {
+		return err
+	}
+	c.forgetSession()
+	c.store(t.held, t.csrf)
+	c.keepSessionIdentity(uuidOrNil(claims.OrgID), uuidOrNil(claims.TenantID))
+	c.session.guard.Load().Seed(
+		refreshguard.Sensitive(access),
+		refreshguard.Sensitive(heldValue(t.held, refreshCookie)),
+		claims.Exp)
+	c.session.signedOut = false
+	c.newGeneration()
+	if apply != nil {
+		apply()
+	}
+	return nil
+}
+
+// adoptBearer replaces the credential with a bearer token (the mTLS device
+// login, or an OAuth2 grant adopted as the Client's credential).
+func (c *Client) adoptBearer(t *signIn, apply func()) error {
+	c.session.credMu.Lock()
+	defer c.session.credMu.Unlock()
+	if err := c.stillWanted(t); err != nil {
+		return err
+	}
+	c.store(t.held, t.csrf)
+	c.session.guard.Store(&refreshguard.Guard{})
+	c.session.memo.clear()
+	c.resetScopeUnknown()
+	c.session.signedOut = false
+	c.newGeneration()
+	apply()
+	return nil
 }
 
 // SessionGeneration identifies the session this Client currently holds. It
@@ -129,7 +278,8 @@ func (c *Client) signedIn() {
 }
 
 // forgetSession drops everything the client holds of the session: cookies,
-// CSRF token, adopted bearer credentials and the refresh guard.
+// CSRF token, adopted bearer credentials, the refresh guard, the decision memo
+// and the identifiers kept for a refresh.
 func (c *Client) forgetSession() {
 	if jar, ok := c.httpc.Jar.(*sessionJar); ok {
 		jar.reset()
@@ -141,39 +291,26 @@ func (c *Client) forgetSession() {
 	c.adoptDeviceCredential("")
 	c.session.guard.Store(&refreshguard.Guard{})
 	c.keepSessionIdentity(nil, nil)
+	c.session.principalTenantMu.Lock()
+	c.session.principalTenant = nil
+	c.session.principalTenantMu.Unlock()
+	c.resetScopeUnknown()
+	c.session.memo.clear()
+}
+
+// endSession marks the session ended and forgets it; the caller holds credMu.
+func (c *Client) endSession() {
+	c.newGeneration()
+	c.session.ended++
+	c.session.signedOut = true
+	c.forgetSession()
 }
 
 // signOut marks the session ended and forgets it.
 func (c *Client) signOut() {
 	c.session.credMu.Lock()
-	c.session.credEpoch++
-	c.session.changedAt = sendmark.Tick()
-	c.session.signedOut = true
-	c.session.credMu.Unlock()
-	c.forgetSession()
-}
-
-// refreshEpoch is the generation a refresh starting now belongs to; false
-// while a login or logout is in progress, or after a logout or close.
-func (c *Client) refreshEpoch() (uint64, bool) {
-	c.session.credMu.Lock()
 	defer c.session.credMu.Unlock()
-	return c.session.credEpoch, c.session.changing == 0 && !c.session.signedOut
-}
-
-// commitRefresh stores what a refresh response carried, unless a credential
-// change has happened since the refresh started.
-func (c *Client) commitRefresh(epoch uint64, jar *heldJar, resp *http.Response) bool {
-	c.session.credMu.Lock()
-	defer c.session.credMu.Unlock()
-	if c.session.credEpoch != epoch {
-		return false
-	}
-	for _, h := range jar.held {
-		c.httpc.Jar.SetCookies(h.u, h.cookies)
-	}
-	c.captureCSRFFromResponse(resp)
-	return true
+	c.endSession()
 }
 
 // ensureSignedIn refuses an authenticated call after a logout without
@@ -197,4 +334,13 @@ func (c *Client) ensureSameSession(generation uint64) error {
 
 func errSessionChanged() error {
 	return &AuthError{Message: "the session changed under this call (login, logout or close)"}
+}
+
+// totalTimeout bounds a sign-in, refresh or logout, the response body
+// included, even when the client was configured with no timeout.
+func totalTimeout(configured time.Duration) time.Duration {
+	if configured > 0 {
+		return configured
+	}
+	return defaultConnectRequestTimeout
 }

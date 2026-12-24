@@ -165,3 +165,11 @@ func (g *Guard) Seed(access, refresh Sensitive, exp int64) {
 	g.exp = exp
 	g.hasAny = true
 }
+
+// SetOnJoinForTest sets a function run, under the guard's lock, by each caller
+// that joins a refresh in flight. For tests only.
+func (g *Guard) SetOnJoinForTest(f func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.onJoin = f
+}

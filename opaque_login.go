@@ -147,10 +147,7 @@ func (c *Client) LoginOpaque(ctx context.Context, usernameOrEmail, password stri
 	if err := c.ensureOpen(); err != nil {
 		return LoginResult{}, err
 	}
-	defer c.beginCredentialChange()()
-	c.onCredentialChange()
-	c.resetScopeUnknown()
-	c.replaceDeviceCredential()
+	signingIn := c.beginSignIn()
 
 	conf := opaqueConfiguration()
 	client, err := conf.Client()
@@ -183,7 +180,7 @@ func (c *Client) LoginOpaque(ctx context.Context, usernameOrEmail, password stri
 	if err != nil {
 		return LoginResult{}, err
 	}
-	resp, err := c.doRequest(req)
+	resp, _, err := c.send(req, sendOptions{signIn: true, hold: true})
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -242,7 +239,7 @@ func (c *Client) LoginOpaque(ctx context.Context, usernameOrEmail, password stri
 		// for every principal in such a tenant, so retrying would put a
 		// plaintext password on the wire for nothing.
 		if started.Mode == opaqueModeOptional {
-			return c.Login(ctx, usernameOrEmail, password)
+			return c.login(ctx, signingIn, usernameOrEmail, password)
 		}
 		return LoginResult{}, &AuthError{Message: "invalid credentials"}
 	}
@@ -259,7 +256,7 @@ func (c *Client) LoginOpaque(ctx context.Context, usernameOrEmail, password stri
 	if err != nil {
 		return LoginResult{}, err
 	}
-	resp, err = c.doRequest(req)
+	resp, err = c.signInSend(signingIn, req)
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -281,7 +278,7 @@ func (c *Client) LoginOpaque(ctx context.Context, usernameOrEmail, password stri
 		}, nil
 	}
 
-	return c.completeLogin(resp.Body)
+	return c.completeLogin(signingIn, resp.Body)
 }
 
 // OpaqueEnrollment builds a registration record for password, to send with any

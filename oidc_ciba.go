@@ -702,6 +702,7 @@ func (c *Client) CibaAwait(ctx context.Context, initiated CibaInitiateResponse, 
 	if err := c.checkPin(ctx); err != nil {
 		return OidcTokenSet{}, err
 	}
+	signingIn := c.beginSignIn()
 	clock := params.Clock
 	if clock == nil {
 		clock = systemCibaClock{}
@@ -739,9 +740,9 @@ func (c *Client) CibaAwait(ctx context.Context, initiated CibaInitiateResponse, 
 		}, bound)
 		if err == nil {
 			if params.AdoptAsCredential {
-				c.resetScopeUnknown()
-				c.replaceDeviceCredential()
-				c.adoptOidcCredential(set.AccessToken)
+				if err := c.adoptBearer(signingIn, func() { c.adoptAsBearer(set.AccessToken) }); err != nil {
+					return OidcTokenSet{}, err
+				}
 			}
 			return set, nil
 		}

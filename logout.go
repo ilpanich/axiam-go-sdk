@@ -1,0 +1,225 @@
+package axiam
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// Logout performs POST /api/v1/auth/logout (CONTRACT.md §1) and clears
+// in-memory token state.
+func (c *Client) Logout(ctx context.Context) error {
+	if err := c.ensureOpen(); err != nil {
+		return err
+	}
+	// The client holds nothing of the session from here on, whatever the
+	// server answers and whenever it does (§9 rule 9).
+	d := c.detach()
+
+	ctx, cancel := context.WithTimeout(ctx, totalTimeout(c.httpc.Timeout))
+	defer cancel()
+
+	spent := false // the single-use refresh token has been presented
+	if d.flight != nil {
+		select {
+		case <-d.flight.done:
+		case <-ctx.Done():
+			return newNetworkError(fmt.Sprintf("logout abandoned while a refresh was in flight: %v", ctx.Err()), nil, ctx.Err())
+		}
+		spent = true
+		switch {
+		case d.flight.status == http.StatusUnauthorized:
+			return nil // the session is already over at the server
+		case d.flight.status == http.StatusOK && heldValue(d.flight.held, accessCookie) != "":
+			d.absorb(d.flight.held, d.flight.csrf)
+		case !usable(d.access):
+			return d.flight.err
+		}
+	}
+
+	if !spent && !usable(d.access) && d.canRefresh() {
+		spent = true
+		if over, err := d.refresh(ctx); over || err != nil {
+			return err
+		}
+	}
+	if d.access == "" {
+		return &AuthError{Message: "no active session to log out"}
+	}
+
+	resp, err := d.send(ctx)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode == http.StatusUnauthorized && !spent && d.canRefresh() {
+		drain(resp)
+		if over, err := d.refresh(ctx); over || err != nil {
+			return err
+		}
+		if resp, err = d.send(ctx); err != nil {
+			return err
+		}
+	}
+	defer drain(resp)
+
+	if resp.StatusCode >= 300 {
+		return mapErrorResponse(resp)
+	}
+	return nil
+}
+
+// detached is what a logout took with it. Nothing here goes back into the
+// client.
+type detached struct {
+	c             *Client
+	access        string
+	refreshWith   []*http.Cookie
+	logoutWith    []*http.Cookie
+	csrf          string
+	workspace     refreshRequestBody
+	workspaceSeen bool
+	flight        *refreshFlight
+}
+
+// detach takes what a logout needs and ends the session in one step.
+func (c *Client) detach() *detached {
+	c.session.credMu.Lock()
+	defer c.session.credMu.Unlock()
+
+	d := &detached{
+		c:           c,
+		access:      c.cookieValue(accessCookie),
+		refreshWith: c.cookiesFor(refreshPath),
+		logoutWith:  c.cookiesFor(logoutPath),
+		csrf:        c.getCSRFToken(),
+		flight:      c.session.inflight,
+	}
+	tenantID, haveTenant := c.resolvedOrgTenantID()
+	orgID, haveOrg := c.resolvedOrgID()
+	d.workspace = refreshRequestBody{TenantID: tenantID, OrgID: orgID}
+	d.workspaceSeen = haveTenant && haveOrg
+	c.session.inflight = nil
+	c.endSession()
+	return d
+}
+
+// cookiesFor is what the jar would send to path.
+func (c *Client) cookiesFor(path string) []*http.Cookie {
+	u, err := url.Parse(c.url(path))
+	if err != nil {
+		return nil
+	}
+	return c.httpc.Jar.Cookies(u)
+}
+
+// usable reports whether an access token is held and not past its expiry.
+func usable(access string) bool {
+	if access == "" {
+		return false
+	}
+	claims, err := decodeUnverifiedClaims(access)
+	return err != nil || claims.Exp == 0 || claims.Exp > time.Now().Unix()
+}
+
+func (d *detached) canRefresh() bool {
+	if !d.workspaceSeen {
+		return false
+	}
+	for _, ck := range d.refreshWith {
+		if ck.Name == refreshCookie {
+			return true
+		}
+	}
+	return false
+}
+
+// absorb takes a refresh's cookies for this logout only.
+func (d *detached) absorb(held []heldCookies, csrf string) {
+	if access := heldValue(held, accessCookie); access != "" {
+		d.access = access
+		cookies := []*http.Cookie{{Name: accessCookie, Value: access}}
+		for _, ck := range d.logoutWith {
+			if ck.Name != accessCookie {
+				cookies = append(cookies, ck)
+			}
+		}
+		d.logoutWith = cookies
+	}
+	if csrf != "" {
+		d.csrf = csrf
+	}
+}
+
+// post sends one request carrying the detached credentials and storing nothing.
+func (d *detached) post(ctx context.Context, path string, body any, cookies []*http.Cookie) (*http.Response, error) {
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, &NetworkError{Message: fmt.Sprintf("failed to encode the request: %v", err)}
+	}
+	req, err := d.c.newRequest(ctx, http.MethodPost, path, bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("X-Tenant-ID", d.c.tenantSlug)
+	if d.c.actingTenant != nil {
+		req.Header.Set("X-Axiam-Tenant", d.c.actingTenant.String())
+	}
+	if d.csrf != "" {
+		req.Header.Set("X-CSRF-Token", d.csrf)
+	}
+	for _, ck := range cookies {
+		req.AddCookie(ck)
+	}
+	sender := *d.c.httpc
+	sender.Jar = nil
+	sender.Timeout = totalTimeout(sender.Timeout)
+	resp, err := sender.Do(req)
+	if err != nil {
+		return nil, newNetworkError(fmt.Sprintf("request failed: %v", err), nil, err)
+	}
+	return resp, nil
+}
+
+// refresh is the one private refresh of a logout. over reports that the server
+// refused it because the session has already ended.
+func (d *detached) refresh(ctx context.Context) (over bool, err error) {
+	resp, err := d.post(ctx, refreshPath, d.workspace, d.refreshWith)
+	if err != nil {
+		return false, err
+	}
+	defer drain(resp)
+	switch resp.StatusCode {
+	case http.StatusOK:
+		d.absorb([]heldCookies{{cookies: resp.Cookies()}}, resp.Header.Get("X-CSRF-Token"))
+		return false, nil
+	case http.StatusUnauthorized:
+		return true, nil
+	default:
+		return false, mapErrorResponse(resp)
+	}
+}
+
+func (d *detached) send(ctx context.Context) (*http.Response, error) {
+	claims, err := decodeUnverifiedClaims(d.access)
+	if err != nil {
+		return nil, &AuthError{Message: fmt.Sprintf("failed to decode access token claims: %v", err)}
+	}
+	sessionID, err := uuid.Parse(claims.Jti)
+	if err != nil {
+		return nil, &AuthError{Message: "access token has no session id (jti) to log out"}
+	}
+	return d.post(ctx, logoutPath, logoutRequestBody{SessionID: sessionID}, d.logoutWith)
+}
+
+// drain consumes and closes a response body so its connection can be reused.
+func drain(resp *http.Response) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+}

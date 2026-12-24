@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 )
 
@@ -209,7 +208,7 @@ func (c *Client) WebauthnRegisterStart(ctx context.Context) (WebauthnChallenge, 
 	if err := c.requireWebauthnSession("WebauthnRegisterStart"); err != nil {
 		return WebauthnChallenge{}, err
 	}
-	return c.webauthnStart(ctx, webauthnRegisterStartPath, struct{}{})
+	return c.webauthnStart(ctx, c.authedPost, webauthnRegisterStartPath, struct{}{})
 }
 
 // WebauthnRegisterFinish performs POST /api/v1/auth/webauthn/register/finish
@@ -251,7 +250,7 @@ func (c *Client) WebauthnRegisterFinish(
 		return WebauthnCredential{}, err
 	}
 
-	resp, err := c.webauthnPost(ctx, webauthnRegisterFinishPath, webauthnRegisterFinishBody{
+	resp, err := c.authedPost(ctx, webauthnRegisterFinishPath, webauthnRegisterFinishBody{
 		StateToken:      stateToken.expose(),
 		CredentialName:  credentialName,
 		Response:        raw,
@@ -303,7 +302,7 @@ func (c *Client) WebauthnSetupRegisterStart(ctx context.Context, setupToken Sens
 	if err := c.ensureOpen(); err != nil {
 		return WebauthnChallenge{}, err
 	}
-	resp, err := c.sessionlessWebauthnPost(ctx, webauthnSetupRegisterStartPath, webauthnSetupStartBody{
+	resp, err := c.sessionlessWebauthnPost(ctx, nil, webauthnSetupRegisterStartPath, webauthnSetupStartBody{
 		SetupToken: setupToken.expose(),
 	})
 	if err != nil {
@@ -363,12 +362,9 @@ func (c *Client) WebauthnSetupRegisterFinish(
 	}
 	// §17.1 rule 9 / §24.3 rule 4: this call completes a login, so it
 	// changes the subject a memoized decision was keyed by.
-	defer c.beginCredentialChange()()
-	c.onCredentialChange()
-	c.resetScopeUnknown()
-	c.replaceDeviceCredential()
+	signingIn := c.beginSignIn()
 
-	resp, err := c.sessionlessWebauthnPost(ctx, webauthnSetupRegisterFinishPath, webauthnSetupFinishBody{
+	resp, err := c.sessionlessWebauthnPost(ctx, signingIn, webauthnSetupRegisterFinishPath, webauthnSetupFinishBody{
 		SetupToken:     setupToken.expose(),
 		StateToken:     stateToken.expose(),
 		CredentialName: credentialName,
@@ -382,7 +378,7 @@ func (c *Client) WebauthnSetupRegisterFinish(
 	if resp.StatusCode != http.StatusOK {
 		return LoginResult{}, mapWebauthnRegisterError(resp)
 	}
-	return c.completeLogin(resp.Body)
+	return c.completeLogin(signingIn, resp.Body)
 }
 
 // ---------------------------------------------------------------------------
@@ -408,7 +404,7 @@ func (c *Client) WebauthnAuthenticateStart(
 	body := struct {
 		ChallengeToken string `json:"challenge_token"`
 	}{ChallengeToken: challengeToken.expose()}
-	return c.webauthnStart(ctx, webauthnAuthStartPath, body)
+	return c.webauthnStart(ctx, c.webauthnPost, webauthnAuthStartPath, body)
 }
 
 // WebauthnAuthenticateFinish performs POST
@@ -452,7 +448,7 @@ func (c *Client) WebauthnDiscoverableStart(
 	if err != nil {
 		return WebauthnChallenge{}, err
 	}
-	return c.webauthnStart(ctx, webauthnDiscoverableStartPath, body)
+	return c.webauthnStart(ctx, c.webauthnPost, webauthnDiscoverableStartPath, body)
 }
 
 // WebauthnDiscoverableFinish performs POST
@@ -476,10 +472,11 @@ func (c *Client) WebauthnDiscoverableFinish(
 // webauthnStart runs either *_start call and returns the options untouched.
 func (c *Client) webauthnStart(
 	ctx context.Context,
+	post func(context.Context, string, any) (*http.Response, error),
 	path string,
 	body any,
 ) (WebauthnChallenge, error) {
-	resp, err := c.webauthnPost(ctx, path, body)
+	resp, err := post(ctx, path, body)
 	if err != nil {
 		return WebauthnChallenge{}, err
 	}
@@ -513,14 +510,9 @@ func (c *Client) webauthnFinish(
 	if err != nil {
 		return WebauthnLoginResult{}, err
 	}
-	// §17.1 rule 9 / §24.3 rule 4: memo entries are keyed by subject, and this
-	// call changes the subject.
-	defer c.beginCredentialChange()()
-	c.onCredentialChange()
-	c.resetScopeUnknown()
-	c.replaceDeviceCredential()
+	signingIn := c.beginSignIn()
 
-	resp, err := c.webauthnPost(ctx, path, webauthnFinishBody{
+	resp, err := c.signInPost(ctx, signingIn, path, webauthnFinishBody{
 		StateToken: stateToken.expose(),
 		Response:   raw,
 	})
@@ -538,7 +530,7 @@ func (c *Client) webauthnFinish(
 	}
 	// The server sets the same axiam_access/axiam_refresh/axiam_csrf triple
 	// here as it does on a password login, so adoption is the same call.
-	if err := c.absorbSessionCookies(); err != nil {
+	if err := c.adoptCookieSession(signingIn, nil); err != nil {
 		return WebauthnLoginResult{}, err
 	}
 	return WebauthnLoginResult{
@@ -567,68 +559,25 @@ func (c *Client) webauthnPost(ctx context.Context, path string, body any) (*http
 	return c.doRequest(req)
 }
 
-// noOutboundCookieJar wraps this client's real cookie jar so it never
-// contributes cookies to an outgoing request, while a response's Set-Cookie
-// headers still land in the real jar exactly as they would through the
-// normal path.
-//
-// Needed because net/http.Client attaches every jar cookie matching the
-// request URL unconditionally whenever a Jar is set (see (*Client).send in
-// net/http) — there is no per-request opt-out, and setting a "Cookie" header
-// manually does not stop it: the jar's cookies are appended on top rather
-// than skipped. The two §24.1 setup/register/* calls must carry NO session
-// credential at all (§24.1), including a cookie that happens to be sitting in
-// this client's jar from an unrelated prior login — but
-// WebauthnSetupRegisterFinish still needs to ADOPT the new session cookies a
-// successful finish sets (§24.3 rule 2 via §25.2 rule 2), so SetCookies keeps
-// delegating to the real jar rather than discarding those too.
-type noOutboundCookieJar struct {
-	real http.CookieJar
-}
-
-func (noOutboundCookieJar) Cookies(*url.URL) []*http.Cookie { return nil }
-
-func (j noOutboundCookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
-	if j.real != nil {
-		j.real.SetCookies(u, cookies)
-	}
-}
-
 // sessionlessWebauthnPost sends a §24.1 setup/register/* request carrying NO
-// session credential, however this client is otherwise configured — the
-// setup token in the body is the only credential these two calls accept.
-//
-// It deliberately bypasses doRequest/decorateRequest, which is where a
-// cookie-jar session, an echoed CSRF token, and an adopted
-// LoginClientCredentials bearer token are all attached; none of the three
-// belongs on a call authenticated by a setup token alone. The request still
-// carries X-Tenant-ID (§5 rule 2 admits no exceptions) and its JSON
-// Content-Type.
-//
-// The outgoing request is sent through a throwaway *http.Client that shares
-// this client's Transport, Timeout and CheckRedirect (so TLS policy and
-// redirect hardening are identical) but wraps the real jar in
-// noOutboundCookieJar, so nothing already in the jar reaches the wire while
-// anything the response sets still lands in the real jar for
-// absorbSessionCookies to find afterward.
-func (c *Client) sessionlessWebauthnPost(ctx context.Context, path string, body any) (*http.Response, error) {
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return nil, &NetworkError{Message: fmt.Sprintf("failed to encode webauthn request: %v", err)}
-	}
-	req, err := c.newRequest(ctx, http.MethodPost, path, bytes.NewReader(payload))
+// session credential, however this client is otherwise configured — the setup
+// token in the body is the only credential these two calls accept. No cookie,
+// CSRF token or bearer goes with it; X-Tenant-ID does (§5 rule 2 admits no
+// exceptions). signingIn is set for the call that completes a sign-in.
+func (c *Client) sessionlessWebauthnPost(ctx context.Context, signingIn *signIn, path string, body any) (*http.Response, error) {
+	req, err := c.jsonPost(ctx, path, body)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("X-Tenant-ID", c.tenantSlug)
 
-	sender := *c.httpc
-	sender.Jar = noOutboundCookieJar{real: c.httpc.Jar}
-	resp, err := sender.Do(req)
+	resp, sent, err := c.send(req, sendOptions{bare: true, hold: signingIn != nil, bound: signingIn != nil})
 	if err != nil {
-		return nil, newNetworkError(fmt.Sprintf("request failed: %v", err), nil, err)
+		return nil, err
 	}
-	c.captureCSRFFromResponse(resp)
+	if signingIn != nil && resp.StatusCode == http.StatusOK {
+		signingIn.keep(sent)
+	}
 	return resp, nil
 }
 
@@ -639,7 +588,7 @@ func (c *Client) sessionlessWebauthnPost(ctx context.Context, path string, body 
 // separate flag: this SDK has never kept one, and a second source of truth for
 // "am I signed in" is a second thing to get out of step with the jar.
 func (c *Client) requireWebauthnSession(operation string) error {
-	if c.cookieValue(accessCookie) == "" {
+	if c.cookieValue(accessCookie) == "" && !c.canRefreshAfter401() {
 		return &AuthError{Message: operation +
 			" requires an authenticated session: enrol a passkey while signed in (CONTRACT.md §24.1)"}
 	}

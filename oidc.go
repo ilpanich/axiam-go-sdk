@@ -657,6 +657,7 @@ func (c *Client) doOidcRefresh(ctx context.Context, params OidcRefreshParams) (O
 // not constructed with WithOidcClientSecret — this grant cannot be
 // performed by a public client.
 func (c *Client) LoginClientCredentials(ctx context.Context, params LoginClientCredentialsParams) (OidcTokenSet, error) {
+	signingIn := c.beginSignIn()
 	configuration, err := c.resolveOidcConfiguration(ctx, params.Configuration)
 	if err != nil {
 		return OidcTokenSet{}, err
@@ -698,9 +699,9 @@ func (c *Client) LoginClientCredentials(ctx context.Context, params LoginClientC
 		// must not survive it) and replaces any adopted §6.1 device
 		// credential (N4.4's "client-credentials adoption" is one of the
 		// session-establishing calls that does).
-		c.resetScopeUnknown()
-		c.replaceDeviceCredential()
-		c.adoptOidcCredential(tokenSet.AccessToken)
+		if err := c.adoptBearer(signingIn, func() { c.adoptAsBearer(tokenSet.AccessToken) }); err != nil {
+			return OidcTokenSet{}, err
+		}
 	}
 	return tokenSet, nil
 }
@@ -1124,7 +1125,7 @@ func (c *Client) completeFederationSession(
 	body map[string]string,
 	operation string,
 ) (SsoCompleteResult, error) {
-	defer c.beginCredentialChange()()
+	signingIn := c.beginSignIn()
 
 	payload, err := json.Marshal(body)
 	if err != nil {
@@ -1136,7 +1137,7 @@ func (c *Client) completeFederationSession(
 		return SsoCompleteResult{}, err
 	}
 
-	resp, err := c.doRequest(req)
+	resp, err := c.signInSend(signingIn, req)
 	if err != nil {
 		return SsoCompleteResult{}, err
 	}
@@ -1151,16 +1152,9 @@ func (c *Client) completeFederationSession(
 		return SsoCompleteResult{}, deserErr(err)
 	}
 
-	if err := c.absorbSessionCookies(); err != nil {
+	if err := c.adoptCookieSession(signingIn, nil); err != nil {
 		return SsoCompleteResult{}, err
 	}
-	// A completed federation sign-in is a new session, possibly as a
-	// different principal, and its response carries no LoginUserInfo:
-	// forget the previous principal's decisions (§17) and its §5.2 reach,
-	// so ActingTenant does not gate on a stale report (§5.2 rule 1).
-	c.onCredentialChange()
-	c.resetScopeUnknown()
-	c.replaceDeviceCredential()
 
 	return SsoCompleteResult{
 		UserID:      wire.UserID,

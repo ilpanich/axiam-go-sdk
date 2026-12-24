@@ -25,8 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cookie and failed. The tenant and organization are now kept with the session, and forgotten by
   `Logout`, `Close` and a device sign-in.
 - **A refresh that a login, logout or `Close` overtakes is discarded.** Its cookies and CSRF token are
-  not stored and its callers get `*AuthError`. A `Refresh` asked for while a login or logout is in
-  progress fails with `*AuthError` without a call.
+  not stored and its callers get `*AuthError`. A `Refresh` asked for after a logout fails with
+  `*AuthError` without a call.
 - **One refresh, shared and detached.** Callers that join a refresh receive its outcome, a failure
   included, and cancelling one caller's context no longer aborts it for the others.
 - **A request is not repeated under another session.** The gRPC clients' retry after
@@ -35,6 +35,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`Logout` and `Close` empty the client's cookies, CSRF token and adopted credentials**, whatever
   the server answers. An authorization or management call after `Logout` is `*AuthError` without a
   request.
+- **A REST `401` is refreshed and the request replayed once** (§9 rules 1 and 2), for
+  authorization checks, management, account and passkey-enrolment calls, and when the access cookie
+  has expired. Before, only the gRPC clients did this: a REST call failed until `Refresh` was called.
+- **A response takes effect only in the session it was sent under.** A late answer of an earlier
+  session stores no cookie and no CSRF token. A sign-in is adopted in one step, or not at all: one
+  that cannot be read, or that answers an MFA challenge or no access cookie, leaves the previous
+  session whole, and one still in flight at a `Logout` or `Close` fails and signs nobody in.
+- **`Logout` clears first and then sends**, so it cannot end a session signed in meanwhile.
+- **`Logout` ends the session at the server once the access token has expired** (or is answered
+  `401`): one refresh, then one logout. A refresh refused with `401` is success; other failures are
+  returned. It waits for a refresh already in flight and uses its result.
+- **A login does not discard a refresh by starting**, only by succeeding.
+- **`ListAll`, manifest `Plan`/`Apply` and the device and CIBA polls stop** with `*AuthError` before
+  their next request when the session changes.
+- **Sign-in, refresh and logout always have a total deadline** covering the response body (30 s when
+  `WithTimeout(0)` was given).
+- **The decision memo is cleared when a sign-in completes and after a successful refresh** (§17.1).
+
+### Upgrade notes
+
+- **A call answered `401` is now sent twice**, around one refresh. Code that called `Refresh` itself
+  after an `*AuthError` can drop that step.
+- **A successful sign-in replaces everything held**, an adopted OAuth2 bearer included.
+- **A device or CIBA poll on a `Client` that signs in or out while it waits now fails.** Poll on a
+  `Client` of its own if the two are unrelated.
+- **`Logout` of an expired session makes a request** (the refresh) where it returned
+  "no active session".
 
 ### Added
 

@@ -221,8 +221,15 @@ type clientSession struct {
 	credMu    sync.Mutex
 	credEpoch uint64
 	changedAt uint64
-	changing  int
-	signedOut bool
+	// ended counts logouts and closes: a sign-in begun before one is refused.
+	ended uint64
+	// inflight is the session refresh on the wire, for a logout to take.
+	inflight *refreshFlight
+	// Set by tests only, to reach the instants before a refresh is sent and
+	// before a refused request is replayed.
+	beforeRefreshSend func()
+	beforeReplay      func()
+	signedOut         bool
 
 	// memo is the §17 decision cache; nil-safe and disabled by default.
 	memo *decisionMemo
@@ -626,11 +633,6 @@ func (c *Client) resetScopeUnknown() {
 func (c *Client) Close() error {
 	c.session.closed.Store(true)
 	c.signOut()
-	c.session.memo.clear()
-	// CloseIdleConnections rather than anything more forceful: an in-flight
-	// request on another goroutine is the caller's to finish, and tearing its
-	// connection out from under it would turn a lifecycle bug into a truncated
-	// response.
 	c.httpc.CloseIdleConnections()
 	return nil
 }
@@ -887,97 +889,100 @@ func (c *Client) isOAuth2Path(req *http.Request) bool {
 	return strings.HasPrefix(p, strings.TrimRight(c.baseURL.Path, "/")+"/oauth2/") || strings.HasPrefix(p, "/oauth2/")
 }
 
-// captureCSRFFromResponse stores a freshly observed X-CSRF-Token response
-// header value (§3 non-browser CSRF capture).
-func (c *Client) captureCSRFFromResponse(resp *http.Response) {
-	if token := resp.Header.Get("X-CSRF-Token"); token != "" {
-		c.session.csrfMu.Lock()
-		c.session.csrfToken = token
-		c.session.csrfMu.Unlock()
-	}
-}
-
+// getCSRFToken is the token a state-changing request echoes.
 func (c *Client) getCSRFToken() string {
 	c.session.csrfMu.Lock()
 	defer c.session.csrfMu.Unlock()
 	return c.session.csrfToken
 }
 
-// doRequest decorates req with the tenant + CSRF headers, executes it
-// against the SDK's http.Client (cookie jar + TLS 1.3 transport), and
-// captures any X-CSRF-Token the response carries. This is the single
-// choke point every REST call in login.go/authz.go/oidc*.go routes through.
-//
-// Structural invariant (cross-SDK conformance review F-14; CONTRACT.md
-// §12.3 rule 3): doRequest contains NO 401-to-refresh interceptor of any
-// kind — a response's status code is returned to the caller exactly as
-// received, whatever it is. The single-flight refresh guard
-// (internal/refreshguard.Guard, reached via c.session.guard.Load().RefreshIfNeeded)
-// is invoked from exactly one place in this entire module: Refresh() in
-// login.go. Nothing in authz.go's checkAccessWithRetry/sendAuthzPostInto or
-// any §12 OIDC/SSO operation in oidc*.go (which all route through
-// postOAuth2Form -> doRequest, see oidc_wire.go) ever calls RefreshIfNeeded.
-// So a 401 from ANY endpoint — /oauth2/* included — cannot reach the guard
-// as a side effect of doRequest; only an explicit application call to
-// Refresh() can. This is intentionally fragile to a future change that adds
-// automatic refresh-on-401 at this choke point (or inside sendAuthzPostInto)
-// rather than leaving it to the caller: such a change would have to
-// explicitly exclude /oauth2/* or this invariant — and the regression test
-// at oidc_test.go's TestIntrospectRevoke_401DoesNotEnterRefreshGuard — would
-// silently break.
+// doRequest sends req as a request of the current session: the session's
+// headers and cookies go out with it, and what its response sets is stored only
+// if that session is still the current one (CONTRACT.md §9 rule 10).
 func (c *Client) doRequest(req *http.Request) (*http.Response, error) {
-	resp, err := c.send(req, nil)
-	if err != nil {
-		return nil, err
-	}
-	c.captureCSRFFromResponse(resp)
-	return resp, nil
+	resp, _, err := c.send(req, sendOptions{})
+	return resp, err
 }
 
-// send is doRequest without the CSRF capture, and with the response's cookies
-// kept in held when it is not nil (the §9 refresh).
-func (c *Client) send(req *http.Request, held *heldJar) (*http.Response, error) {
-	c.decorateRequest(req)
+// sendOptions says how send differs from an ordinary request.
+type sendOptions struct {
+	only   *uint64 // refuse to send under any other session
+	signIn bool    // part of a sign-in: no adopted bearer goes with it
+	bare   bool    // no session credential at all, and no decoration
+	hold   bool    // the caller decides what becomes of the response's cookies
+	bound  bool    // needs a total deadline (sign-in, refresh)
+	// sent runs together with binding the request to its session.
+	sent func()
+}
 
-	sender := c.httpc
-	// CONTRACT.md §6.1: once a device token is adopted, every request this
-	// Client makes carries NO Cookie header at all, rather than whatever the
-	// jar has accumulated — the server reads axiam_access before
-	// Authorization, so a cookie left over from an earlier Login() on this
-	// same Client would otherwise silently outrank the device credential.
-	// (Not an EXPLICIT empty Cookie header: noOutboundCookieJar.Cookies
-	// returns nil, and net/http sends no Cookie header at all when a jar's
-	// Cookies call returns none — either form conforms per rule 3, but only
-	// one is what this code actually does.) noOutboundCookieJar still
-	// absorbs any Set-Cookie the response sends (there should not be one on
-	// this credential's routes, but nothing here assumes that), it only
-	// suppresses what goes OUT.
-	// §6.1 rule 11 / §12.1 rule 3 (contract 1.63): the same holds for every
-	// /oauth2/* request, whatever credential this Client holds, so a session
-	// cookie left in the jar by Login() is never sent to the token, device or
-	// introspection endpoints.
-	if c.deviceCredential() != "" || c.isOAuth2Path(req) {
-		clone := *c.httpc
-		clone.Jar = noOutboundCookieJar{real: c.httpc.Jar}
-		sender = &clone
+// send decorates and sends req. It is the one place a request of this Client
+// reads the session, and the response is written back through commit or
+// adoption alone.
+func (c *Client) send(req *http.Request, o sendOptions) (*http.Response, *sending, error) {
+	s := &sending{}
+	jar := &sendingJar{c: c}
+
+	c.session.credMu.Lock()
+	if o.only != nil && *o.only != c.session.credEpoch {
+		c.session.credMu.Unlock()
+		return nil, nil, errSessionChanged()
 	}
-	if held != nil {
-		clone := *sender
-		held.real = sender.Jar
-		clone.Jar = held
-		sender = &clone
+	s.epoch, jar.epoch = c.session.credEpoch, c.session.credEpoch
+	// No session cookie goes to an /oauth2/* request (§12.1 rule 3), nor
+	// beside a device credential.
+	jar.outbound = !o.bare && !c.isOAuth2Path(req) && (o.signIn || c.deviceCredential() == "")
+	if !o.bare {
+		c.decorateRequest(req)
+		if o.signIn {
+			req.Header.Del("Authorization")
+		}
+	}
+	if jar.outbound {
+		jar.first = req.URL.String()
+		jar.cookies = c.httpc.Jar.Cookies(req.URL)
+		for _, ck := range jar.cookies {
+			if ck.Name == accessCookie {
+				s.access = ck.Value
+			}
+		}
+	}
+	if o.sent != nil {
+		o.sent()
+	}
+	c.session.credMu.Unlock()
+
+	sender := *c.httpc
+	sender.Jar = jar
+	if o.signIn || o.bound {
+		sender.Timeout = totalTimeout(sender.Timeout)
 	}
 
 	resp, err := sender.Do(req)
 	if err != nil {
-		return nil, newNetworkError(fmt.Sprintf("request failed: %v", err), nil, err)
+		return nil, nil, newNetworkError(fmt.Sprintf("request failed: %v", err), nil, err)
+	}
+	s.held = jar.held
+	s.csrf = resp.Header.Get("X-CSRF-Token")
+	if !o.hold {
+		c.commit(s)
 	}
 	if req.Method == http.MethodPost && c.isOAuth2Path(req) && resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		// §12.1 rule 3: no redirect is followed from an /oauth2/* POST. The
-		// Location is deliberately not echoed (it may carry a credential).
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
-		return nil, newNetworkError(fmt.Sprintf("POST %s answered %d: an /oauth2/* POST is never redirected (CONTRACT.md §12.1 rule 3)", req.URL.Path, resp.StatusCode), nil, nil)
+		return nil, nil, newNetworkError(fmt.Sprintf("POST %s answered %d: an /oauth2/* POST is never redirected (CONTRACT.md §12.1 rule 3)", req.URL.Path, resp.StatusCode), nil, nil)
+	}
+	return resp, s, nil
+}
+
+// signInSend sends one request of a sign-in. What a successful response sets is
+// kept with the sign-in, for adoption.
+func (c *Client) signInSend(t *signIn, req *http.Request) (*http.Response, error) {
+	resp, s, err := c.send(req, sendOptions{signIn: true, hold: true})
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusOK {
+		t.keep(s)
 	}
 	return resp, nil
 }

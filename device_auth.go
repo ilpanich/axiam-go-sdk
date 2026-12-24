@@ -12,10 +12,7 @@ package axiam
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
-
-	"github.com/ilpanich/axiam-go-sdk/internal/refreshguard"
 )
 
 // deviceAuthPath is CONTRACT.md §6.1's device login route.
@@ -98,7 +95,6 @@ func (c *Client) AuthenticateDevice(ctx context.Context) (DeviceToken, error) {
 	if err := c.ensureOpen(); err != nil {
 		return DeviceToken{}, err
 	}
-	defer c.beginCredentialChange()()
 
 	// §6.1 rule 7. Checked before anything else in this function touches the
 	// network.
@@ -106,7 +102,8 @@ func (c *Client) AuthenticateDevice(ctx context.Context) (DeviceToken, error) {
 		return DeviceToken{}, &AuthError{Message: "AuthenticateDevice requires a client certificate (CONTRACT.md §6.1 rule 7): configure one with WithClientCertificate before calling it — without one the server would answer 401 on the wire, so this SDK refuses client-side instead of making a call that cannot succeed"}
 	}
 
-	resp, err := c.deviceAuthPost(ctx)
+	signingIn := c.beginSignIn()
+	resp, err := c.deviceAuthPost(ctx, signingIn)
 	if err != nil {
 		return DeviceToken{}, err
 	}
@@ -124,18 +121,19 @@ func (c *Client) AuthenticateDevice(ctx context.Context) (DeviceToken, error) {
 		return DeviceToken{}, deserErr(err)
 	}
 
-	// Adopt. Clear the previous credential FIRST (guard, any adopted §12.1
-	// token, the memo, the §5.2 gate) so nothing of an earlier session can
-	// survive into one that has none of it, then set the new one.
-	c.session.guard.Store(&refreshguard.Guard{})
-	c.keepSessionIdentity(nil, nil)
-	c.adoptOidcCredential("")
-	c.onCredentialChange()
-	c.resetScopeUnknown()
-	c.replaceDeviceCredential()
-
+	// §5.2 rule 1 / §6.1: this REPLACES whatever session this client held, and
+	// no LoginUserInfo comes with it, so the gate is unknown and no identifier
+	// of an earlier session stays.
 	token := Sensitive(wire.AccessToken)
-	c.adoptDeviceCredential(token)
+	if err := c.adoptBearer(signingIn, func() {
+		c.keepSessionIdentity(nil, nil)
+		c.adoptOidcCredential("")
+		c.session.deviceMu.Lock()
+		c.session.deviceToken = token
+		c.session.deviceMu.Unlock()
+	}); err != nil {
+		return DeviceToken{}, err
+	}
 
 	return DeviceToken{
 		AccessToken: token,
@@ -154,7 +152,7 @@ func (c *Client) AuthenticateDevice(ctx context.Context) (DeviceToken, error) {
 // sessionlessWebauthnPost does: this call authenticates by the transport's
 // client certificate alone, and nothing decorateRequest would attach
 // belongs on it.
-func (c *Client) deviceAuthPost(ctx context.Context) (*http.Response, error) {
+func (c *Client) deviceAuthPost(ctx context.Context, signingIn *signIn) (*http.Response, error) {
 	req, err := c.newRequest(ctx, http.MethodPost, deviceAuthPath, nil)
 	if err != nil {
 		return nil, err
@@ -164,12 +162,12 @@ func (c *Client) deviceAuthPost(ctx context.Context) (*http.Response, error) {
 		req.Header.Set("X-Axiam-Tenant", c.actingTenant.String())
 	}
 
-	sender := *c.httpc
-	sender.Jar = noOutboundCookieJar{real: c.httpc.Jar}
-	resp, err := sender.Do(req)
+	resp, sent, err := c.send(req, sendOptions{bare: true, hold: true, bound: true})
 	if err != nil {
-		return nil, newNetworkError(fmt.Sprintf("request failed: %v", err), nil, err)
+		return nil, err
 	}
-	c.captureCSRFFromResponse(resp)
+	if resp.StatusCode == http.StatusOK {
+		signingIn.keep(sent)
+	}
 	return resp, nil
 }

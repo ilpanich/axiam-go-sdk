@@ -48,7 +48,7 @@ type managementCall struct {
 // the device token was never going to have one, by design (§6.1 rule 6:
 // "the server sets no cookie on this route").
 func (c *Client) requireSession(operation string) error {
-	if c.cookieValue(accessCookie) != "" || c.deviceCredential() != "" {
+	if c.cookieValue(accessCookie) != "" || c.deviceCredential() != "" || c.canRefreshAfter401() {
 		return nil
 	}
 	return &AuthError{Message: fmt.Sprintf(
@@ -162,7 +162,7 @@ func (c *Client) sendManagementOnce(ctx context.Context, call managementCall, at
 	// disclosure at once.
 	sp := c.telemetry.startRequest(call.operation, call.method, call.pathTemplate, attempt)
 
-	resp, err := c.doRequest(req)
+	resp, err := c.doAuthed(req)
 	if err != nil {
 		sp.end(0, OutcomeFailure)
 		return nil, err

@@ -241,7 +241,7 @@ func TestDecorateRequest_SkipsForeignHost(t *testing.T) {
 	}
 	h := http.Header{}
 	h.Set("X-CSRF-Token", "csrf-secret")
-	client.captureCSRFFromResponse(&http.Response{Header: h})
+	client.commit(&sending{csrf: h.Get("X-CSRF-Token")})
 
 	req := newTestRequest(t, http.MethodPost, "https://evil.example/steal", nil)
 	client.decorateRequest(req)
@@ -269,7 +269,7 @@ func TestDecorateRequest_EmitsTenantHeaderForForeignHostOauth2Path(t *testing.T)
 	}
 	h := http.Header{}
 	h.Set("X-CSRF-Token", "csrf-secret")
-	client.captureCSRFFromResponse(&http.Response{Header: h})
+	client.commit(&sending{csrf: h.Get("X-CSRF-Token")})
 
 	req := newTestRequest(t, http.MethodPost, "https://proxy.axiam.test/oauth2/token", nil)
 	client.decorateRequest(req)
@@ -326,7 +326,7 @@ func TestRedirect_DoesNotLeakTenantOrCSRFCrossHost(t *testing.T) {
 	}
 	h := http.Header{}
 	h.Set("X-CSRF-Token", "csrf-secret")
-	client.captureCSRFFromResponse(&http.Response{Header: h})
+	client.commit(&sending{csrf: h.Get("X-CSRF-Token")})
 
 	if _, err := client.doRequest(newTestRequest(t, http.MethodPost, origin.URL+"/", nil)); err != nil {
 		t.Fatalf("request failed: %v", err)

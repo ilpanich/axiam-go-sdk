@@ -408,10 +408,17 @@ func (c *Client) adoptOidcCredential(accessToken Sensitive) {
 	c.session.oidc.adoptedToken = accessToken
 	c.session.oidc.adoptedMu.Unlock()
 	if accessToken != "" {
-		// A new credential: a refresh still on the wire is discarded.
-		c.beginCredentialChange()()
 		c.signedIn()
 	}
+}
+
+// adoptAsBearer replaces any device credential with an OAuth2 grant's access
+// token; adoptBearer has made the session change.
+func (c *Client) adoptAsBearer(accessToken Sensitive) {
+	c.replaceDeviceCredential()
+	c.session.oidc.adoptedMu.Lock()
+	defer c.session.oidc.adoptedMu.Unlock()
+	c.session.oidc.adoptedToken = accessToken
 }
 
 // adoptedOidcCredential reads the currently adopted credential, if any (""

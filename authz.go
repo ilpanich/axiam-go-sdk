@@ -205,9 +205,13 @@ func (c *Client) checkAccessWithRetry(ctx context.Context, req AccessCheck) (Acc
 	// means success, so §17.1 rule 7's ban on caching a failure is structural
 	// rather than a check that could be forgotten.
 	// A decision made for an earlier session is not kept for this one.
-	if c.ensureSameSession(generation) == nil {
+	// Checked and written in one step: a decision of an earlier session must
+	// not enter the memo of a later one (§17.1).
+	c.session.credMu.Lock()
+	if c.session.credEpoch == generation {
 		c.session.memo.set(key, result)
 	}
+	c.session.credMu.Unlock()
 	return result, nil
 }
 
@@ -251,7 +255,7 @@ func (c *Client) sendAuthzPostInto(ctx context.Context, path string, body any, o
 	// substituted URL — a metric label carrying a UUID is a cardinality bomb.
 	sp := c.telemetry.startRequest(operation, http.MethodPost, path, attempt)
 
-	resp, err := c.doRequest(req)
+	resp, err := c.doAuthed(req)
 	if err != nil {
 		sp.end(0, OutcomeFailure)
 		return err

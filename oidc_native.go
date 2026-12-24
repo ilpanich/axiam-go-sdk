@@ -125,6 +125,7 @@ type LoginWithProviderIdTokenParams struct {
 // requested and granted; it is then validated under §12.4 with the raw Nonce as
 // the expected nonce.
 func (c *Client) LoginWithProviderIdToken(ctx context.Context, params LoginWithProviderIdTokenParams) (OidcTokenSet, error) {
+	signingIn := c.beginSignIn()
 	// §37.2 rule 5 / §12.1: a Client with no client_id is refused before any
 	// request (and before the tenant check), as the CIBA helper does.
 	if c.session.oidc.clientID == "" {
@@ -200,9 +201,9 @@ func (c *Client) LoginWithProviderIdToken(ctx context.Context, params LoginWithP
 		// Same posture as LoginClientCredentials (§37.2 rule 9): a new
 		// credential with no LoginUserInfo resets the §5.2 gate and replaces
 		// any adopted device credential.
-		c.resetScopeUnknown()
-		c.replaceDeviceCredential()
-		c.adoptOidcCredential(tokenSet.AccessToken)
+		if err := c.adoptBearer(signingIn, func() { c.adoptAsBearer(tokenSet.AccessToken) }); err != nil {
+			return OidcTokenSet{}, err
+		}
 	}
 	return tokenSet, nil
 }
