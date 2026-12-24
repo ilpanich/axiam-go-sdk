@@ -244,5 +244,8 @@ func sendFederationLinkRaw(ctx context.Context, c *Client, call managementCall) 
 	if err := c.requireSession(call.operation); err != nil {
 		return nil, err
 	}
+	if call.method != http.MethodGet {
+		ctx = sendOnce(ctx)
+	}
 	return c.sendManagementOnce(ctx, call, 1)
 }
