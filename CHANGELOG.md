@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed: sessions (CONTRACT.md §9 rules 8 and 9)
 
+- **`Refresh` works after the access cookie has expired.** The server gives `axiam_access` the
+  token's lifetime, so the jar drops it while the refresh cookie lives on; `Refresh`,
+  `ResolvedTenantID` and the tenant default of §27 and `/oauth2` calls read the tenant from that
+  cookie and failed. The tenant and organization are now kept with the session, and forgotten by
+  `Logout`, `Close` and a device sign-in.
 - **A refresh that a login, logout or `Close` overtakes is discarded.** Its cookies and CSRF token are
   not stored and its callers get `*AuthError`. A `Refresh` asked for while a login or logout is in
   progress fails with `*AuthError` without a call.

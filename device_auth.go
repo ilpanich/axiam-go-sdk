@@ -128,6 +128,7 @@ func (c *Client) AuthenticateDevice(ctx context.Context) (DeviceToken, error) {
 	// token, the memo, the §5.2 gate) so nothing of an earlier session can
 	// survive into one that has none of it, then set the new one.
 	c.session.guard.Store(&refreshguard.Guard{})
+	c.keepSessionIdentity(nil, nil)
 	c.adoptOidcCredential("")
 	c.onCredentialChange()
 	c.resetScopeUnknown()

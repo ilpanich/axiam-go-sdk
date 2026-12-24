@@ -304,11 +304,7 @@ func (c *Client) absorbSessionCookies() error {
 		return &AuthError{Message: fmt.Sprintf("failed to decode access token claims: %v", err)}
 	}
 
-	if claims.OrgID != "" {
-		if orgUUID, err := uuid.Parse(claims.OrgID); err == nil {
-			c.setResolvedOrgID(orgUUID)
-		}
-	}
+	c.keepSessionIdentity(uuidOrNil(claims.OrgID), uuidOrNil(claims.TenantID))
 
 	c.session.guard.Load().Seed(refreshguard.Sensitive(access), refreshguard.Sensitive(refresh), claims.Exp)
 	c.signedIn()
@@ -491,7 +487,13 @@ func (c *Client) Refresh(ctx context.Context) error {
 
 	observedAccess := c.cookieValue(accessCookie)
 	if observedAccess == "" {
-		return &AuthError{Message: "no access token to refresh — call Login() first"}
+		// The jar drops the access cookie when the token expires; the refresh
+		// cookie lives on. A kept tenant says there is still a session.
+		if _, kept := c.keptTenantID(); !kept {
+			return &AuthError{Message: "no access token to refresh — call Login() first"}
+		}
+		cached, _ := guard.CachedAccessToken()
+		observedAccess = string(cached)
 	}
 
 	tenantID, ok := c.resolvedOrgTenantID()
@@ -639,11 +641,23 @@ func (c *Client) buildWorkspaceBody() workspaceBody {
 	return body
 }
 
-// resolvedOrgTenantID returns the tenant UUID to send in the Refresh body.
-// The server's RefreshRequest requires a UUID (not a slug) — resolved from
-// the access token's tenant_id claim after login, since the client may
-// have been constructed with a tenant SLUG.
+// uuidOrNil parses a claim that names a UUID, or returns nil.
+func uuidOrNil(claim string) *uuid.UUID {
+	id, err := uuid.Parse(claim)
+	if err != nil {
+		return nil
+	}
+	return &id
+}
+
+// resolvedOrgTenantID returns the session's tenant UUID. The server's
+// RefreshRequest requires a UUID (not a slug) — resolved from the access
+// token's tenant_id claim at sign-in and kept with the session, since the
+// client may have been constructed with a tenant SLUG.
 func (c *Client) resolvedOrgTenantID() (uuid.UUID, bool) {
+	if id, ok := c.keptTenantID(); ok {
+		return id, true
+	}
 	access := c.cookieValue(accessCookie)
 	if access == "" {
 		return uuid.UUID{}, false

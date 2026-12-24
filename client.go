@@ -227,11 +227,15 @@ type clientSession struct {
 	// memo is the §17 decision cache; nil-safe and disabled by default.
 	memo *decisionMemo
 	// closed is set once by Close and read on every operation (§18).
-	closed      atomic.Bool
-	csrfMu      sync.Mutex
-	csrfToken   string
-	orgIDMu     sync.Mutex
-	resolvedOrg *uuid.UUID
+	closed    atomic.Bool
+	csrfMu    sync.Mutex
+	csrfToken string
+	// The organization and tenant of the signed-in session, kept here rather
+	// than read from the access cookie: the jar drops that cookie when the
+	// token expires, which is exactly when a refresh needs both.
+	orgIDMu        sync.Mutex
+	resolvedOrg    *uuid.UUID
+	resolvedTenant *uuid.UUID
 
 	// principalTenantMu guards principalTenant — the tenant the signed-in
 	// principal's record LIVES in, as reported by the login response
@@ -986,6 +990,24 @@ func (c *Client) setResolvedOrgID(id uuid.UUID) {
 	c.session.orgIDMu.Lock()
 	defer c.session.orgIDMu.Unlock()
 	c.session.resolvedOrg = &id
+}
+
+// keepSessionIdentity replaces the organization and tenant kept for the
+// session; nil forgets one.
+func (c *Client) keepSessionIdentity(org, tenant *uuid.UUID) {
+	c.session.orgIDMu.Lock()
+	defer c.session.orgIDMu.Unlock()
+	c.session.resolvedOrg, c.session.resolvedTenant = org, tenant
+}
+
+// keptTenantID returns the tenant kept for the session, if any.
+func (c *Client) keptTenantID() (uuid.UUID, bool) {
+	c.session.orgIDMu.Lock()
+	defer c.session.orgIDMu.Unlock()
+	if c.session.resolvedTenant == nil {
+		return uuid.UUID{}, false
+	}
+	return *c.session.resolvedTenant, true
 }
 
 // resolvedOrgID returns the organization UUID to use in a request body:

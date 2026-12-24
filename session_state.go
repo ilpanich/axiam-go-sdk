@@ -140,6 +140,7 @@ func (c *Client) forgetSession() {
 	c.adoptOidcCredential("")
 	c.adoptDeviceCredential("")
 	c.session.guard.Store(&refreshguard.Guard{})
+	c.keepSessionIdentity(nil, nil)
 }
 
 // signOut marks the session ended and forgets it.
