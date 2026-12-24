@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **A manifest with two roles, groups, users or service accounts of one natural name** is refused
+  before any request, naming both keys.
 - **An ID token needs a non-empty `sub`** (reason `invalid_signature`), and a logout token's
   `sid` and `sub`, where present, are non-empty strings.
 - **Time claims are range-checked on every path** (access, ID and logout tokens, SETs, DPoP

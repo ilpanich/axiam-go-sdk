@@ -555,6 +555,26 @@ func validateManifest(m ManagementManifest) error {
 	problems = append(problems, duplicateKeys("group", groupKeyList)...)
 	problems = append(problems, duplicateKeys("user", userKeyList)...)
 	problems = append(problems, duplicateKeys("service account", serviceAccountKeyList)...)
+	// The server object is found by its natural name, so two specs sharing one
+	// would plan two writes for one subject or role (RS-1).
+	var roleNames, groupNames, userNames, serviceAccountNames [][2]string
+	for _, r := range m.Roles {
+		roleNames = append(roleNames, [2]string{r.Key, r.Name})
+	}
+	for _, g := range m.Groups {
+		groupNames = append(groupNames, [2]string{g.Key, g.Name})
+	}
+	for _, u := range m.Users {
+		userNames = append(userNames, [2]string{u.Key, u.Username})
+	}
+	for _, sa := range m.ServiceAccounts {
+		serviceAccountNames = append(serviceAccountNames, [2]string{sa.Key, sa.Name})
+	}
+	problems = append(problems, duplicateNames("role", roleNames)...)
+	problems = append(problems, duplicateNames("group", groupNames)...)
+	problems = append(problems, duplicateNames("user", userNames)...)
+	problems = append(problems, duplicateNames("service account", serviceAccountNames)...)
+
 	problems = append(problems, validateNetwork(m.Network)...)
 
 	for _, r := range m.Resources {
@@ -664,6 +684,21 @@ func duplicateKeys(kind string, keys []string) []string {
 			problems = append(problems, fmt.Sprintf("%s key %q is declared more than once", kind, k))
 		}
 		seen[k] = true
+	}
+	return problems
+}
+
+// duplicateNames reports every spec whose natural name an earlier one has, naming
+// both keys; each element is {key, name}.
+func duplicateNames(kind string, specs [][2]string) []string {
+	first := map[string]string{}
+	var problems []string
+	for _, spec := range specs {
+		if key, seen := first[spec[1]]; seen {
+			problems = append(problems, fmt.Sprintf("%s specs %q and %q both name %q", kind, key, spec[0], spec[1]))
+		} else {
+			first[spec[1]] = spec[0]
+		}
 	}
 	return problems
 }
