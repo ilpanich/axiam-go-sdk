@@ -27,12 +27,12 @@ import (
 	"github.com/ilpanich/axiam-go-sdk/internal/numericdate"
 )
 
-// IDTokenFailureReason is one of the seven CONTRACT.md §12.3/§12.4 stable,
+// IDTokenFailureReason is one of the CONTRACT.md §12.3/§12.4 stable,
 // machine-readable ID-token validation failure codes, carried on the
 // resulting *AuthError's Reason field.
 type IDTokenFailureReason string
 
-// The seven §12.4 reason codes, used verbatim (contract-fixed spelling).
+// The §12.4 reason codes, used verbatim (contract-fixed spelling).
 const (
 	ReasonInvalidAlg       IDTokenFailureReason = "invalid_alg"
 	ReasonUnknownKid       IDTokenFailureReason = "unknown_kid"
@@ -41,6 +41,9 @@ const (
 	ReasonInvalidAudience  IDTokenFailureReason = "invalid_audience"
 	ReasonTokenExpired     IDTokenFailureReason = "token_expired"
 	ReasonNonceMismatch    IDTokenFailureReason = "nonce_mismatch"
+	// ReasonIDTokenMissing: a code exchange that asked for openid was
+	// answered without an id_token.
+	ReasonIDTokenMissing IDTokenFailureReason = "id_token_missing"
 )
 
 // idTokenAlg is the only signing algorithm this SDK accepts for an ID token

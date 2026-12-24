@@ -471,6 +471,11 @@ func (c *Client) OidcExchange(ctx context.Context, params OidcExchangeParams) (O
 		return OidcTokenSet{}, err
 	}
 
+	// This exchange asked for openid: an answer without an id_token would skip
+	// the signature, audience and nonce checks (§12.4), so none of it is used.
+	if wire.IDToken == nil || *wire.IDToken == "" {
+		return OidcTokenSet{}, idTokenAuthError(ReasonIDTokenMissing, "the code exchange returned no id_token")
+	}
 	return c.toTokenSet(ctx, wire, configuration, idTokenExpectations{
 		issuer:       configuration.Issuer,
 		clientID:     c.session.oidc.clientID,

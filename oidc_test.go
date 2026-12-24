@@ -223,7 +223,8 @@ func TestOidcExchange_SendsClientSecretWhenConfidential(t *testing.T) {
 	srv.TokenHandler = func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		capturedSecret = r.Form.Get("client_secret")
-		writeJSON(t, w, map[string]any{"access_token": "tok", "token_type": "Bearer", "expires_in": 900})
+		writeJSON(t, w, map[string]any{"access_token": "tok", "token_type": "Bearer", "expires_in": 900,
+			"id_token": signIDTokenEdDSA(t, srv.Priv, srv.Kid, validIDTokenClaims(srv.Server, clientID, "n"))})
 	}
 
 	client, err := NewClient(srv.URL, "acme", WithOidcClientID(clientID), WithOidcClientSecret("shh"))
@@ -919,4 +920,24 @@ func TestSsoComplete_HappyPath(t *testing.T) {
 // itself — the assertion is the resulting call count).
 func waitForGoroutines() {
 	time.Sleep(50 * time.Millisecond)
+}
+
+// A code exchange that asked for openid and is answered without an id_token is
+// refused, and nothing of the answer is returned (contract 1.75 draft).
+func TestOidcExchange_WithoutAnIDTokenIsRefused(t *testing.T) {
+	srv := newOidcTestServer(t)
+	srv.TokenHandler = func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(t, w, map[string]any{"access_token": "tok", "refresh_token": "r", "token_type": "Bearer", "expires_in": 900, "scope": "openid"})
+	}
+	client, err := NewClient(srv.URL, "acme", WithOidcClientID(testClientID))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	set, err := client.OidcExchange(context.Background(), OidcExchangeParams{
+		Code: "c", CodeVerifier: Sensitive("v"), RedirectURI: "https://app.test/cb", Nonce: "n", TenantID: testTenantID,
+	})
+	expectReason(t, err, ReasonIDTokenMissing)
+	if set.AccessToken != "" || set.RefreshToken != "" {
+		t.Fatal("tokens of the refused answer were returned")
+	}
 }

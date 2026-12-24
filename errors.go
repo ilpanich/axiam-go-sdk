@@ -18,7 +18,7 @@ type AuthError struct {
 	// Reason is an OPTIONAL stable, machine-readable failure code. It is
 	// populated for CONTRACT.md §12.4 ID-token validation failures — one of
 	// invalid_alg, unknown_kid, invalid_signature, invalid_issuer,
-	// invalid_audience, token_expired, nonce_mismatch (§12 T1 reference
+	// invalid_audience, token_expired, nonce_mismatch, id_token_missing (§12 T1 reference
 	// judgment call 2: the reason code rides on the EXISTING AuthError type
 	// via this additive field, rather than a second error class) — and left
 	// "" for every pre-existing AuthError construction site, which is fully
