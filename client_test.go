@@ -328,7 +328,10 @@ func TestRedirect_DoesNotLeakTenantOrCSRFCrossHost(t *testing.T) {
 	h.Set("X-CSRF-Token", "csrf-secret")
 	client.commit(&sending{csrf: h.Get("X-CSRF-Token")})
 
-	if _, err := client.doRequest(newTestRequest(t, http.MethodPost, origin.URL+"/", nil)); err != nil {
+	// A GET: no redirect of a write is followed at all.
+	req := newTestRequest(t, http.MethodGet, origin.URL+"/", nil)
+	req.Header.Set("X-CSRF-Token", "csrf-secret")
+	if _, err := client.doRequest(req); err != nil {
 		t.Fatalf("request failed: %v", err)
 	}
 

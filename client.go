@@ -451,13 +451,13 @@ func NewClient(baseURL, tenantSlug string, opts ...Option) (*Client, error) {
 		session:      session,
 	}
 
-	// CONTRACT.md §12.1 rule 3 (amended 2026-10-31, C165-13/-14): a POST to an
-	// /oauth2/* endpoint never follows a redirect, because a 307/308 would
-	// re-send the form (an ID token, a client secret) to the target. The
-	// 3xx is returned unfollowed and doRequest surfaces it as a NetworkError.
+	// CONTRACT.md §12.1 rule 3 and §34.2 P11: no redirect is followed for a
+	// request other than GET or HEAD, whatever the host, because a 307/308
+	// would send its body (a password, a client secret, a write) again. The
+	// 3xx is returned unfollowed and send surfaces it as a NetworkError.
 	inner := httpc.CheckRedirect
 	httpc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) > 0 && via[0].Method == http.MethodPost && c.isOAuth2Path(via[0]) {
+		if len(via) > 0 && !readOnly(via[0].Method) {
 			return http.ErrUseLastResponse
 		}
 		return inner(req, via)
@@ -909,6 +909,12 @@ func (c *Client) doRequest(req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
+// readOnly reports whether a redirect of a request with this method may be
+// followed.
+func readOnly(method string) bool {
+	return method == "" || strings.EqualFold(method, http.MethodGet) || strings.EqualFold(method, http.MethodHead)
+}
+
 // sendOptions says how send differs from an ordinary request.
 type sendOptions struct {
 	only   *uint64 // refuse to send under any other session
@@ -971,10 +977,10 @@ func (c *Client) send(req *http.Request, o sendOptions) (*http.Response, *sendin
 	if !o.hold {
 		c.commit(s)
 	}
-	if req.Method == http.MethodPost && c.isOAuth2Path(req) && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+	if !readOnly(req.Method) && resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
-		return nil, nil, newNetworkError(fmt.Sprintf("POST %s answered %d: an /oauth2/* POST is never redirected (CONTRACT.md §12.1 rule 3)", req.URL.Path, resp.StatusCode), nil, nil)
+		return nil, nil, newNetworkError(fmt.Sprintf("%s %s answered %d: no redirect is followed for a request other than GET or HEAD (CONTRACT.md §12.1 rule 3)", req.Method, req.URL.Path, resp.StatusCode), nil, nil)
 	}
 	return resp, s, nil
 }
