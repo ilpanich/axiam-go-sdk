@@ -278,6 +278,20 @@ func (c *Client) boundToSender(mark *sendmark.Mark) error {
 	return nil
 }
 
+// noteRenewal records that a refresh renewed the session's access token.
+func (c *Client) noteRenewal() {
+	c.session.credMu.Lock()
+	defer c.session.credMu.Unlock()
+	c.session.renewedAt = sendmark.Tick()
+}
+
+// renewedSince reports whether a refresh succeeded after the clock read at.
+func (c *Client) renewedSince(at uint64) bool {
+	c.session.credMu.Lock()
+	defer c.session.credMu.Unlock()
+	return c.session.renewedAt > at
+}
+
 // signedIn records that a new session or credential is now held.
 func (c *Client) signedIn() {
 	c.session.credMu.Lock()

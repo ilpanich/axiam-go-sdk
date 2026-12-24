@@ -452,6 +452,11 @@ func (c *Client) Refresh(ctx context.Context) error {
 		if err := c.boundToSender(mark); err != nil {
 			return err
 		}
+		// The token was renewed after that request went out: it is repeated
+		// with the new one, without a second refresh.
+		if c.renewedSince(mark.SentAt) {
+			return nil
+		}
 	}
 	return c.refresh(ctx, nil, "")
 }
@@ -553,6 +558,7 @@ func (c *Client) refresh(ctx context.Context, expected *uint64, observed string)
 			return tokens, deserErr(err)
 		}
 		c.session.memo.clear()
+		c.noteRenewal()
 
 		newAccess := c.cookieValue(accessCookie)
 		if newAccess == "" {

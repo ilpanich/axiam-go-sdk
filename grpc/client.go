@@ -2,17 +2,51 @@ package grpc
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
 	grpclib "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	axiam "github.com/ilpanich/axiam-go-sdk"
 	axiamv1 "github.com/ilpanich/axiam-go-sdk/internal/gen/axiam/v1"
 	"github.com/ilpanich/axiam-go-sdk/internal/sendmark"
 )
+
+// requireBearer is the last interceptor of a channel: a call for which the ones
+// before it found no access token fails here with *axiam.AuthError and is not
+// sent (CONTRACT.md §9). The server refuses every call without one, with or
+// without a client certificate. A call that brings per-RPC credentials of its
+// own is left alone.
+func requireBearer(ctx context.Context, method string, req, reply any, cc *grpclib.ClientConn, invoker grpclib.UnaryInvoker, opts ...grpclib.CallOption) error {
+	for _, o := range opts {
+		if _, ok := o.(grpclib.PerRPCCredsCallOption); ok {
+			return invoker(ctx, method, req, reply, cc, opts...)
+		}
+	}
+	md, _ := metadata.FromOutgoingContext(ctx)
+	for _, value := range md.Get("authorization") {
+		if token, ok := strings.CutPrefix(value, "Bearer "); ok && token != "" {
+			return invoker(ctx, method, req, reply, cc, opts...)
+		}
+	}
+	return &axiam.AuthError{Message: "no access token for this gRPC call: log in first; it was not sent"}
+}
+
+// chain drops an absent interceptor.
+func chain(interceptors ...grpclib.UnaryClientInterceptor) []grpclib.UnaryClientInterceptor {
+	out := interceptors[:0]
+	for _, i := range interceptors {
+		if i != nil {
+			out = append(out, i)
+		}
+	}
+	return out
+}
 
 // NewGRPCClient constructs a *grpclib.ClientConn for target using creds and
 // interceptor. It uses grpclib.NewClient (NOT the deprecated grpclib.Dial) —
@@ -22,7 +56,7 @@ import (
 func NewGRPCClient(target string, creds credentials.TransportCredentials, interceptor grpclib.UnaryClientInterceptor) (*grpclib.ClientConn, error) {
 	return grpclib.NewClient(target,
 		grpclib.WithTransportCredentials(creds),
-		grpclib.WithUnaryInterceptor(interceptor),
+		grpclib.WithChainUnaryInterceptor(chain(interceptor, requireBearer)...),
 	)
 }
 
@@ -231,6 +265,11 @@ func mapCheckAccessResult(resp *axiamv1.CheckAccessResponse) CheckAccessResult {
 //	RESOURCE_EXHAUSTED (8)  -> NetworkError
 //	other                   -> NetworkError
 func mapGRPCError(err error) error {
+	// Refused before it was sent.
+	var refused *axiam.AuthError
+	if errors.As(err, &refused) {
+		return refused
+	}
 	st, ok := status.FromError(err)
 	if !ok {
 		return &axiam.NetworkError{Message: fmt.Sprintf("grpc: %v", err)}

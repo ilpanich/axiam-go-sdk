@@ -313,6 +313,9 @@ allowed, denyReason, err := authzClient.CheckAccess(ctx, axiamgrpc.CheckAccessRe
 })
 ```
 
+A call for which the interceptor attaches no `authorization: Bearer` token fails with `*AuthError`
+and is not sent, with or without a client certificate.
+
 See [`examples/grpc-checkaccess`](./examples/grpc-checkaccess).
 
 ### gRPC userinfo — GetUserInfo (§1.1)

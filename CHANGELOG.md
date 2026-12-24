@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: a gRPC call without an access token is not sent
+
+- **A channel built by `grpc.NewGRPCClient` refuses a call for which the interceptor attached no
+  `authorization: Bearer` metadata** with `*AuthError`, before anything is sent and without a
+  refresh. The server refuses every such call, with or without a client certificate. A call given its
+  own per-RPC credentials is left alone. A channel built with `grpclib.NewClient` is not affected.
+- **A gRPC `UNAUTHENTICATED` that arrives after the token was renewed is answered by one replay, with
+  no second refresh**, when the `RefreshFunc` is `Client.Refresh`.
+
 ### Fixed: adopting a bearer credential, and the order of sign-ins
 
 - **Adopting a bearer credential is a login** (client credentials, device grant, CIBA, native

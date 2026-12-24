@@ -226,6 +226,8 @@ type clientSession struct {
 	// started counts sign-ins as they begin; adopted is the start number of
 	// the one adopted last.
 	started, adopted uint64
+	// renewedAt is the clock of the last refresh that succeeded.
+	renewedAt uint64
 	// inflight is the session refresh on the wire, for a logout to take.
 	inflight *refreshFlight
 	// Set by tests only, to reach the instants before a refresh is sent and
