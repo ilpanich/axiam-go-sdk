@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: replay stores
+
+- **AMQP and reactor nonces and DPoP `jti`s are kept one second longer**, so none is forgotten at
+  the last instant its message is still accepted. A caller's `JtiStore` is handed the later time.
+
 ### Fixed: guard and token checks
 
 - **A security event token with an `nbf` more than 300 s ahead is refused.**

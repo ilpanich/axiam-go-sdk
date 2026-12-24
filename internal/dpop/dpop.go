@@ -412,7 +412,8 @@ func VerifyProof(proof string, req Request, store JtiStore) (string, error) {
 	if claims.JTI == "" {
 		return "", fmt.Errorf("%w: jti is missing", ErrMalformedProof)
 	}
-	if !store.Claim(claims.JTI, iat.Add(leeway)) {
+	// One second past the window, which includes its far end.
+	if !store.Claim(claims.JTI, iat.Add(leeway+time.Second)) {
 		return "", ErrReplayedProof
 	}
 
