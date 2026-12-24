@@ -3,6 +3,7 @@ package axiam
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1256,4 +1257,90 @@ func TestManifestAdditions_ApplyThenPlanConvergesAcrossAllThreeAdditions(t *test
 	if !plan.IsConverged() {
 		t.Fatalf("expected convergence, got %d change(s): %+v", len(plan.Changes()), plan.Changes())
 	}
+}
+
+// ---------------------------------------------------------------------------
+// §27.6 rule 2: a resource is identified by its name within a parent
+// ---------------------------------------------------------------------------
+
+func TestManifestAdditions_AResourceIsMatchedByNameWithinItsParent(t *testing.T) {
+	siteA, siteB, doorA, doorB := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	seeded := func() []Resource {
+		return []Resource{
+			{ID: siteA, Name: "site-a", ResourceType: "site"},
+			{ID: siteB, Name: "site-b", ResourceType: "site"},
+			{ID: doorA, Name: "door", ResourceType: "door", ParentID: &siteA},
+			{ID: doorB, Name: "door", ResourceType: "door", ParentID: &siteB},
+		}
+	}
+	changes := func(t *testing.T, m ManagementManifest, resources []Resource) (*faketenant, *Client, map[string]Change) {
+		t.Helper()
+		f := newFaketenant()
+		f.resources = resources
+		_, c := f.server(t)
+		plan, err := c.Manifest().Plan(context.Background(), m)
+		if err != nil {
+			t.Fatalf("plan: %v", err)
+		}
+		got := map[string]Change{}
+		for _, a := range plan.Actions {
+			got[a.Key] = a.Change
+		}
+		return f, c, got
+	}
+
+	t.Run("the child of the declared parent", func(t *testing.T) {
+		m := ManagementManifest{Resources: []ResourceSpec{
+			{Key: "a", Name: "site-a", ResourceType: "site"},
+			{Key: "b", Name: "site-b", ResourceType: "site"},
+			{Key: "door", Name: "door", ResourceType: "gate", Parent: "b"},
+		}}
+		f, c, _ := changes(t, m, seeded())
+		if _, err := c.Manifest().Apply(context.Background(), m); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+		want := "PUT /api/v1/resources/" + doorB.String()
+		if len(f.writes) != 1 || f.writes[0] != want {
+			t.Fatalf("writes = %v, want [%s]", f.writes, want)
+		}
+	})
+
+	t.Run("a root and a child of a new parent are creates", func(t *testing.T) {
+		m := ManagementManifest{Resources: []ResourceSpec{
+			{Key: "root", Name: "door", ResourceType: "door"},
+			{Key: "new", Name: "site-new", ResourceType: "site"},
+			{Key: "child", Name: "door", ResourceType: "door", Parent: "new"},
+		}}
+		_, _, got := changes(t, m, []Resource{{ID: doorA, Name: "door", ResourceType: "door", ParentID: &siteA}})
+		for _, key := range []string{"root", "new", "child"} {
+			if got[key] != ChangeCreate {
+				t.Errorf("%s: %v, want create", key, got[key])
+			}
+		}
+	})
+
+	t.Run("two of one name under one parent are refused", func(t *testing.T) {
+		resources := []Resource{
+			{ID: siteA, Name: "site-a", ResourceType: "site"},
+			{ID: doorA, Name: "door", ResourceType: "door", ParentID: &siteA},
+			{ID: doorB, Name: "door", ResourceType: "door", ParentID: &siteA},
+		}
+		m := ManagementManifest{Resources: []ResourceSpec{
+			{Key: "a", Name: "site-a", ResourceType: "site"},
+			{Key: "door", Name: "door", ResourceType: "gate", Parent: "a"},
+		}}
+		f := newFaketenant()
+		f.resources = resources
+		_, c := f.server(t)
+		var refused *NetworkError
+		if _, err := c.Manifest().Plan(context.Background(), m); !errors.As(err, &refused) {
+			t.Fatalf("plan: %v, want a NetworkError", err)
+		}
+		if _, err := c.Manifest().Apply(context.Background(), m); err == nil {
+			t.Fatal("apply must refuse")
+		}
+		if len(f.writes) != 0 {
+			t.Fatalf("writes = %v, want none", f.writes)
+		}
+	})
 }

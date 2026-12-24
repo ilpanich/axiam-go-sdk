@@ -227,18 +227,26 @@ func computeSteps(m ManagementManifest, snap *snapshot, res *resolved) ([]planne
 		}
 		// A child whose parent is itself pending cannot already exist, so
 		// matching it against a root of the same name would be wrong.
-		var existing *Resource
+		var sameName []*Resource
 		if !parentPending {
 			for i := range snap.resources {
-				r := snap.resources[i]
-				if r.Name != spec.Name {
-					continue
-				}
-				if samePointerUUID(r.ParentID, parentID) {
-					existing = &snap.resources[i]
-					break
+				r := &snap.resources[i]
+				if r.Name == spec.Name && samePointerUUID(r.ParentID, parentID) {
+					sameName = append(sameName, r)
 				}
 			}
+		}
+		// §27.6 rule 2: the identity is a name within a parent, and the server
+		// does not enforce it. Picking one would reconcile an arbitrary one.
+		if len(sameName) > 1 {
+			return nil, &NetworkError{Message: fmt.Sprintf(
+				"resource %q (manifest key %q) matches %d existing resources under the same parent; "+
+					"rename or delete the duplicate(s) first",
+				spec.Name, spec.Key, len(sameName))}
+		}
+		var existing *Resource
+		if len(sameName) == 1 {
+			existing = sameName[0]
 		}
 		summary := fmt.Sprintf("resource %q (%s)", spec.Name, spec.ResourceType)
 		if existing != nil {

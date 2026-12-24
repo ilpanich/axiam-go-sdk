@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: manifest resources with a duplicate name under one parent
+
+- **`Manifest().Plan` and `Apply` refuse with `*NetworkError`, before any write, when the server
+  holds two resources with a declared name under the declared parent** (CONTRACT §27.6 rule 2); the
+  first one listed used to be taken. Upgrade note: such a tenant must rename or delete a duplicate
+  before its manifest plans.
+
 ### Fixed: replay stores
 
 - **AMQP and reactor nonces and DPoP `jti`s are kept one second longer**, so none is forgotten at
