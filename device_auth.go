@@ -98,6 +98,7 @@ func (c *Client) AuthenticateDevice(ctx context.Context) (DeviceToken, error) {
 	if err := c.ensureOpen(); err != nil {
 		return DeviceToken{}, err
 	}
+	defer c.beginCredentialChange()()
 
 	// §6.1 rule 7. Checked before anything else in this function touches the
 	// network.

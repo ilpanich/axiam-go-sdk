@@ -363,6 +363,7 @@ func (c *Client) WebauthnSetupRegisterFinish(
 	}
 	// §17.1 rule 9 / §24.3 rule 4: this call completes a login, so it
 	// changes the subject a memoized decision was keyed by.
+	defer c.beginCredentialChange()()
 	c.onCredentialChange()
 	c.resetScopeUnknown()
 	c.replaceDeviceCredential()
@@ -514,6 +515,7 @@ func (c *Client) webauthnFinish(
 	}
 	// §17.1 rule 9 / §24.3 rule 4: memo entries are keyed by subject, and this
 	// call changes the subject.
+	defer c.beginCredentialChange()()
 	c.onCredentialChange()
 	c.resetScopeUnknown()
 	c.replaceDeviceCredential()

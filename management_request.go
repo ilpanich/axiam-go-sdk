@@ -71,7 +71,11 @@ func sendManagement[T any](ctx context.Context, c *Client, call managementCall) 
 	}
 
 	var decoded T
+	generation := c.SessionGeneration()
 	attempt := func(ctx context.Context, n int) error {
+		if err := c.ensureSameSession(generation); err != nil {
+			return err
+		}
 		raw, err := c.sendManagementOnce(ctx, call, n)
 		if err != nil {
 			return err
@@ -107,7 +111,11 @@ func sendManagementNoContent(ctx context.Context, c *Client, call managementCall
 	if err := c.requireSession(call.operation); err != nil {
 		return err
 	}
+	generation := c.SessionGeneration()
 	attempt := func(ctx context.Context, n int) error {
+		if err := c.ensureSameSession(generation); err != nil {
+			return err
+		}
 		_, err := c.sendManagementOnce(ctx, call, n)
 		return err
 	}
@@ -129,6 +137,9 @@ func (c *Client) sendManagementOnce(ctx context.Context, call managementCall, at
 		payload = bytes.NewReader(encoded)
 	}
 
+	if err := c.ensureSignedIn(); err != nil {
+		return nil, err
+	}
 	req, err := c.newRequest(ctx, call.method, call.path, payload)
 	if err != nil {
 		return nil, err

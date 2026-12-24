@@ -11,6 +11,7 @@ import (
 
 	axiam "github.com/ilpanich/axiam-go-sdk"
 	axiamv1 "github.com/ilpanich/axiam-go-sdk/internal/gen/axiam/v1"
+	"github.com/ilpanich/axiam-go-sdk/internal/sendmark"
 )
 
 // NewGRPCClient constructs a *grpclib.ClientConn for target using creds and
@@ -105,10 +106,11 @@ func (c *AuthzClient) CheckAccess(ctx context.Context, req CheckAccessRequest) (
 func (c *AuthzClient) CheckAccessDecision(ctx context.Context, req CheckAccessRequest) (CheckAccessResult, error) {
 	wire := req.toWire()
 
+	ctx, mark := sendmark.With(ctx)
 	resp, err := c.inner.CheckAccess(ctx, wire)
 	if err != nil {
 		if c.refresh != nil && status.Code(err) == codes.Unauthenticated {
-			if refreshErr := c.refresh(ctx); refreshErr != nil {
+			if refreshErr := refreshForReplay(ctx, mark, c.refresh); refreshErr != nil {
 				return CheckAccessResult{}, refreshErr
 			}
 			resp, err = c.inner.CheckAccess(ctx, wire)
@@ -130,10 +132,11 @@ func (c *AuthzClient) BatchCheck(ctx context.Context, reqs []CheckAccessRequest)
 	}
 	batchReq := &axiamv1.BatchCheckAccessRequest{Requests: wire}
 
+	ctx, mark := sendmark.With(ctx)
 	resp, err := c.inner.BatchCheckAccess(ctx, batchReq)
 	if err != nil {
 		if c.refresh != nil && status.Code(err) == codes.Unauthenticated {
-			if refreshErr := c.refresh(ctx); refreshErr != nil {
+			if refreshErr := refreshForReplay(ctx, mark, c.refresh); refreshErr != nil {
 				return nil, refreshErr
 			}
 			resp, err = c.inner.BatchCheckAccess(ctx, batchReq)

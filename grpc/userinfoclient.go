@@ -8,6 +8,8 @@ import (
 	"google.golang.org/grpc/status"
 
 	axiamv1 "github.com/ilpanich/axiam-go-sdk/internal/gen/axiam/v1"
+
+	"github.com/ilpanich/axiam-go-sdk/internal/sendmark"
 )
 
 // UserInfo is the typed OIDC-style claim set returned by GetUserInfo
@@ -55,10 +57,11 @@ func NewUserInfoClient(conn grpclib.ClientConnInterface, refresh RefreshFunc) *U
 func (c *UserInfoClient) GetUserInfo(ctx context.Context) (UserInfo, error) {
 	req := &axiamv1.GetUserInfoRequest{}
 
+	ctx, mark := sendmark.With(ctx)
 	resp, err := c.inner.GetUserInfo(ctx, req)
 	if err != nil {
 		if c.refresh != nil && status.Code(err) == codes.Unauthenticated {
-			if refreshErr := c.refresh(ctx); refreshErr != nil {
+			if refreshErr := refreshForReplay(ctx, mark, c.refresh); refreshErr != nil {
 				return UserInfo{}, refreshErr
 			}
 			resp, err = c.inner.GetUserInfo(ctx, req)

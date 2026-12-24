@@ -407,6 +407,11 @@ func (c *Client) adoptOidcCredential(accessToken Sensitive) {
 	c.session.oidc.adoptedMu.Lock()
 	c.session.oidc.adoptedToken = accessToken
 	c.session.oidc.adoptedMu.Unlock()
+	if accessToken != "" {
+		// A new credential: a refresh still on the wire is discarded.
+		c.beginCredentialChange()()
+		c.signedIn()
+	}
 }
 
 // adoptedOidcCredential reads the currently adopted credential, if any (""

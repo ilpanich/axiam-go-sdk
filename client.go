@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"strings"
 	"sync"
@@ -217,6 +216,13 @@ type clientSession struct {
 	// atomic.Pointer (rather than a plain field) prevents the data race
 	// between Logout's reassignment and concurrent Refresh reads (CR-01).
 	guard atomic.Pointer[refreshguard.Guard]
+
+	// credMu guards the three fields below (session_state.go).
+	credMu    sync.Mutex
+	credEpoch uint64
+	changedAt uint64
+	changing  int
+	signedOut bool
 
 	// memo is the §17 decision cache; nil-safe and disabled by default.
 	memo *decisionMemo
@@ -615,6 +621,7 @@ func (c *Client) resetScopeUnknown() {
 // rather than silently reconnecting.
 func (c *Client) Close() error {
 	c.session.closed.Store(true)
+	c.signOut()
 	c.session.memo.clear()
 	// CloseIdleConnections rather than anything more forceful: an in-flight
 	// request on another goroutine is the caller's to finish, and tearing its
@@ -672,6 +679,9 @@ func (c *Client) adoptDeviceCredential(token Sensitive) {
 	c.session.deviceMu.Lock()
 	c.session.deviceToken = token
 	c.session.deviceMu.Unlock()
+	if token != "" {
+		c.signedIn()
+	}
 }
 
 // deviceCredential reads the currently adopted §6.1 device token, if any
@@ -718,7 +728,7 @@ func buildHTTPClient(cfg *clientConfig, kexGroups *pqkex.Recorder) (*http.Client
 		tlsConfig.Certificates = []tls.Certificate{cert}
 	}
 
-	jar, err := cookiejar.New(nil)
+	jar, err := newSessionJar()
 	if err != nil {
 		return nil, &NetworkError{Message: fmt.Sprintf("failed to construct cookie jar: %v", err)}
 	}
@@ -912,6 +922,17 @@ func (c *Client) getCSRFToken() string {
 // at oidc_test.go's TestIntrospectRevoke_401DoesNotEnterRefreshGuard — would
 // silently break.
 func (c *Client) doRequest(req *http.Request) (*http.Response, error) {
+	resp, err := c.send(req, nil)
+	if err != nil {
+		return nil, err
+	}
+	c.captureCSRFFromResponse(resp)
+	return resp, nil
+}
+
+// send is doRequest without the CSRF capture, and with the response's cookies
+// kept in held when it is not nil (the §9 refresh).
+func (c *Client) send(req *http.Request, held *heldJar) (*http.Response, error) {
 	c.decorateRequest(req)
 
 	sender := c.httpc
@@ -936,6 +957,12 @@ func (c *Client) doRequest(req *http.Request) (*http.Response, error) {
 		clone.Jar = noOutboundCookieJar{real: c.httpc.Jar}
 		sender = &clone
 	}
+	if held != nil {
+		clone := *sender
+		held.real = sender.Jar
+		clone.Jar = held
+		sender = &clone
+	}
 
 	resp, err := sender.Do(req)
 	if err != nil {
@@ -948,7 +975,6 @@ func (c *Client) doRequest(req *http.Request) (*http.Response, error) {
 		_ = resp.Body.Close()
 		return nil, newNetworkError(fmt.Sprintf("POST %s answered %d: an /oauth2/* POST is never redirected (CONTRACT.md §12.1 rule 3)", req.URL.Path, resp.StatusCode), nil, nil)
 	}
-	c.captureCSRFFromResponse(resp)
 	return resp, nil
 }
 

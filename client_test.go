@@ -3,7 +3,6 @@ package axiam
 import (
 	"crypto/tls"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
 	"reflect"
 	"strings"
@@ -99,8 +98,8 @@ func TestClientOwnsCookieJarAndTLS_OverrideSafe(t *testing.T) {
 	if hc.Jar == nil {
 		t.Fatalf("expected the SDK to re-apply its own cookie jar over a supplied client with a nil Jar")
 	}
-	if _, ok := hc.Jar.(*cookiejar.Jar); !ok {
-		t.Fatalf("expected a *cookiejar.Jar, got %T", hc.Jar)
+	if _, ok := hc.Jar.(*sessionJar); !ok {
+		t.Fatalf("expected the SDK's own *sessionJar, got %T", hc.Jar)
 	}
 
 	transport, ok := hc.Transport.(*http.Transport)

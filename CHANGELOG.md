@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: sessions (CONTRACT.md §9 rules 8 and 9)
+
+- **A refresh that a login, logout or `Close` overtakes is discarded.** Its cookies and CSRF token are
+  not stored and its callers get `*AuthError`. A `Refresh` asked for while a login or logout is in
+  progress fails with `*AuthError` without a call.
+- **One refresh, shared and detached.** Callers that join a refresh receive its outcome, a failure
+  included, and cancelling one caller's context no longer aborts it for the others.
+- **A request is not repeated under another session.** The gRPC clients' retry after
+  `UNAUTHENTICATED` (with `Client.Refresh`, or a function that passes it the `ctx`) and the §16
+  retries end with `*AuthError` instead. New: `Client.SessionGeneration`.
+- **`Logout` and `Close` empty the client's cookies, CSRF token and adopted credentials**, whatever
+  the server answers. An authorization or management call after `Logout` is `*AuthError` without a
+  request.
+
 ### Added
 
 - `middleware.OidcLoginOptions.TenantID`: the tenant UUID the callback sends on the code

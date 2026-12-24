@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ilpanich/axiam-go-sdk/internal/refreshguard"
+	"github.com/ilpanich/axiam-go-sdk/internal/sendmark"
 )
 
 const (
@@ -309,6 +311,7 @@ func (c *Client) absorbSessionCookies() error {
 	}
 
 	c.session.guard.Load().Seed(refreshguard.Sensitive(access), refreshguard.Sensitive(refresh), claims.Exp)
+	c.signedIn()
 	return nil
 }
 
@@ -336,6 +339,7 @@ func (c *Client) Login(ctx context.Context, email, password string) (LoginResult
 	if err := c.ensureOpen(); err != nil {
 		return LoginResult{}, err
 	}
+	defer c.beginCredentialChange()()
 	c.onCredentialChange()
 	c.resetScopeUnknown()
 	c.replaceDeviceCredential()
@@ -403,6 +407,7 @@ func (c *Client) VerifyMfa(ctx context.Context, mfaToken Sensitive, code string)
 	if err := c.ensureOpen(); err != nil {
 		return LoginResult{}, err
 	}
+	defer c.beginCredentialChange()()
 	c.onCredentialChange()
 	c.resetScopeUnknown()
 	c.replaceDeviceCredential()
@@ -471,6 +476,19 @@ func (c *Client) Refresh(ctx context.Context) error {
 	}
 	c.onCredentialChange()
 
+	// The guard before the epoch: a flight is only ever joined by callers of
+	// the session it belongs to.
+	if mark, ok := sendmark.From(ctx); ok {
+		if err := c.boundToSender(mark); err != nil {
+			return err
+		}
+	}
+	guard := c.session.guard.Load()
+	epoch, ok := c.refreshEpoch()
+	if !ok {
+		return &AuthError{Message: "no session to refresh: a login or logout is in progress, or the client is logged out"}
+	}
+
 	observedAccess := c.cookieValue(accessCookie)
 	if observedAccess == "" {
 		return &AuthError{Message: "no access token to refresh — call Login() first"}
@@ -485,7 +503,7 @@ func (c *Client) Refresh(ctx context.Context) error {
 		return &AuthError{Message: "org_id could not be resolved; Login() must succeed before Refresh() — supply WithOrgID/WithOrgSlug or call Login() first"}
 	}
 
-	_, err := c.session.guard.Load().RefreshIfNeeded(ctx, observedAccess, func(ctx context.Context) (refreshguard.RefreshedTokens, error) {
+	_, err := guard.RefreshIfNeeded(ctx, observedAccess, func(ctx context.Context) (refreshguard.RefreshedTokens, error) {
 		body := refreshRequestBody{TenantID: tenantID, OrgID: orgID}
 		payload, err := json.Marshal(body)
 		if err != nil {
@@ -497,11 +515,18 @@ func (c *Client) Refresh(ctx context.Context) error {
 			return refreshguard.RefreshedTokens{}, err
 		}
 
-		resp, err := c.doRequest(req)
+		if err := c.ensureSameSession(epoch); err != nil {
+			return refreshguard.RefreshedTokens{}, err
+		}
+		held := &heldJar{}
+		resp, err := c.send(req, held)
 		if err != nil {
 			return refreshguard.RefreshedTokens{}, err
 		}
 		defer resp.Body.Close()
+		if !c.commitRefresh(epoch, held, resp) {
+			return refreshguard.RefreshedTokens{}, errSessionChanged()
+		}
 
 		if resp.StatusCode != http.StatusOK {
 			// §9.3: 401 (or any non-200) on the refresh call itself is
@@ -530,6 +555,13 @@ func (c *Client) Refresh(ctx context.Context) error {
 		}, nil
 	})
 
+	// Whatever the outcome, a caller whose session is gone gets AuthError.
+	if changed := c.ensureSameSession(epoch); changed != nil {
+		return changed
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+		return newNetworkError(fmt.Sprintf("refresh abandoned by its caller: %v", ctxErr), nil, ctxErr)
+	}
 	return err
 }
 
@@ -541,7 +573,10 @@ func (c *Client) Logout(ctx context.Context) error {
 	}
 	c.onCredentialChange()
 	c.resetScopeUnknown()
-	c.replaceDeviceCredential()
+	defer c.beginCredentialChange()()
+	// Whatever the server answers, and also when there is nothing to send,
+	// the client ends up holding nothing.
+	defer c.signOut()
 
 	access := c.cookieValue(accessCookie)
 	if access == "" {
@@ -577,7 +612,6 @@ func (c *Client) Logout(ctx context.Context) error {
 		return mapErrorResponse(resp)
 	}
 
-	c.session.guard.Store(&refreshguard.Guard{})
 	return nil
 }
 

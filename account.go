@@ -252,6 +252,7 @@ func (c *Client) MfaSetupConfirm(ctx context.Context, setupToken Sensitive, totp
 	if err := c.ensureOpen(); err != nil {
 		return LoginResult{}, err
 	}
+	defer c.beginCredentialChange()()
 	c.onCredentialChange()
 	c.resetScopeUnknown()
 	c.replaceDeviceCredential()

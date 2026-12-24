@@ -147,6 +147,7 @@ func (c *Client) LoginOpaque(ctx context.Context, usernameOrEmail, password stri
 	if err := c.ensureOpen(); err != nil {
 		return LoginResult{}, err
 	}
+	defer c.beginCredentialChange()()
 	c.onCredentialChange()
 	c.resetScopeUnknown()
 	c.replaceDeviceCredential()

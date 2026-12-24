@@ -12,6 +12,7 @@ package refreshguard
 
 import (
 	"context"
+	"fmt"
 	"sync"
 )
 
@@ -43,48 +44,85 @@ type Guard struct {
 	refresh Sensitive
 	exp     int64
 	hasAny  bool
+	// inflight is the one refresh on the wire, nil when there is none.
+	inflight *flight
+	// onJoin, set by tests only, runs when a caller joins a flight.
+	onJoin func()
+}
+
+// flight is one shared refresh; access and err are written before done closes.
+type flight struct {
+	done   chan struct{}
+	access Sensitive
+	err    error
 }
 
 // RefreshIfNeeded performs at most one underlying refresh call across any
 // number of concurrent callers that observed the same expired
 // observedAccess token.
 //
-// Locking makes the FIRST caller to acquire mu the single in-flight
-// refresher; every other concurrent caller blocks on the same lock and,
-// upon acquiring it, re-checks (double-check) whether a newer token
-// already exists before deciding whether to call doRefresh again. If the
-// cached access token differs from observedAccess, another goroutine
-// already refreshed while this caller waited — the cached token is
-// returned immediately, WITHOUT invoking doRefresh.
+// The first caller starts the refresh and every caller that arrives while it
+// is on the wire joins it: all receive that one call's outcome, success or
+// failure (§9 rule 2), with no retry (§9.3). A caller arriving after it
+// settled starts a new one (rule 6d). If the cached access token already
+// differs from observedAccess it is returned without a call.
 //
-// doRefresh is invoked at most once per call to RefreshIfNeeded. Its error,
-// if any, is propagated as-is — no retry loop (§9.3): the caller must
-// re-authenticate from scratch on refresh failure.
+// The refresh runs detached from the callers' contexts (§9 rule 8): a caller
+// whose ctx ends stops waiting and gets ctx.Err(), while the refresh goes on
+// for the others. doRefresh is therefore handed a context that is never
+// cancelled and must bound itself (the SDK's request timeout does).
 func (g *Guard) RefreshIfNeeded(ctx context.Context, observedAccess string, doRefresh func(ctx context.Context) (RefreshedTokens, error)) (Sensitive, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-
-	// Double-check: another goroutine may have already refreshed while we
-	// waited for the lock. If the cached access token is populated and
-	// differs from what this caller observed failing, just return it — no
-	// refresh call needed.
-	if g.hasAny && string(g.access) != observedAccess {
-		return g.access, nil
-	}
-
-	tokens, err := doRefresh(ctx) // §9.3: no retry loop on failure — propagate as-is.
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-
-	g.access = tokens.Access
-	if tokens.Refresh != "" {
-		g.refresh = tokens.Refresh
+	g.mu.Lock()
+	if g.hasAny && string(g.access) != observedAccess {
+		access := g.access
+		g.mu.Unlock()
+		return access, nil
 	}
-	g.exp = tokens.Exp
-	g.hasAny = true
+	f := g.inflight
+	if f == nil {
+		f = &flight{done: make(chan struct{})}
+		g.inflight = f
+		go g.run(context.WithoutCancel(ctx), f, doRefresh)
+	} else if g.onJoin != nil {
+		g.onJoin()
+	}
+	g.mu.Unlock()
 
-	return g.access, nil
+	select {
+	case <-f.done:
+		return f.access, f.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+// run performs one flight and publishes its outcome before vacating the slot.
+func (g *Guard) run(ctx context.Context, f *flight, doRefresh func(ctx context.Context) (RefreshedTokens, error)) {
+	var tokens RefreshedTokens
+	var err error
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("refresh panicked: %v", r)
+		}
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if err == nil {
+			g.access = tokens.Access
+			if tokens.Refresh != "" {
+				g.refresh = tokens.Refresh
+			}
+			g.exp = tokens.Exp
+			g.hasAny = true
+			f.access = g.access
+		}
+		f.err = err
+		g.inflight = nil
+		close(f.done)
+	}()
+	tokens, err = doRefresh(ctx)
 }
 
 // CachedAccessToken is a non-blocking read of the most recently cached

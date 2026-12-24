@@ -15,6 +15,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -529,10 +530,13 @@ func TestLogout_ClearsTheDeviceCredential(t *testing.T) {
 	if err := client.Logout(context.Background()); err != nil {
 		t.Fatalf("Logout: %v", err)
 	}
-	if _, err := client.Resources().List(context.Background(), PageRequest{}); err != nil {
-		t.Fatalf("List: %v", err)
+	// §9 rule 8: after a logout an authenticated call fails without being
+	// sent, so no credential can travel with it.
+	var authErr *AuthError
+	if _, err := client.Resources().List(context.Background(), PageRequest{}); !errors.As(err, &authErr) {
+		t.Fatalf("List after logout: want *AuthError, got %v", err)
 	}
-	if sawAuth == "Bearer device-tok-postlogout" {
-		t.Fatal("Logout() must clear the §6.1 device credential — a later management call still carried it")
+	if sawAuth != "" {
+		t.Fatalf("a management call reached the server after Logout: %q", sawAuth)
 	}
 }

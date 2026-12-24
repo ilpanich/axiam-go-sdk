@@ -1124,6 +1124,8 @@ func (c *Client) completeFederationSession(
 	body map[string]string,
 	operation string,
 ) (SsoCompleteResult, error) {
+	defer c.beginCredentialChange()()
+
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return SsoCompleteResult{}, &NetworkError{Message: fmt.Sprintf("failed to encode %s request: %v", operation, err)}
