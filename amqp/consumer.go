@@ -274,6 +274,9 @@ func Consume(ctx context.Context, ch *amqp091.Channel, queue string, msgType Mes
 	if _, ok := msgType.layout(); !ok {
 		return fmt.Errorf("axiam: Consume needs the message type it consumes (AuthzRequestMessage or AuditEventMessage), got %v", msgType)
 	}
+	if len(signingKey) == 0 {
+		return errors.New("axiam: Consume signingKey is empty: anybody can compute a MAC under an empty key (CONTRACT.md §8)")
+	}
 	tid, err := uuid.Parse(tenantID)
 	if err != nil {
 		return fmt.Errorf("axiam: Consume tenant_id is not a UUID: %w", err)

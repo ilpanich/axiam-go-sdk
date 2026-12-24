@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   again once its `jti` had been forgotten. A pluggable `SsfReplayStore` is now asked to hold a
   `jti` for the window plus ten minutes (the interface is unchanged). New: `SsfIatFutureSkew`.
   **Upgrade note:** synchronise the receiver's clock; SETs older than `ReplayWindow` are refused.
+- `amqp.Consume` refuses an empty signing key before touching the channel (§8). **Upgrade note:**
+  a consumer started without its key now fails at start instead of accepting forgeries.
 - A time claim outside ±2^53 is refused. An enormous `nbf` used to wrap to the distant past and
   pass.
 - `webhook.Verify` refuses an empty secret (`ReasonSignatureMismatch`). A MAC under an empty key can
