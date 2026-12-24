@@ -2483,7 +2483,7 @@ shape, err := axiam.NewManifest().
 
   A listed scope not held is a `Create`; a changed `NoInherit` on a held one is
   an `Update` (unassign, then assign; a failed assign restores the previous one
-  and the report says whether that worked); **a held scope not listed is a
+  and the report says whether that worked. If the process ends between the two calls, the subject holds neither until the next `apply`; losing a role that carries a `deny` grant widens access meanwhile.); **a held scope not listed is a
   `Remove`** (`ChangeRemove`, `StatusRemoved`). So `Apply` removes assignments a
   manifest does not list for a role it names, including ones made by hand:
   **run `Plan` first**. A role the subject's list does not name is left alone,
