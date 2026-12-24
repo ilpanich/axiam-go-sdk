@@ -73,9 +73,12 @@ func (k setKey) signSet(t *testing.T, claims map[string]any) string {
 	return k.sign(t, map[string]any{"alg": "EdDSA", "typ": "secevent+jwt", "kid": k.kid}, claims)
 }
 
+// setIat is "now" for the SETs of this file: step 8 refuses an old one.
+var setIat = time.Now().Unix()
+
 func setClaims() map[string]any {
 	return map[string]any{
-		"iss": ssfIssuer, "aud": ssfAudience, "iat": 1791500000,
+		"iss": ssfIssuer, "aud": ssfAudience, "iat": setIat,
 		"jti": uuid.NewString(), "txn": "t-1",
 		"sub_id": map[string]any{"format": "iss_sub", "iss": ssfIssuer, "sub": uuid.NewString()},
 		"events": map[string]any{string(SsfEventTypeSessionRevoked): map[string]any{"event_timestamp": 1791500000}},
@@ -173,7 +176,7 @@ func TestSsfReceiver_ASetSignedByTheJWKSKeyVerifiesIntoItsClaims(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verifies: %v", err)
 	}
-	if event.Jti != claims["jti"] || event.Iat != 1791500000 || event.Iss != ssfIssuer ||
+	if event.Jti != claims["jti"] || event.Iat != setIat || event.Iss != ssfIssuer ||
 		string(event.Aud) != `"`+ssfAudience+`"` || event.Txn != "t-1" ||
 		event.EventType != SsfEventTypeSessionRevoked {
 		t.Fatalf("every field is the claim's: %+v", event)
@@ -1128,4 +1131,77 @@ func TestSsfReceiver_JWKAlgDecidesKeyUsability(t *testing.T) {
 			t.Errorf("alg %s: %v", name, err)
 		}
 	}
+}
+
+// §32.7 step 8 (contract 1.75, H-116): a SET is accepted only while its iat is
+// within [now - replay window, now + 300 s], and its jti is held that long and
+// ten minutes more, so a captured SET never verifies twice.
+func TestSsfReceiver_IatBoundsAndReplayAcrossTheWindow(t *testing.T) {
+	key := newSetKey(t)
+	r, _ := newReceiver(t, newSsfServer(t, key))
+	start := time.Unix(time.Now().Unix(), 0)
+	now := start
+	r.now = func() time.Time { return now }
+	r.store = &MemorySsfReplayStore{now: r.now}
+	ctx := context.Background()
+	at := func(offset int64) string {
+		return key.signSet(t, with(setClaims(), "iat", start.Unix()+offset))
+	}
+	window := int64(MinSsfReplayWindow / time.Second)
+
+	for name, offset := range map[string]int64{"exactly the window old": -window, "300 s ahead": 300, "now": 0} {
+		if _, err := r.VerifySet(ctx, at(offset)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, offset := range map[string]int64{"older than the window": -window - 1, "301 s ahead": 301} {
+		if got := refusalReason(t, r, at(offset)); got != SetFailureInvalidRequest {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+	for _, raw := range []string{"1e300", "-1e300", "1e400", "null", `"1"`, "true"} {
+		claims := with(setClaims(), "iat", json.RawMessage("0"))
+		set := key.signSetRaw(t, strings.Replace(ssfJSON(t, claims), `"iat":0`, `"iat":`+raw, 1))
+		if got := refusalReason(t, r, set); got != SetFailureInvalidRequest && got != SetFailureMalformed {
+			t.Errorf("iat %s: %s", raw, got)
+		}
+	}
+	// A step-8 refusal leaves the jti unrecorded.
+	claims := with(setClaims(), "iat", start.Unix()+301)
+	jti := claims["jti"].(string)
+	refusalReason(t, r, key.signSet(t, claims))
+	if _, err := r.VerifySet(ctx, key.signSet(t, with(with(setClaims(), "iat", start.Unix()), "jti", jti))); err != nil {
+		t.Errorf("the refused SET's jti was recorded: %v", err)
+	}
+
+	captured := at(300)
+	if _, err := r.VerifySet(ctx, captured); err != nil {
+		t.Fatal(err)
+	}
+	for _, later := range []int64{1, window, window + 300} {
+		now = start.Add(time.Duration(later) * time.Second)
+		if got := refusalReason(t, r, captured); got != SetFailureReplayed {
+			t.Errorf("%d s later: %s, want replayed", later, got)
+		}
+	}
+	now = start.Add(time.Duration(window+301) * time.Second)
+	if got := refusalReason(t, r, captured); got != SetFailureInvalidRequest {
+		t.Errorf("after the window: %s", got)
+	}
+}
+
+func ssfJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func (k setKey) signSetRaw(t *testing.T, claims string) string {
+	t.Helper()
+	input := b64JSON(t, map[string]any{"alg": "EdDSA", "typ": "secevent+jwt", "kid": k.kid}) +
+		"." + base64.RawURLEncoding.EncodeToString([]byte(claims))
+	return input + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(k.priv, []byte(input)))
 }

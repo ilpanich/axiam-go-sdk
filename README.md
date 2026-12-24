@@ -2684,9 +2684,16 @@ for _, r := range result.Refused {
 parts and JSON objects (`malformed`), `typ` `secevent+jwt` (`invalid_type`), `alg`
 exactly `EdDSA`, the `kid` in the configured JWKS — one refetch on a miss, at most
 once a minute — and the Ed25519 signature (`invalid_key`), `iss` (`invalid_issuer`),
-`aud` (`invalid_audience`), no `exp` / `sub` and exactly one event
+`aud` (`invalid_audience`), no `exp` / `sub`, an `iat` within the replay window and at most
+300 s ahead, and exactly one event
 (`invalid_request`), then the `jti` against a replay store (`replayed`; seven days
 by default and at least, in memory unless you plug in a shared `SsfReplayStore`).
+
+**Run a persistent, shared replay store in production.** The default store is forgotten on
+restart and is not shared between instances: a restarted receiver accepts again any SET it had
+seen that is still inside the window, and each replica accepts it once. A store is asked to hold
+a `jti` for the replay window plus ten minutes. Keep the receiver's clock synchronised (NTP):
+`iat` is compared with it.
 A JWKS that cannot be fetched is a `*NetworkError`, not a verdict. The key set is
 cached for 300 s after the fetch that filled it (§34.2 P6 bounds it at ten minutes),
 and the next SET after that fetches again. The once-a-minute limit counts the

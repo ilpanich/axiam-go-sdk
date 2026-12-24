@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
@@ -42,6 +43,14 @@ import (
 // transmitter's buffer retention (§32.6). A shorter window would forget a jti
 // the transmitter can still re-send.
 const MinSsfReplayWindow = 7 * 24 * time.Hour
+
+// SsfIatFutureSkew is how far ahead of this receiver's clock a SET's iat may
+// be (§32.7 step 8).
+const SsfIatFutureSkew = 300 * time.Second
+
+// ssfReplayMargin is added to the replay window when a jti is recorded, so it
+// is still held at the last moment step 8 would accept the SET again.
+const ssfReplayMargin = 2 * SsfIatFutureSkew
 
 // The two SSF stream event types (§32.6), beside the six AXIAM transmits
 // (SsfEventTypeSessionRevoked … SsfEventTypeAccountPurged). Event types are
@@ -157,7 +166,8 @@ func NewSetErr(reason SetFailureReason) SetErr {
 // (SsfPollResult.Unjudged): not recorded, not returned, not refused, so the
 // transmitter offers it again.
 type SsfReplayStore interface {
-	// CheckAndRecord records jti for window and returns (true, nil), or
+	// CheckAndRecord records jti for window (the configured replay window
+	// plus ten minutes) and returns (true, nil), or
 	// returns (false, nil) without recording when it is already held. It MUST
 	// be atomic: two concurrent calls with one jti must not both see true.
 	// When the store cannot answer it returns a non-nil error and records
@@ -166,7 +176,10 @@ type SsfReplayStore interface {
 }
 
 // MemorySsfReplayStore is the in-memory SsfReplayStore: one process, lost on
-// restart. The zero value is ready to use. It is bounded in time — an entry
+// restart and not shared between instances. A restarted receiver accepts again
+// any SET it had seen that is still within the replay window, and each replica
+// accepts it once: production receivers should plug in a persistent, shared
+// SsfReplayStore. The zero value is ready to use. It is bounded in time — an entry
 // is dropped once its window has passed — but unbounded in count (§34.2 P4).
 type MemorySsfReplayStore struct {
 	mu   sync.Mutex
@@ -220,8 +233,12 @@ type SsfReceiverConfig struct {
 	// AccessTokenProvider is the bearer for Poll; nil for a push-only
 	// receiver.
 	AccessTokenProvider SsfAccessTokenProvider
-	// ReplayWindow is how long a jti is remembered. Zero means
-	// MinSsfReplayWindow; anything below it is refused at construction.
+	// ReplayWindow is the oldest a SET may be, by its iat. Zero means
+	// MinSsfReplayWindow; anything below it is refused at construction. A jti
+	// is remembered for this long and ten minutes more.
+	//
+	// The receiver compares iat with its own wall clock: keep it synchronised
+	// (NTP).
 	ReplayWindow time.Duration
 	// ReplayStore keeps the accepted jtis; nil uses a MemorySsfReplayStore.
 	ReplayStore SsfReplayStore
@@ -566,7 +583,9 @@ func (r *SsfReceiver) VerifySet(ctx context.Context, set string) (SecurityEvent,
 
 // record is step 9: the jti is recorded only once steps 1–8 passed.
 func (r *SsfReceiver) record(event SecurityEvent) (SecurityEvent, error) {
-	fresh, err := r.store.CheckAndRecord(event.Jti, r.window)
+	// min, so an enormous configured window cannot overflow.
+	retain := min(r.window, math.MaxInt64-ssfReplayMargin) + ssfReplayMargin
+	fresh, err := r.store.CheckAndRecord(event.Jti, retain)
 	if err != nil {
 		return SecurityEvent{}, errReplayStoreUnavailable(err)
 	}
@@ -664,9 +683,16 @@ func (r *SsfReceiver) judge(ctx context.Context, set string, expectedJti *string
 	if !ok || jti == "" {
 		return SecurityEvent{}, refuseSet(SetFailureInvalidRequest, "no jti")
 	}
-	var iat int64
-	if raw := claims["iat"]; raw == nil || json.Unmarshal(raw, &iat) != nil {
+	var iat *float64
+	if raw := claims["iat"]; raw == nil || json.Unmarshal(raw, &iat) != nil || iat == nil {
 		return SecurityEvent{}, refuseSet(SetFailureInvalidRequest, "no numeric iat")
+	}
+	// Both ends inclusive, compared before any conversion to an integer.
+	now := r.now().Unix()
+	oldest := now - int64(r.window/time.Second)
+	newest := now + int64(SsfIatFutureSkew/time.Second)
+	if !(*iat >= float64(oldest) && *iat <= float64(newest)) {
+		return SecurityEvent{}, refuseSet(SetFailureInvalidRequest, "iat is older than the replay window or too far in the future")
 	}
 	subID := claims["sub_id"]
 	if !isJSONObject(subID) {
@@ -687,7 +713,7 @@ func (r *SsfReceiver) judge(ctx context.Context, set string, expectedJti *string
 	txn, _ := rawString(claims["txn"])
 	return SecurityEvent{
 		Jti:       jti,
-		Iat:       iat,
+		Iat:       int64(*iat),
 		Iss:       iss,
 		Aud:       claims["aud"],
 		Txn:       txn,

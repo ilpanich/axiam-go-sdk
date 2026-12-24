@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verified an access token, now does; a key declaring another, empty or `null` `alg`, which
   verified ID, logout and security event tokens, no longer does. One unusable entry no longer
   stops the SSF receiver from loading the set.
+- **BREAKING:** the SSF receiver refuses (`invalid_request`) a SET whose `iat` is older than the
+  replay window or more than 300 s ahead (§32.7 step 8, H-116): a captured SET used to be accepted
+  again once its `jti` had been forgotten. A pluggable `SsfReplayStore` is now asked to hold a
+  `jti` for the window plus ten minutes (the interface is unchanged). New: `SsfIatFutureSkew`.
+  **Upgrade note:** synchronise the receiver's clock; SETs older than `ReplayWindow` are refused.
 - A time claim outside ±2^53 is refused. An enormous `nbf` used to wrap to the distant past and
   pass.
 - `webhook.Verify` refuses an empty secret (`ReasonSignatureMismatch`). A MAC under an empty key can
