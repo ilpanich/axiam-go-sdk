@@ -124,6 +124,10 @@ type RoleSpec struct {
 // explicitly (rule 2: "An SDK MUST NOT send inherit: true explicitly, so
 // that an inheritable assignment's body stays byte-for-byte a pre-1.51
 // body") — only `false`, and only when NoInherit is set.
+//
+// A subject may hold one role on several scopes (contract 1.75). For each role
+// the subject's Roles name, they list EVERY scope: Apply removes an assignment
+// of that role on a scope that is not listed. Run Plan first.
 type RoleBinding struct {
 	// Role is the manifest-local key of the RoleSpec being bound.
 	Role string
@@ -580,14 +584,11 @@ func validateManifest(m ManagementManifest) error {
 	// a GLOBAL role with NoInherit is refused client-side (§27.6.1: "An SDK
 	// MAY check it client-side when the role is in the manifest" — a
 	// global role has no resource to stop at, so this SDK does); and no
-	// role is bound twice to the same subject, plain-and-scoped included
-	// (§27.6.1: "A subject holds a role at most once ... An SDK MUST
-	// reject it before any request, naming the subject and the role" —
-	// the server's has_role key is (subject, role) with no resource
-	// component, so two bindings of the same role describe a state the
-	// server cannot hold, whatever resource each one names).
+	// (role, resource) pair is stated twice for one subject, tenant-wide
+	// being a scope of its own: the server holds one assignment per scope
+	// (contract 1.75).
 	validateRoleBindings := func(kind, subjectKey string, bindings []RoleBinding) {
-		seenRole := map[string]bool{}
+		seen := map[[2]string]bool{}
 		for _, rb := range bindings {
 			if !roleKeys[rb.Role] {
 				problems = append(problems, fmt.Sprintf(
@@ -601,11 +602,17 @@ func validateManifest(m ManagementManifest) error {
 				problems = append(problems, fmt.Sprintf(
 					"%s %q binds global role %q with NoInherit, which the server refuses (a global role has no resource to stop at)", kind, subjectKey, rb.Role))
 			}
-			if seenRole[rb.Role] {
+			if scope := [2]string{rb.Role, rb.Resource}; seen[scope] {
+				where := "tenant-wide"
+				if rb.Resource != "" {
+					where = fmt.Sprintf("on resource %q", rb.Resource)
+				}
 				problems = append(problems, fmt.Sprintf(
-					"%s %q is assigned role %q more than once (§27.6.1: a subject holds a role at most once, plain and resource-scoped bindings included)", kind, subjectKey, rb.Role))
+					"%s %q is assigned role %q %s more than once (§27.6.1: a subject holds a role at most once per scope)",
+					kind, subjectKey, rb.Role, where))
+			} else {
+				seen[scope] = true
 			}
-			seenRole[rb.Role] = true
 		}
 	}
 

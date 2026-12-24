@@ -89,8 +89,9 @@ and re-checked against it in CI. See [Management API (§27)](#management-api-27)
 
 §36 (network segments, reply profiles and the RADIUS decision) is a §27 namespace, stated by name
 as CONTRACT.md's Conformance Statement gives it; §36.11's decision route is not SDK surface.
-Manifest pruning: not offered in any namespace (§27.10) — this SDK's manifest deletes nothing, so
-`network` has none either.
+Manifest pruning: not offered in any namespace (§27.10) — this SDK's manifest deletes no object,
+so `network` has none either. The one thing `apply` removes is a role **assignment** a manifest does
+not list for a subject and role it does name (§27.6.1); run `Plan` first.
 
 **Contract 1.53 – 1.58 — what this SDK ships:**
 
@@ -2417,7 +2418,7 @@ above the cap differs from the read, so `Plan` shows an `Update` and the server
 refuses it with `403`, which fails the step and stops `Apply`. A `409` fails its step
 and `StepOutcome.ReasonCode` says which. The namespace is human-only: a service
 account's token meets `401`. **This SDK's manifest has no pruning in any namespace**
-(it deletes nothing, ever), so there is no way to prune `network`.
+(it deletes no object, ever), so there is no way to prune `network`.
 
 Certificates, CA certificates, PGP keys and SCIM tokens are deliberately absent
 from the manifest: they mint one-time secrets, and "ensure a certificate exists"
@@ -2452,11 +2453,33 @@ shape, err := axiam.NewManifest().
   internally so existing calls keep compiling), `axiam.ScopedRole(role,
   resource)` (resource-scoped, inheriting) and `axiam.NonInheritedRole(role,
   resource)` ("here only" — server T22.11's non-inheritable assignment). A
-  role bound twice to one subject — plain and scoped included — is refused
-  before any request, as is a global role bound with `NonInheritedRole` (a
-  global role has no resource to stop at). Changing a binding's resource is
-  an unassign followed by an assign; a failed assign re-assigns the previous
-  binding and `ApplyReport` carries both outcomes.
+  subject may hold one role on several scopes, tenant-wide being one of them;
+  the same role and scope twice is refused before any request, as is a global
+  role bound with `NonInheritedRole` (a global role has no resource to stop at).
+- **One role on several scopes (contract 1.75).** For each subject and role the
+  manifest names, the scopes listed are **the complete list**:
+
+  ```go
+  UserRole("alice", axiam.ScopedRole("editor", "docs")).
+  UserRole("alice", axiam.ScopedRole("editor", "archive")).
+  ```
+
+  A listed scope not held is a `Create`; a changed `NoInherit` on a held one is
+  an `Update` (unassign, then assign; a failed assign restores the previous one
+  and the report says whether that worked); **a held scope not listed is a
+  `Remove`** (`ChangeRemove`, `StatusRemoved`). So `Apply` removes assignments a
+  manifest does not list for a role it names, including ones made by hand:
+  **run `Plan` first**. A role the subject's list does not name is left alone,
+  and a subject with no roles loses nothing. Moving a role assigns the new scope
+  **before** removing the old one; a refused assign changes nothing, and a
+  failed removal stops with the old assignment still there (run `Apply` again).
+  A new assignment carries the `tenant_scope` the subject's other assignments of
+  that role share; if they differ, `Plan` returns a `*ValidationError` naming
+  the subject and role. One for a subject that does not hold the role at all
+  sends none, which in an organization's scope reaches every tenant.
+  **Moving a role or giving it a second scope needs an AXIAM server
+  implementing contract 1.75**: an older one answers `409`, `Apply` stops with
+  nothing changed, and every further `Apply` fails at the same step.
 - **`ServiceAccountSpec` / `ManifestBuilder.ServiceAccount`+`ServiceAccountRole`**
   — reconciled by `Name`, which the server does **not** enforce unique:
   `Plan` fails before any write when more than one existing account matches.

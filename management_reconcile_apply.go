@@ -68,8 +68,11 @@ func (a *ManifestAPI) execute(ctx context.Context, steps []plannedStep, res *res
 		// binding and an Update (rebind) step for one that already
 		// existed with a different resource/inherit.
 		status := StatusCreated
-		if planned.action.Change == ChangeUpdate {
+		switch planned.action.Change {
+		case ChangeUpdate:
 			status = StatusUpdated
+		case ChangeRemove:
+			status = StatusRemoved
 		}
 		outcome := StepOutcome{Status: status}
 		if created != nil {
@@ -90,6 +93,9 @@ func (a *ManifestAPI) execute(ctx context.Context, steps []plannedStep, res *res
 func (a *ManifestAPI) run(ctx context.Context, s step, res *resolved) (*ServiceAccountCreatedResponse, error) {
 	c := a.c
 	switch s.kind {
+	case stepBindRoleToGroup, stepBindRoleToUser, stepBindRoleToServiceAccount:
+		return nil, a.runBinding(ctx, s.kind, s.spec.(bindingChange), res)
+
 	case stepCreateResource:
 		spec := s.spec.(ResourceSpec)
 		body := CreateResourceRequest{Name: spec.Name, ResourceType: spec.ResourceType}
@@ -191,10 +197,6 @@ func (a *ManifestAPI) run(ctx context.Context, s step, res *resolved) (*ServiceA
 			UpdateGroup{Description: ptr(spec.Description)})
 		return nil, err
 
-	case stepBindRoleToGroup:
-		bc := s.spec.(bindingChange)
-		return nil, a.runGroupBinding(ctx, bc, res)
-
 	case stepCreateUser:
 		spec := s.spec.(UserSpec)
 		created, err := c.Users().Create(ctx, CreateUserRequest{
@@ -211,10 +213,6 @@ func (a *ManifestAPI) run(ctx context.Context, s step, res *resolved) (*ServiceA
 		_, err := c.Users().Update(ctx, res.users[s.key],
 			UpdateUserRequest{Email: ptr(spec.Email)})
 		return nil, err
-
-	case stepBindRoleToUser:
-		bc := s.spec.(bindingChange)
-		return nil, a.runUserBinding(ctx, bc, res)
 
 	case stepAddGroupMember:
 		groupKey := s.spec.(string)
@@ -240,10 +238,6 @@ func (a *ManifestAPI) run(ctx context.Context, s step, res *resolved) (*ServiceA
 			UpdateServiceAccount{Description: ptr(spec.Description)})
 		return nil, err
 
-	case stepBindRoleToServiceAccount:
-		bc := s.spec.(bindingChange)
-		return nil, a.runServiceAccountBinding(ctx, bc, res)
-
 	case stepUpdateNetworkPolicy, stepCreateNetworkSegment, stepUpdateNetworkSegment,
 		stepCreateNetworkProfile, stepUpdateNetworkProfile:
 		return nil, a.runNetwork(ctx, s, res)
@@ -252,23 +246,18 @@ func (a *ManifestAPI) run(ctx context.Context, s step, res *resolved) (*ServiceA
 	return nil, &NetworkError{Message: fmt.Sprintf("unknown manifest step %q", s.kind)}
 }
 
-// bindingRequest is the three imperative APIs' assign_to_* request shapes,
-// reduced to what runXBinding shares: the field is filled in by the
-// caller-specific closure the three runXBinding methods each build once.
+// bindingRequest is what the three assign_to_* request shapes share.
 type bindingRequest struct {
 	resourceID  *uuid.UUID
 	inherit     *bool
 	tenantScope []uuid.UUID
 }
 
-// bindingRequestFor builds the shared shape of an assign_to_* body from a
-// bindingChange's target binding (resource/inherit) plus, on a rebind, the
-// server's own tenant_scope carried across unchanged (§27.6.1: "An
-// Update's re-assignment MUST carry the server binding's existing
-// tenant_scope across unchanged. Dropping it would silently widen an
-// organization-level account's reach").
+// bindingRequestFor builds an assignment from the manifest binding. An Update
+// carries its own assignment's tenant_scope, a Create the one its subject's
+// other assignments of the role share (§27.6.1).
 func bindingRequestFor(bc bindingChange, res *resolved) bindingRequest {
-	var req bindingRequest
+	req := bindingRequest{tenantScope: bc.tenantScope}
 	if bc.binding.Resource != "" {
 		id := res.resources[bc.binding.Resource]
 		req.resourceID = &id
@@ -282,116 +271,69 @@ func bindingRequestFor(bc bindingChange, res *resolved) bindingRequest {
 	return req
 }
 
-// restoreRequestFor builds the assign_to_* body that puts bc.previous's
-// EXACT shape back — same resource, same inherit, same tenant_scope — used
-// only when a rebind's new assign has just failed.
+// restoreRequestFor puts bc.previous back exactly, after an Update's new
+// assign has failed.
 func restoreRequestFor(bc bindingChange) bindingRequest {
-	var req bindingRequest
-	if bc.previous.resourceID != nil {
-		id := *bc.previous.resourceID
-		req.resourceID = &id
-	}
+	req := bindingRequest{resourceID: bc.previous.resourceID, tenantScope: bc.previous.tenantScope}
 	if !bc.previous.inherit {
 		req.inherit = ptr(false)
 	}
-	req.tenantScope = bc.previous.tenantScope
 	return req
 }
 
-// runUserBinding performs a stepBindRoleToUser step — a plain assign for a
-// Create (bc.previous == nil), or an unassign-then-assign rebind for an
-// Update, restoring the previous binding on a failed re-assign (§27.6.1).
-func (a *ManifestAPI) runUserBinding(ctx context.Context, bc bindingChange, res *resolved) error {
-	c := a.c
-	roleID, userID := res.roles[bc.roleKey], res.users[bc.subjectKey]
+// runBinding carries out one role-assignment step for any subject kind.
+func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingChange, res *resolved) error {
+	roles := a.c.Roles()
+	roleID := res.roles[bc.roleKey]
+	var assign func(bindingRequest) error
+	var unassign func(resourceParam string) error
+	switch kind {
+	case stepBindRoleToUser:
+		id := res.users[bc.subjectKey]
+		assign = func(r bindingRequest) error {
+			return roles.AssignToUser(ctx, roleID, AssignRoleToUserRequest{
+				UserID: id, ResourceID: r.resourceID, Inherit: r.inherit, TenantScope: r.tenantScope})
+		}
+		unassign = func(p string) error { return roles.UnassignFromUser(ctx, roleID, id, p) }
+	case stepBindRoleToGroup:
+		id := res.groups[bc.subjectKey]
+		assign = func(r bindingRequest) error {
+			return roles.AssignToGroup(ctx, roleID, AssignRoleToGroupRequest{
+				GroupID: id, ResourceID: r.resourceID, Inherit: r.inherit, TenantScope: r.tenantScope})
+		}
+		unassign = func(p string) error { return roles.UnassignFromGroup(ctx, roleID, id, p) }
+	default:
+		id := res.serviceAccounts[bc.subjectKey]
+		assign = func(r bindingRequest) error {
+			return roles.AssignToServiceAccount(ctx, roleID, AssignRoleToServiceAccountRequest{
+				ServiceAccountID: id, ResourceID: r.resourceID, Inherit: r.inherit, TenantScope: r.tenantScope})
+		}
+		unassign = func(p string) error { return roles.UnassignFromServiceAccount(ctx, roleID, id, p) }
+	}
 
 	if bc.previous != nil {
-		resourceParam := ""
-		if bc.previous.resourceID != nil {
-			resourceParam = bc.previous.resourceID.String()
-		}
-		if err := c.Roles().UnassignFromUser(ctx, roleID, userID, resourceParam); err != nil {
+		if err := unassign(bc.previous.scopeID()); err != nil {
+			if bc.remove {
+				return fmt.Errorf("the assignment of role %q %s remains: %w", bc.roleKey, bc.where, err)
+			}
 			return err // nothing changed yet: an ordinary failure, not a rebindFailure.
 		}
 	}
-
-	req := bindingRequestFor(bc, res)
-	assignErr := c.Roles().AssignToUser(ctx, roleID, AssignRoleToUserRequest{
-		UserID: userID, ResourceID: req.resourceID, Inherit: req.inherit, TenantScope: req.tenantScope,
-	})
-	if assignErr == nil {
+	if bc.remove {
+		return nil
+	}
+	err := assign(bindingRequestFor(bc, res))
+	if err == nil {
 		return nil
 	}
 	if bc.previous == nil {
-		return assignErr // a plain Create failed: nothing to restore.
-	}
-	restore := restoreRequestFor(bc)
-	restoreErr := c.Roles().AssignToUser(ctx, roleID, AssignRoleToUserRequest{
-		UserID: userID, ResourceID: restore.resourceID, Inherit: restore.inherit, TenantScope: restore.tenantScope,
-	})
-	return &rebindFailure{assignErr: assignErr, restoreErr: restoreErr}
-}
-
-// runGroupBinding mirrors runUserBinding for a group subject.
-func (a *ManifestAPI) runGroupBinding(ctx context.Context, bc bindingChange, res *resolved) error {
-	c := a.c
-	roleID, groupID := res.roles[bc.roleKey], res.groups[bc.subjectKey]
-
-	if bc.previous != nil {
-		resourceParam := ""
-		if bc.previous.resourceID != nil {
-			resourceParam = bc.previous.resourceID.String()
+		// A server before contract 1.75 keys an assignment on (subject, role).
+		// Never answered by unassigning first.
+		var conflict *ConflictError
+		if bc.holdsRole && errors.As(err, &conflict) {
+			return fmt.Errorf("%w (several scopes for one role need an AXIAM server implementing contract 1.75)", err)
 		}
-		if err := c.Roles().UnassignFromGroup(ctx, roleID, groupID, resourceParam); err != nil {
-			return err
-		}
+		return err
 	}
-
-	req := bindingRequestFor(bc, res)
-	assignErr := c.Roles().AssignToGroup(ctx, roleID, AssignRoleToGroupRequest{
-		GroupID: groupID, ResourceID: req.resourceID, Inherit: req.inherit, TenantScope: req.tenantScope,
-	})
-	if assignErr == nil {
-		return nil
-	}
-	if bc.previous == nil {
-		return assignErr
-	}
-	restore := restoreRequestFor(bc)
-	restoreErr := c.Roles().AssignToGroup(ctx, roleID, AssignRoleToGroupRequest{
-		GroupID: groupID, ResourceID: restore.resourceID, Inherit: restore.inherit, TenantScope: restore.tenantScope,
-	})
-	return &rebindFailure{assignErr: assignErr, restoreErr: restoreErr}
-}
-
-// runServiceAccountBinding mirrors runUserBinding for a service-account subject.
-func (a *ManifestAPI) runServiceAccountBinding(ctx context.Context, bc bindingChange, res *resolved) error {
-	c := a.c
-	roleID, saID := res.roles[bc.roleKey], res.serviceAccounts[bc.subjectKey]
-
-	if bc.previous != nil {
-		resourceParam := ""
-		if bc.previous.resourceID != nil {
-			resourceParam = bc.previous.resourceID.String()
-		}
-		if err := c.Roles().UnassignFromServiceAccount(ctx, roleID, saID, resourceParam); err != nil {
-			return err
-		}
-	}
-
-	req := bindingRequestFor(bc, res)
-	assignErr := c.Roles().AssignToServiceAccount(ctx, roleID, AssignRoleToServiceAccountRequest{
-		ServiceAccountID: saID, ResourceID: req.resourceID, Inherit: req.inherit, TenantScope: req.tenantScope,
-	})
-	if assignErr == nil {
-		return nil
-	}
-	if bc.previous == nil {
-		return assignErr
-	}
-	restore := restoreRequestFor(bc)
-	restoreErr := c.Roles().AssignToServiceAccount(ctx, roleID, AssignRoleToServiceAccountRequest{
-		ServiceAccountID: saID, ResourceID: restore.resourceID, Inherit: restore.inherit, TenantScope: restore.tenantScope,
-	})
-	return &rebindFailure{assignErr: assignErr, restoreErr: restoreErr}
+	return &rebindFailure{assignErr: err, restoreErr: assign(restoreRequestFor(bc))}
 }

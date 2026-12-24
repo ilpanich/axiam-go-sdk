@@ -65,38 +65,12 @@ func newResolved() *resolved {
 // roles.list_users/_groups/_service_accounts response — carrying what
 // §27.6.1's two-shape reconciliation needs beyond mere presence: the
 // resource it is scoped to (nil for a plain, tenant-wide assignment),
-// whether it inherits, and the tenant_scope to carry across on a rebind
-// (§27.6.1: "An Update's re-assignment MUST carry the server binding's
-// existing tenant_scope across unchanged").
+// whether it inherits, and the tenant_scope to carry across.
 type bindingInfo struct {
 	subjectID   uuid.UUID
 	resourceID  *uuid.UUID
 	inherit     bool
 	tenantScope []uuid.UUID
-}
-
-// sameBinding reports whether spec (a manifest RoleBinding) already
-// matches this server-held binding — §27.6.1's natural key is (subject,
-// role), with resource and inherit as FIELDS: NoChange when both agree,
-// Update (a rebind) otherwise.
-func (b bindingInfo) sameBinding(spec RoleBinding, resourceOf func(key string) (uuid.UUID, bool)) bool {
-	var wantResource *uuid.UUID
-	if spec.Resource != "" {
-		if id, ok := resourceOf(spec.Resource); ok {
-			wantResource = &id
-		} else {
-			// The manifest resource has not been resolved (should not
-			// happen once resources have been planned) — treat as
-			// non-matching so this surfaces as an Update rather than a
-			// false NoChange.
-			return false
-		}
-	}
-	if !samePointerUUID(b.resourceID, wantResource) {
-		return false
-	}
-	wantInherit := !spec.NoInherit || spec.Resource == ""
-	return b.inherit == wantInherit
 }
 
 // snapshot is the current tenant state a plan is computed against.
@@ -147,20 +121,23 @@ const (
 )
 
 // bindingChange is the step.spec payload for stepBindRoleTo{User,Group,
-// ServiceAccount} — §27.6.1 item 2's two-shape role binding, carrying
-// enough to either CREATE a fresh assignment (previous == nil) or REBIND
-// one (previous != nil: unassign previous's exact shape, then assign
-// binding — §27.6.1: "An Update is unassign then assign").
+// ServiceAccount}: an assignment to make (previous == nil), to change in place
+// (previous != nil: unassign it, then assign binding) or, with remove, only to
+// unassign previous (§27.6.1).
 type bindingChange struct {
 	roleKey    string
 	subjectKey string
 	binding    RoleBinding
-	// previous is nil for a Create. For an Update it is the server's
-	// CURRENT binding — resource, inherit and tenant_scope — which run()
-	// unassigns first and, if the new assign then fails, re-assigns
-	// verbatim (§27.6.1: "the server binding's tenant_scope carried
-	// across unchanged").
+	// previous is the server's assignment on this scope, restored if the
+	// re-assignment of an Update fails.
 	previous *bindingInfo
+	remove   bool
+	// where names a removed assignment's scope, for a failure message.
+	where string
+	// tenantScope is what a new assignment carries from the subject's other
+	// assignments of the role; holdsRole reports that there are some.
+	tenantScope []uuid.UUID
+	holdsRole   bool
 }
 
 // rebindFailure is returned by run() for a failed REBIND (never a plain

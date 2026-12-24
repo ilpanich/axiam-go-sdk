@@ -12,6 +12,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documented and tested: `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` are offered after
   `X25519MLKEM768` on REST, gRPC and AMQP by every supported Go version (§6.2 rule 7, PQ-1).
   No `prefer_strongest_kex` option: `crypto/tls` ignores the order of a configured list.
+- A manifest may bind one role to a subject on several resources, and tenant-wide as well
+  (§27.6.1, RS-1). New: `ChangeRemove`, `StatusRemoved`.
+
+### Changed
+
+- **BREAKING:** for each subject and role a manifest names, the scopes listed are the complete
+  list: `Apply` **removes** every other direct assignment of that role from that subject, including
+  ones made outside the manifest. **Upgrade note:** run `Plan` and read the `Remove` entries first.
+  Exhaustive switches on `Change` or `Status` need the new values. A move is now a `Create` then a
+  `Remove` (it was an `Update`: unassign, then assign), and needs an AXIAM server implementing
+  contract 1.75; do not upgrade against an older one if your manifest moves roles. `Plan` fails
+  when a new assignment would have to choose between different `tenant_scope` values.
 
 ### Security
 

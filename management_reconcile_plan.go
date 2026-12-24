@@ -1,8 +1,11 @@
 package axiam
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 )
@@ -31,55 +34,167 @@ func metadataStateEqual(spec map[string]any, current any) bool {
 	return string(specJSON) == string(currentJSON)
 }
 
-// planRoleBinding is planRoleBindings' single-binding worker: shared by
-// groups, users and service accounts, since §27.6.1 item 2's
-// Create/Update(rebind)/NoChange logic is identical for all three and
-// differs only in which imperative call run() ends up making — decided by
-// kind, not by anything here.
-func planRoleBinding(
+// planRoleBindings plans one subject's `roles[]` (§27.6.1), shared by groups,
+// users and service accounts, which differ only in the call run() makes.
+//
+// For each role the subject names, the scopes listed are compared with ALL of
+// the subject's direct assignments of it, keyed (subject, role, resource).
+// Entries come out per role as the unchanged ones, then Creates, Updates and
+// Removes, so a new assignment is always made before an old one goes. A role
+// the subject does not name is left alone.
+func planRoleBindings(
 	push func(Change, Target, string, string, step),
 	target Target, kind stepKind,
 	subjectKey, subjectLabel string,
-	binding RoleBinding,
-	roleID uuid.UUID, roleKnown bool,
+	bindings []RoleBinding,
 	subjectID uuid.UUID, subjectKnown bool,
-	serverBindings []bindingInfo,
+	serverBindings map[uuid.UUID][]bindingInfo,
 	res *resolved,
-) {
-	summary := fmt.Sprintf("role %q on %s", binding.Role, subjectLabel)
-	if binding.Resource != "" {
-		scopeWord := "inheriting"
-		if binding.NoInherit {
-			scopeWord = "non-inheriting"
+) error {
+	// Grouped by the server's role id when there is one, so that two role
+	// specs naming one role are reconciled together.
+	var roles []string
+	byRole := map[string][]RoleBinding{}
+	for _, b := range bindings {
+		role := b.Role
+		if id, ok := res.roles[b.Role]; ok {
+			role = id.String()
 		}
-		summary = fmt.Sprintf("%s at resource %q (%s)", summary, binding.Resource, scopeWord)
+		if _, seen := byRole[role]; !seen {
+			roles = append(roles, role)
+		}
+		byRole[role] = append(byRole[role], b)
 	}
-	bc := bindingChange{roleKey: binding.Role, subjectKey: subjectKey, binding: binding}
 
-	if !roleKnown || !subjectKnown {
-		push(ChangeCreate, target, subjectKey, summary, step{kind: kind, key: subjectKey, spec: bc})
-		return
-	}
-	var current *bindingInfo
-	for i := range serverBindings {
-		if serverBindings[i].subjectID == subjectID {
-			c := serverBindings[i]
-			current = &c
-			break
+	for _, role := range roles {
+		listed := byRole[role]
+		roleKey := listed[0].Role
+		roleID, roleKnown := res.roles[roleKey]
+		var held []bindingInfo
+		if roleKnown && subjectKnown {
+			for _, row := range serverBindings[roleID] {
+				if row.subjectID == subjectID {
+					held = append(held, row)
+				}
+			}
+		}
+
+		type entry struct {
+			change Change
+			where  string
+			bc     bindingChange
+		}
+		var unchanged, creates, updates, removes []entry
+		matched := make([]bool, len(held))
+		for _, b := range listed {
+			e := entry{change: ChangeCreate, bc: bindingChange{roleKey: b.Role, subjectKey: subjectKey, binding: b}}
+			// A resource this plan has yet to create has no id, so it matches
+			// no assignment, the tenant-wide one included.
+			var want *uuid.UUID
+			id, resourceKnown := res.resources[b.Resource]
+			if resourceKnown {
+				want = &id
+			}
+			if b.Resource != "" {
+				scopeWord := "inheriting"
+				if b.NoInherit {
+					scopeWord = "non-inheriting"
+				}
+				e.where = fmt.Sprintf(" at resource %q (%s)", b.Resource, scopeWord)
+			}
+			i := slices.IndexFunc(held, func(row bindingInfo) bool {
+				return (b.Resource == "" || resourceKnown) && samePointerUUID(row.resourceID, want)
+			})
+			switch {
+			case i < 0:
+				creates = append(creates, e)
+				continue
+			case held[i].inherit == (!b.NoInherit || b.Resource == ""):
+				e.change = ChangeNone
+				unchanged = append(unchanged, e)
+			default:
+				e.change, e.bc.previous = ChangeUpdate, &held[i]
+				updates = append(updates, e)
+			}
+			matched[i] = true
+		}
+
+		var unlisted []*bindingInfo
+		for i := range held {
+			if !matched[i] {
+				unlisted = append(unlisted, &held[i])
+			}
+		}
+		// Tenant-wide first, then ascending resource id, so plans are stable.
+		slices.SortFunc(unlisted, func(a, b *bindingInfo) int { return strings.Compare(a.scopeID(), b.scopeID()) })
+		for _, row := range unlisted {
+			where := res.scopeName(row.resourceID)
+			removes = append(removes, entry{change: ChangeRemove, where: " " + where, bc: bindingChange{
+				roleKey: roleKey, subjectKey: subjectKey, previous: row, remove: true, where: where,
+			}})
+		}
+
+		// A new assignment of a role already held carries the held
+		// tenant_scope, so it does not reach further (§27.6.1).
+		if len(creates) > 0 && len(held) > 0 {
+			carried := held[0].tenantScope
+			for _, row := range held[1:] {
+				if !sameTenantScope(carried, row.tenantScope) {
+					return localRefusal("manifest.plan", "tenant_scope", fmt.Sprintf(
+						"the assignments of role %q on %s (key %q) have different tenant_scope values, so there is none "+
+							"to give a new one: make that assignment with roles.assign_to_* (CONTRACT.md §27.6.1)",
+						roleKey, subjectLabel, subjectKey))
+				}
+			}
+			for i := range creates {
+				creates[i].bc.tenantScope, creates[i].bc.holdsRole = carried, true
+				if len(carried) > 0 {
+					creates[i].where += fmt.Sprintf(" with tenant_scope %s", sortedTenants(carried))
+				}
+			}
+		}
+
+		for _, e := range slices.Concat(unchanged, creates, updates, removes) {
+			s := step{kind: kind, key: subjectKey, spec: e.bc}
+			if e.change == ChangeNone {
+				s = step{kind: stepNoop, key: subjectKey}
+			}
+			push(e.change, target, subjectKey, fmt.Sprintf("role %q on %s%s", e.bc.roleKey, subjectLabel, e.where), s)
 		}
 	}
-	if current == nil {
-		push(ChangeCreate, target, subjectKey, summary, step{kind: kind, key: subjectKey, spec: bc})
-		return
-	}
-	resourceOf := func(key string) (uuid.UUID, bool) { id, ok := res.resources[key]; return id, ok }
-	if current.sameBinding(binding, resourceOf) {
-		push(ChangeNone, target, subjectKey, summary, step{kind: stepNoop, key: subjectKey})
-		return
-	}
-	bc.previous = current
-	push(ChangeUpdate, target, subjectKey, summary, step{kind: kind, key: subjectKey, spec: bc})
+	return nil
 }
+
+// scopeID orders scopes: "" (tenant-wide) sorts before any resource id.
+func (b *bindingInfo) scopeID() string {
+	if b.resourceID == nil {
+		return ""
+	}
+	return b.resourceID.String()
+}
+
+// scopeName names a held assignment's scope: the manifest's resource key, or
+// the id of a resource the manifest does not declare.
+func (r *resolved) scopeName(id *uuid.UUID) string {
+	if id == nil {
+		return "tenant-wide"
+	}
+	for key, known := range r.resources {
+		if known == *id {
+			return fmt.Sprintf("at resource %q", key)
+		}
+	}
+	return "at resource " + id.String()
+}
+
+func sortedTenants(ids []uuid.UUID) []uuid.UUID {
+	out := slices.Clone(ids)
+	slices.SortFunc(out, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	return slices.Compact(out)
+}
+
+// sameTenantScope compares two tenant_scope values as sets, absent being empty.
+func sameTenantScope(a, b []uuid.UUID) bool { return slices.Equal(sortedTenants(a), sortedTenants(b)) }
 
 // computeSteps is the ordered work that would reconcile a manifest.
 //
@@ -246,12 +361,11 @@ func computeSteps(m ManagementManifest, snap *snapshot, res *resolved) ([]planne
 	}
 
 	for _, group := range m.Groups {
-		for _, binding := range group.Roles {
-			roleID, roleKnown := res.roles[binding.Role]
-			groupID, groupKnown := res.groups[group.Key]
-			planRoleBinding(push, TargetGroupRole, stepBindRoleToGroup,
-				group.Key, fmt.Sprintf("group %q", group.Name), binding,
-				roleID, roleKnown, groupID, groupKnown, snap.roleGroupBindings[roleID], res)
+		groupID, known := res.groups[group.Key]
+		if err := planRoleBindings(push, TargetGroupRole, stepBindRoleToGroup,
+			group.Key, fmt.Sprintf("group %q", group.Name), group.Roles,
+			groupID, known, snap.roleGroupBindings, res); err != nil {
+			return nil, err
 		}
 	}
 
@@ -277,12 +391,11 @@ func computeSteps(m ManagementManifest, snap *snapshot, res *resolved) ([]planne
 	}
 
 	for _, user := range m.Users {
-		for _, binding := range user.Roles {
-			roleID, roleKnown := res.roles[binding.Role]
-			userID, userKnown := res.users[user.Key]
-			planRoleBinding(push, TargetUserRole, stepBindRoleToUser,
-				user.Key, fmt.Sprintf("user %q", user.Username), binding,
-				roleID, roleKnown, userID, userKnown, snap.roleUserBindings[roleID], res)
+		userID, known := res.users[user.Key]
+		if err := planRoleBindings(push, TargetUserRole, stepBindRoleToUser,
+			user.Key, fmt.Sprintf("user %q", user.Username), user.Roles,
+			userID, known, snap.roleUserBindings, res); err != nil {
+			return nil, err
 		}
 	}
 
@@ -348,12 +461,11 @@ func computeSteps(m ManagementManifest, snap *snapshot, res *resolved) ([]planne
 	}
 
 	for _, sa := range m.ServiceAccounts {
-		for _, binding := range sa.Roles {
-			roleID, roleKnown := res.roles[binding.Role]
-			saID, saKnown := res.serviceAccounts[sa.Key]
-			planRoleBinding(push, TargetServiceAccountRole, stepBindRoleToServiceAccount,
-				sa.Key, fmt.Sprintf("service account %q", sa.Name), binding,
-				roleID, roleKnown, saID, saKnown, snap.roleServiceAccountBind[roleID], res)
+		saID, known := res.serviceAccounts[sa.Key]
+		if err := planRoleBindings(push, TargetServiceAccountRole, stepBindRoleToServiceAccount,
+			sa.Key, fmt.Sprintf("service account %q", sa.Name), sa.Roles,
+			saID, known, snap.roleServiceAccountBind, res); err != nil {
+			return nil, err
 		}
 	}
 

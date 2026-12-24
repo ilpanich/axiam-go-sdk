@@ -2,7 +2,8 @@ package axiam
 
 // The plan a manifest reconciles to — CONTRACT.md §27.6.
 
-// Change says whether reconciling one spec would create, update, or do nothing.
+// Change says whether reconciling one spec would create, update, remove, or do
+// nothing.
 type Change string
 
 // The three Change values.
@@ -11,6 +12,10 @@ const (
 	ChangeCreate Change = "create"
 	// ChangeUpdate: it exists but a field the manifest states has drifted.
 	ChangeUpdate Change = "update"
+	// ChangeRemove: a role assignment the subject holds on a scope the
+	// manifest does not list, for a subject and role it names; it would be
+	// unassigned (§27.6.1). Nothing else is ever removed.
+	ChangeRemove Change = "remove"
 	// ChangeNone: it already matches.
 	ChangeNone Change = "no-change"
 )
@@ -48,6 +53,8 @@ const (
 	StatusCreated Status = "created"
 	// StatusUpdated: the step ran and the thing was updated.
 	StatusUpdated Status = "updated"
+	// StatusRemoved: the assignment was unassigned.
+	StatusRemoved Status = "removed"
 	// StatusUnchanged: a no-op step; nothing was sent.
 	StatusUnchanged Status = "unchanged"
 	// StatusFailed: the step failed. Everything before it has already happened.
@@ -113,7 +120,7 @@ func (p ManagementPlan) IsConverged() bool { return len(p.Changes()) == 0 }
 
 // StepOutcome is what actually happened to one planned step.
 type StepOutcome struct {
-	// Status is created, updated, unchanged, failed, not-attempted,
+	// Status is created, updated, removed, unchanged, failed, not-attempted,
 	// restored or restore-failed.
 	Status Status
 	// Message is the error the server or transport gave, on a failed
@@ -204,7 +211,8 @@ func (r ApplyReport) CreatedServiceAccounts() []ServiceAccountCreatedResponse {
 func (r ApplyReport) ChangedCount() int {
 	n := 0
 	for _, s := range r.Steps {
-		if s.Outcome.Status == StatusCreated || s.Outcome.Status == StatusUpdated {
+		switch s.Outcome.Status {
+		case StatusCreated, StatusUpdated, StatusRemoved:
 			n++
 		}
 	}

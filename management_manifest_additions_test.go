@@ -56,13 +56,19 @@ type faketenant struct {
 	// "the field happened to be absent" the way a raw map can.
 	lastAssignBody map[string]any
 
+	// failNextUnassign makes the next DELETE of any binding answer 500.
+	failNextUnassign bool
+	// oneRolePerSubject answers like a server before contract 1.75, which
+	// held one assignment of a role per subject.
+	oneRolePerSubject bool
+	// unassigns records each binding DELETE's resource_id ("" for none).
+	unassigns []string
+
 	// failNextUserAssign, when true, makes the NEXT POST
 	// /api/v1/roles/{id}/users answer 500 instead of succeeding, then
 	// resets itself — a way to force a rebind's "assign the new binding"
-	// half to fail for reasons other than the (unrealistic, since
-	// has_role is UNIQUE(subject, role) with no resource component — a
-	// subject cannot hold two rows for one role regardless of resource)
-	// same-subject conflict the ordinary handler checks.
+	// half to fail for reasons other than the same-scope conflict the
+	// ordinary handler checks.
 	failNextUserAssign bool
 	// failAllUserAssigns, unlike failNextUserAssign, does NOT reset itself
 	// — every POST .../users assign fails while it is set, which is what
@@ -75,6 +81,24 @@ type faketenant struct {
 	// failNextGroupAssign mirrors failNextUserAssign for
 	// /api/v1/roles/{id}/groups.
 	failNextGroupAssign bool
+}
+
+// unassign drops the one assignment the request names: subject plus its
+// resource_id query parameter, none meaning the tenant-wide one.
+func (f *faketenant) unassign(r *http.Request, rows []bindingRecord, subject uuid.UUID) []bindingRecord {
+	resource := r.URL.Query().Get("resource_id")
+	f.unassigns = append(f.unassigns, resource)
+	var kept []bindingRecord
+	for _, b := range rows {
+		held := ""
+		if b.resourceID != nil {
+			held = b.resourceID.String()
+		}
+		if b.subjectID != subject || held != resource {
+			kept = append(kept, b)
+		}
+	}
+	return kept
 }
 
 func newFaketenant() *faketenant {
@@ -265,7 +289,7 @@ func (f *faketenant) server(t *testing.T) (*httptest.Server, *Client) {
 			return
 		}
 		for _, b := range f.userBindings[roleID] {
-			if b.subjectID == body.UserID {
+			if b.subjectID == body.UserID && (f.oneRolePerSubject || samePointerUUID(b.resourceID, body.ResourceID)) {
 				fakeWriteJSON(w, http.StatusConflict, map[string]any{"error": "conflict"})
 				return
 			}
@@ -282,13 +306,12 @@ func (f *faketenant) server(t *testing.T) (*httptest.Server, *Client) {
 		f.recordWrite(r.Method, r.URL.Path)
 		roleID := uuid.MustParse(r.PathValue("id"))
 		uid := uuid.MustParse(r.PathValue("uid"))
-		var kept []bindingRecord
-		for _, b := range f.userBindings[roleID] {
-			if b.subjectID != uid {
-				kept = append(kept, b)
-			}
+		if f.failNextUnassign {
+			f.failNextUnassign = false
+			fakeWriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
+			return
 		}
-		f.userBindings[roleID] = kept
+		f.userBindings[roleID] = f.unassign(r, f.userBindings[roleID], uid)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /api/v1/roles/{id}/groups", func(w http.ResponseWriter, r *http.Request) {
@@ -321,7 +344,7 @@ func (f *faketenant) server(t *testing.T) (*httptest.Server, *Client) {
 			return
 		}
 		for _, b := range f.groupBindings[roleID] {
-			if b.subjectID == body.GroupID {
+			if b.subjectID == body.GroupID && (f.oneRolePerSubject || samePointerUUID(b.resourceID, body.ResourceID)) {
 				fakeWriteJSON(w, http.StatusConflict, map[string]any{"error": "conflict"})
 				return
 			}
@@ -338,13 +361,12 @@ func (f *faketenant) server(t *testing.T) (*httptest.Server, *Client) {
 		f.recordWrite(r.Method, r.URL.Path)
 		roleID := uuid.MustParse(r.PathValue("id"))
 		gid := uuid.MustParse(r.PathValue("gid"))
-		var kept []bindingRecord
-		for _, b := range f.groupBindings[roleID] {
-			if b.subjectID != gid {
-				kept = append(kept, b)
-			}
+		if f.failNextUnassign {
+			f.failNextUnassign = false
+			fakeWriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
+			return
 		}
-		f.groupBindings[roleID] = kept
+		f.groupBindings[roleID] = f.unassign(r, f.groupBindings[roleID], gid)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /api/v1/roles/{id}/service-accounts", func(w http.ResponseWriter, r *http.Request) {
@@ -377,7 +399,7 @@ func (f *faketenant) server(t *testing.T) (*httptest.Server, *Client) {
 			return
 		}
 		for _, b := range f.accountBindings[roleID] {
-			if b.subjectID == body.ServiceAccountID {
+			if b.subjectID == body.ServiceAccountID && (f.oneRolePerSubject || samePointerUUID(b.resourceID, body.ResourceID)) {
 				fakeWriteJSON(w, http.StatusConflict, map[string]any{"error": "conflict"})
 				return
 			}
@@ -394,13 +416,12 @@ func (f *faketenant) server(t *testing.T) (*httptest.Server, *Client) {
 		f.recordWrite(r.Method, r.URL.Path)
 		roleID := uuid.MustParse(r.PathValue("id"))
 		said := uuid.MustParse(r.PathValue("said"))
-		var kept []bindingRecord
-		for _, b := range f.accountBindings[roleID] {
-			if b.subjectID != said {
-				kept = append(kept, b)
-			}
+		if f.failNextUnassign {
+			f.failNextUnassign = false
+			fakeWriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
+			return
 		}
-		f.accountBindings[roleID] = kept
+		f.accountBindings[roleID] = f.unassign(r, f.accountBindings[roleID], said)
 		w.WriteHeader(http.StatusNoContent)
 	})
 
@@ -700,7 +721,7 @@ func TestManifestAdditions_PlainBindingSendsNoResourceIDAndNoInheritKey(t *testi
 	}
 }
 
-func TestManifestAdditions_ChangingBindingResourceIsUnassignThenAssign(t *testing.T) {
+func TestManifestAdditions_ChangingBindingResourceAssignsThenUnassigns(t *testing.T) {
 	f := newFaketenant()
 	role := f.seedRole("editor", false)
 	account := f.seedUser("alice")
@@ -747,19 +768,9 @@ func TestManifestAdditions_ChangingBindingResourceIsUnassignThenAssign(t *testin
 		t.Fatalf("rebind must keep the same subject")
 	}
 
-	// Unassign happened before assign: the DELETE write must precede the
-	// second POST in f.writes.
-	deleteIdx, postIdx := -1, -1
-	for i, w := range f.writes {
-		if deleteIdx == -1 && w[:6] == "DELETE" {
-			deleteIdx = i
-		}
-		if deleteIdx != -1 && postIdx == -1 && w[:4] == "POST" {
-			postIdx = i
-		}
-	}
-	if deleteIdx == -1 || postIdx == -1 || postIdx < deleteIdx {
-		t.Fatalf("expected DELETE (unassign) before POST (assign), got %v", f.writes)
+	// Contract 1.75: the new assignment is made before the old one goes.
+	if len(f.writes) != 2 || !strings.HasPrefix(f.writes[0], "POST ") || !strings.HasPrefix(f.writes[1], "DELETE ") {
+		t.Fatalf("expected POST (assign) then DELETE (unassign), got %v", f.writes)
 	}
 }
 
@@ -837,17 +848,13 @@ func TestManifestAdditions_FailedRebindRestoresThePreviousBinding(t *testing.T) 
 	}
 	docsID := f.resources[0].ID
 
-	// Sabotage: make the NEXT assign call fail (a 500 from the fake) — the
-	// realistic shape of "the second half of a rebind fails", since
-	// has_role's UNIQUE(subject, role) key (no resource component) makes
-	// the "two bindings for one subject" conflict this fake's ordinary
-	// handler checks for something the SERVER's own invariant already
-	// prevents from arising any other way.
+	// Sabotage: make the NEXT assign call fail (a 500 from the fake), the
+	// second half of an Update.
 	f.mu.Lock()
 	f.failNextUserAssign = true
 	f.mu.Unlock()
 
-	m.Users[0].Roles = []RoleBinding{ScopedRole("editor", "archive")}
+	m.Users[0].Roles = []RoleBinding{NonInheritedRole("editor", "docs")}
 	report, err := c.Manifest().Apply(context.Background(), m)
 	if err != nil {
 		t.Fatalf("apply (rebind) transport error: %v", err)
@@ -922,7 +929,7 @@ func TestManifestAdditions_WhenTheRestoreItselfFailsBothOutcomesAreReported(t *t
 	f.failAllUserAssigns = true
 	f.mu.Unlock()
 
-	m.Users[0].Roles = []RoleBinding{ScopedRole("editor", "archive")}
+	m.Users[0].Roles = []RoleBinding{NonInheritedRole("editor", "docs")}
 	report, err := c.Manifest().Apply(context.Background(), m)
 	if err != nil {
 		t.Fatalf("apply (rebind) transport error: %v", err)
@@ -986,7 +993,7 @@ func TestManifestAdditions_GroupBindingRebindMirrorsUserBinding(t *testing.T) {
 		t.Fatalf("expected the initial binding at docs")
 	}
 
-	// A successful rebind, moving the group's binding to "archive".
+	// A successful move: the group's binding to "archive".
 	m.Groups[0].Roles = []RoleBinding{ScopedRole("editor", "archive")}
 	report, err := c.Manifest().Apply(context.Background(), m)
 	if err != nil {
@@ -1000,11 +1007,11 @@ func TestManifestAdditions_GroupBindingRebindMirrorsUserBinding(t *testing.T) {
 		t.Fatalf("expected the group binding to have moved to archive, got %+v", f.groupBindings[role.ID])
 	}
 
-	// A rebind whose assign half fails restores the previous binding.
+	// An Update (inherit) whose assign half fails restores the previous binding.
 	f.mu.Lock()
 	f.failNextGroupAssign = true
 	f.mu.Unlock()
-	m.Groups[0].Roles = []RoleBinding{ScopedRole("editor", "docs")}
+	m.Groups[0].Roles = []RoleBinding{NonInheritedRole("editor", "archive")}
 	report2, err := c.Manifest().Apply(context.Background(), m)
 	if err != nil {
 		t.Fatalf("apply (rebind 2) transport error: %v", err)
@@ -1047,7 +1054,7 @@ func TestManifestAdditions_ServiceAccountBindingRebindMirrorsUserBinding(t *test
 		t.Fatalf("expected the initial binding at docs")
 	}
 
-	// A successful rebind, moving the account's binding to "archive".
+	// A successful move: the account's binding to "archive".
 	m.ServiceAccounts[0].Roles = []RoleBinding{ScopedRole("editor", "archive")}
 	report, err := c.Manifest().Apply(context.Background(), m)
 	if err != nil {
@@ -1061,11 +1068,11 @@ func TestManifestAdditions_ServiceAccountBindingRebindMirrorsUserBinding(t *test
 		t.Fatalf("expected the account binding to have moved to archive, got %+v", f.accountBindings[role.ID])
 	}
 
-	// A rebind whose assign half fails restores the previous binding.
+	// An Update (inherit) whose assign half fails restores the previous binding.
 	f.mu.Lock()
 	f.failNextAccountAssign = true
 	f.mu.Unlock()
-	m.ServiceAccounts[0].Roles = []RoleBinding{ScopedRole("editor", "docs")}
+	m.ServiceAccounts[0].Roles = []RoleBinding{NonInheritedRole("editor", "archive")}
 	report2, err := c.Manifest().Apply(context.Background(), m)
 	if err != nil {
 		t.Fatalf("apply (rebind 2) transport error: %v", err)
@@ -1078,7 +1085,7 @@ func TestManifestAdditions_ServiceAccountBindingRebindMirrorsUserBinding(t *test
 	}
 }
 
-func TestManifestAdditions_BindingOneRoleTwiceToOneSubjectIsRejectedWithZeroWireCalls(t *testing.T) {
+func TestManifestAdditions_BindingOneScopeTwiceIsRejectedWithZeroWireCalls(t *testing.T) {
 	f := newFaketenant()
 	_ = f.seedRole("editor", false)
 	_, c := f.server(t)
@@ -1090,11 +1097,11 @@ func TestManifestAdditions_BindingOneRoleTwiceToOneSubjectIsRejectedWithZeroWire
 	m.Roles = []RoleSpec{{Key: "editor", Name: "editor", Description: "editor"}}
 	m.Users = []UserSpec{{Key: "alice", Username: "alice", Email: "alice@example.test",
 		InitialPassword: Sensitive(uuid.New().String()),
-		Roles:           []RoleBinding{RoleKey("editor"), ScopedRole("editor", "docs")}}}
+		Roles:           []RoleBinding{ScopedRole("editor", "docs"), NonInheritedRole("editor", "docs")}}}
 
 	_, err = c.Manifest().Plan(context.Background(), m)
 	if err == nil {
-		t.Fatal("expected Plan to reject a role bound twice to one subject")
+		t.Fatal("expected Plan to reject one scope bound twice")
 	}
 	if strings.Contains(err.Error(), "InitialPassword") {
 		t.Fatalf("Plan failed for the WRONG reason (missing password, not the duplicate binding): %v", err)
