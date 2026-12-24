@@ -614,7 +614,12 @@ func (c *Client) cibaPoll(ctx context.Context, params CibaPollParams, bound *ret
 		wire     tokenResponseWire
 		decisive error
 	)
+	ctx = pinSession(ctx)
 	retryErr := c.retryReadOnlyUntil(ctx, operation, bound, func(ctx context.Context, _ int) error {
+		if err := c.checkPin(ctx); err != nil {
+			decisive = err
+			return errStopRetry
+		}
 		resp, err := c.postCibaForm(ctx, operation, target, form)
 		if err != nil {
 			return err
@@ -648,6 +653,9 @@ func (c *Client) cibaPoll(ctx context.Context, params CibaPollParams, bound *ret
 		}
 		return nil
 	})
+	if err := c.checkPin(ctx); err != nil {
+		return OidcTokenSet{}, false, err
+	}
 	if decisive != nil {
 		return OidcTokenSet{}, false, decisive
 	}
@@ -690,6 +698,10 @@ func (c *Client) cibaPoll(ctx context.Context, params CibaPollParams, bound *ret
 // answering the ping), and fall back to this loop only once half of ExpiresIn
 // has passed without a ping (§33.7 rule 6).
 func (c *Client) CibaAwait(ctx context.Context, initiated CibaInitiateResponse, params CibaAwaitParams) (OidcTokenSet, error) {
+	ctx = pinSession(ctx)
+	if err := c.checkPin(ctx); err != nil {
+		return OidcTokenSet{}, err
+	}
 	clock := params.Clock
 	if clock == nil {
 		clock = systemCibaClock{}
@@ -715,6 +727,9 @@ func (c *Client) CibaAwait(ctx context.Context, initiated CibaInitiateResponse, 
 			return OidcTokenSet{}, errCibaExpired()
 		}
 		if err := clock.Sleep(ctx, wait); err != nil {
+			return OidcTokenSet{}, err
+		}
+		if err := c.checkPin(ctx); err != nil {
 			return OidcTokenSet{}, err
 		}
 		set, transient, err := c.cibaPoll(ctx, CibaPollParams{

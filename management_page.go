@@ -116,6 +116,8 @@ func collectPages[T any](
 	start PageRequest,
 	fetch func(context.Context, PageRequest) (Page[T], error),
 ) ([]T, error) {
+	// Every page belongs to the session of the first (§9 rule 10).
+	ctx = pinSession(ctx)
 	request := start
 	var out []T
 	for {

@@ -170,6 +170,7 @@ type plannedStep struct {
 
 // Plan reports what reconciling the manifest would do. It issues NO writes.
 func (a *ManifestAPI) Plan(ctx context.Context, m ManagementManifest) (ManagementPlan, error) {
+	ctx = pinSession(ctx) // §9 rule 10: one session for the whole run
 	if err := validateManifest(m); err != nil {
 		return ManagementPlan{}, err
 	}
@@ -196,6 +197,7 @@ func (a *ManifestAPI) Plan(ctx context.Context, m ManagementManifest) (Managemen
 // Re-running after fixing the cause is the recovery path, and is safe: applying
 // twice converges (§27.6 rule 6).
 func (a *ManifestAPI) Apply(ctx context.Context, m ManagementManifest) (ApplyReport, error) {
+	ctx = pinSession(ctx) // §9 rule 10: one session for the whole run
 	if err := validateManifest(m); err != nil {
 		return ApplyReport{}, err
 	}

@@ -66,6 +66,9 @@ func sendManagement[T any](ctx context.Context, c *Client, call managementCall) 
 	if err := c.ensureOpen(); err != nil {
 		return zero, err
 	}
+	if err := c.checkPin(ctx); err != nil {
+		return zero, err
+	}
 	if err := c.requireSession(call.operation); err != nil {
 		return zero, err
 	}
@@ -106,6 +109,9 @@ func sendManagement[T any](ctx context.Context, c *Client, call managementCall) 
 // sendManagementNoContent issues a management request that returns no body.
 func sendManagementNoContent(ctx context.Context, c *Client, call managementCall) error {
 	if err := c.ensureOpen(); err != nil {
+		return err
+	}
+	if err := c.checkPin(ctx); err != nil {
 		return err
 	}
 	if err := c.requireSession(call.operation); err != nil {
