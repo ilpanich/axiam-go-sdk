@@ -31,8 +31,8 @@ type logoutTokenClaims struct {
 	Iss    string                     `json:"iss"`
 	Aud    string                     `json:"aud"`
 	JTI    string                     `json:"jti"`
-	SID    string                     `json:"sid"`
-	Sub    string                     `json:"sub"`
+	SID    json.RawMessage            `json:"sid"`
+	Sub    json.RawMessage            `json:"sub"`
 	Events map[string]json.RawMessage `json:"events"`
 	// Nonce must never legitimately be present — see VerifyLogoutToken.
 	// A pointer so "absent" and "present but empty" stay distinguishable:
@@ -144,9 +144,16 @@ func (c *Client) VerifyLogoutToken(ctx context.Context, token string, configurat
 		return VerifiedLogoutToken{}, &AuthError{Message: "logout token carries a nonce, which Back-Channel Logout 1.0 §2.4 forbids: this is an ID token being replayed as a logout token"}
 	}
 
-	if claims.SID == "" && claims.Sub == "" {
+	if claims.SID == nil && claims.Sub == nil {
 		return VerifiedLogoutToken{}, &AuthError{Message: "logout token names neither sid nor sub, so it identifies no session"}
 	}
+	// §12.7.3 rule 5: each one present is a non-empty string.
+	sid, sidOK := presentText(claims.SID)
+	sub, subOK := presentText(claims.Sub)
+	if !sidOK || !subOK {
+		return VerifiedLogoutToken{}, &AuthError{Message: "logout token carries a sid or sub that is not a non-empty string"}
+	}
+
 	times, err := numericdate.Read(payload)
 	if err != nil {
 		return VerifiedLogoutToken{}, expiredLogoutToken(err.Error())
@@ -171,7 +178,16 @@ func (c *Client) VerifyLogoutToken(ctx context.Context, token string, configurat
 		return VerifiedLogoutToken{}, &AuthError{Message: "logout token carries no jti, so the RP cannot dedup redeliveries"}
 	}
 
-	return VerifiedLogoutToken{SID: claims.SID, Sub: claims.Sub, JTI: claims.JTI}, nil
+	return VerifiedLogoutToken{SID: sid, Sub: sub, JTI: claims.JTI}, nil
+}
+
+// presentText reads a claim that, when present, must be a non-empty string.
+func presentText(raw json.RawMessage) (string, bool) {
+	if raw == nil {
+		return "", true
+	}
+	var text string
+	return text, json.Unmarshal(raw, &text) == nil && text != ""
 }
 
 func expiredLogoutToken(message string) error {

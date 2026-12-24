@@ -1,7 +1,8 @@
 package axiam
 
 // Contract 1.75 draft, group D: a time claim is a finite JSON number from 0 to 253402300799 on
-// every path that verifies a signed token (§10.1 "Time claims").
+// every path that verifies a signed token (§10.1 "Time claims"), and an ID or logout token
+// names its subject with a non-empty string (§12.4 rule 8, §12.7.3 rule 5).
 
 import (
 	"context"
@@ -54,7 +55,19 @@ func TestIDTokenTimeClaimRange(t *testing.T) {
 	}
 }
 
-func TestLogoutTokenTimeClaimRange(t *testing.T) {
+func TestIDTokenSubjectIsRequired(t *testing.T) {
+	now := time.Now()
+	for _, text := range []string{`""`, `7`, `null`, `["u"]`} {
+		_, err := validateIDToken(rawPayload(t, baseClaims(now), "sub", text), baseExpectations(), now)
+		wantReason(t, err, ReasonInvalidSignature, "sub="+text)
+	}
+	claims := baseClaims(now)
+	delete(claims, "sub")
+	_, err := validateIDToken(mustMarshal(t, claims), baseExpectations(), now)
+	wantReason(t, err, ReasonInvalidSignature, "no sub")
+}
+
+func TestLogoutTokenTimeClaimsAndSubject(t *testing.T) {
 	srv := newOidcTestServer(t)
 	client := newLogoutClient(t, srv)
 	verify := func(overrides map[string]any) error {
@@ -80,6 +93,13 @@ func TestLogoutTokenTimeClaimRange(t *testing.T) {
 			var authErr *AuthError
 			if err := verify(map[string]any{claim: json.RawMessage(text)}); !errors.As(err, &authErr) {
 				t.Errorf("%s=%s: want an AuthError, got %v", claim, text, err)
+			}
+		}
+	}
+	for _, claim := range []string{"sid", "sub"} {
+		for _, text := range []string{`""`, `7`, `null`} {
+			if err := verify(map[string]any{claim: json.RawMessage(text)}); err == nil {
+				t.Errorf("%s=%s beside a good other one was accepted", claim, text)
 			}
 		}
 	}

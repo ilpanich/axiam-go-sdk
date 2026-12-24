@@ -286,6 +286,12 @@ func validateIDToken(payload []byte, exp idTokenExpectations, now time.Time) (ID
 		return IDTokenClaims{}, idTokenAuthError(ReasonTokenExpired, "nbf is in the future")
 	}
 
+	// Rule 8 — a token whose subject is absent or empty identifies nobody
+	// (OIDC Core 1.0 §2 requires it; a non-string one already failed to decode).
+	if wire.Sub == "" {
+		return IDTokenClaims{}, idTokenAuthError(ReasonInvalidSignature, "sub claim is absent or empty")
+	}
+
 	// Rule 6 — mandatory for OidcExchange (hasNonce=true), skipped for
 	// OidcRefresh/LoginClientCredentials.
 	if exp.hasNonce {
