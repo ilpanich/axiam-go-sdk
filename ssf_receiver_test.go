@@ -1102,3 +1102,30 @@ func TestSsfReceiver_AStoresOwnSection2ErrorPassesThroughAndARefusalCarriesNoRea
 		t.Fatal("the store's failure stays the cause")
 	}
 }
+
+// §12.4 rule 1 (contract 1.75) on the §32.7 path: the JWK's alg decides whether
+// the key is usable, and one bad entry does not stop the set from loading.
+func TestSsfReceiver_JWKAlgDecidesKeyUsability(t *testing.T) {
+	for name, tc := range map[string]struct {
+		alg    any
+		usable bool
+	}{
+		"absent": {nil, true}, "EdDSA": {"EdDSA", true},
+		"ES256": {"ES256", false}, "empty": {"", false}, "null": {json.RawMessage("null"), false}, "number": {7, false},
+	} {
+		key := newSetKey(t)
+		s := newSsfServer(t)
+		entry := key.jwk()
+		if tc.alg == nil {
+			delete(entry, "alg")
+		} else {
+			entry["alg"] = tc.alg
+		}
+		s.keys = []map[string]any{{"kty": "OKP", "kid": 5}, entry}
+		r, _ := newReceiver(t, s)
+		_, err := r.VerifySet(context.Background(), key.signSet(t, setClaims()))
+		if reason, _ := SetFailureReasonOf(err); tc.usable && err != nil || !tc.usable && reason != SetFailureInvalidKey {
+			t.Errorf("alg %s: %v", name, err)
+		}
+	}
+}

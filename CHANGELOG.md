@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `RPTPermission`, `Claims.IsPermissionToken`, `Claims.Permissions`.
 - With a permission-token identity, `RequireAccess` answers 403 without a check call unless an
   entry names the resource and action; `RequireRole` and `RequireScope` answer 403 (§11.2 rule 12).
+- A JWK's own `alg` now decides whether it is used, on every path including SSF (§12.4 rule 1,
+  CA-07): only an Ed25519 key whose `alg` is `EdDSA` or absent. A key without `alg`, which never
+  verified an access token, now does; a key declaring another, empty or `null` `alg`, which
+  verified ID, logout and security event tokens, no longer does. One unusable entry no longer
+  stops the SSF receiver from loading the set.
 - A time claim outside ±2^53 is refused. An enormous `nbf` used to wrap to the distant past and
   pass.
 - `webhook.Verify` refuses an empty secret (`ReasonSignatureMismatch`). A MAC under an empty key can

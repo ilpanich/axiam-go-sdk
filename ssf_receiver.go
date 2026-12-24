@@ -34,6 +34,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ilpanich/axiam-go-sdk/internal/jwks"
 )
 
 // MinSsfReplayWindow is the replay window's floor and default: seven days, the
@@ -289,7 +291,7 @@ type SsfPollResult struct {
 }
 
 type ssfKey struct {
-	public ed25519.PublicKey // nil: present in the JWKS, but not an Ed25519 key
+	public ed25519.PublicKey // nil: present in the JWKS, but not an EdDSA signing key
 }
 
 // SsfReceiver is the §32.7 receiver helper. Build one with NewSsfReceiver; it
@@ -434,29 +436,35 @@ func (r *SsfReceiver) fetchKeys(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Entries are decoded one by one: a member of the wrong type in one must
+	// not stop the others from loading (§12.4 rule 1).
 	var set struct {
-		Keys []struct {
-			Kty string `json:"kty"`
-			Crv string `json:"crv"`
-			X   string `json:"x"`
-			Kid string `json:"kid"`
-		} `json:"keys"`
+		Keys []json.RawMessage `json:"keys"`
 	}
 	if err := r.getJSON(ctx, "JWKS", jwksURI, &set); err != nil {
 		return err
 	}
 	keys := make(map[string]ssfKey, len(set.Keys))
-	for _, k := range set.Keys {
-		if k.Kid == "" {
+	for _, raw := range set.Keys {
+		var k struct {
+			X   json.RawMessage `json:"x"`
+			Kid json.RawMessage `json:"kid"`
+		}
+		if json.Unmarshal(raw, &k) != nil {
+			continue
+		}
+		kid, _ := rawString(k.Kid)
+		if kid == "" {
 			continue
 		}
 		entry := ssfKey{}
-		if k.Kty == "OKP" && k.Crv == "Ed25519" {
-			if raw, err := base64.RawURLEncoding.DecodeString(k.X); err == nil && len(raw) == ed25519.PublicKeySize {
-				entry.public = ed25519.PublicKey(raw)
+		if jwks.IsEdDSASigningKey(raw) {
+			x, _ := rawString(k.X)
+			if public, err := base64.RawURLEncoding.DecodeString(x); err == nil && len(public) == ed25519.PublicKeySize {
+				entry.public = ed25519.PublicKey(public)
 			}
 		}
-		keys[k.Kid] = entry
+		keys[kid] = entry
 	}
 	r.keys = keys
 	r.fetchedAt = r.now()
@@ -630,7 +638,7 @@ func (r *SsfReceiver) judge(ctx context.Context, set string, expectedJti *string
 		return SecurityEvent{}, refuseSet(SetFailureInvalidKey, "no key for the kid in the JWKS")
 	}
 	if key.public == nil {
-		return SecurityEvent{}, refuseSet(SetFailureInvalidKey, "the JWKS key for the kid is not an Ed25519 key")
+		return SecurityEvent{}, refuseSet(SetFailureInvalidKey, "the JWKS key for the kid is not an EdDSA signing key")
 	}
 	// 5.
 	if !ed25519.Verify(key.public, []byte(parts[0]+"."+parts[1]), signature) {

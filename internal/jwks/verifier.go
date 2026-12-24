@@ -350,18 +350,48 @@ func (v *Verifier) fetch(ctx context.Context, held jwk.Set, heldETag string) (se
 	if err := json.Unmarshal(body, &doc); err != nil || !hasJWK(doc.Keys) {
 		return nil, "", 0, false, errors.New("jwks: response is not a JWKS document holding a key")
 	}
-	// Each entry is parsed on its own: one this library cannot use (an
-	// unknown kty, RSA without alg, …) is skipped, never a reason to refuse
-	// the set; it still counts as a key the document holds (hasJWK above).
+	// Each entry is taken on its own: one that cannot verify an AXIAM token is
+	// skipped, never a reason to refuse the set; it still counts as a key the
+	// document holds (hasJWK above).
 	set = jwk.NewSet()
 	for _, raw := range doc.Keys {
-		key, err := jwk.ParseKey(raw)
-		if err != nil {
-			continue
+		if key, ok := usableKey(raw); ok {
+			_ = set.AddKey(key)
 		}
-		_ = set.AddKey(key)
 	}
 	return set, sanitizeETag(resp.Header.Get("ETag")), ttl, false, nil
+}
+
+// usableKey parses one JWKS entry, ok only for an Ed25519 signing key
+// (CONTRACT.md §12.4 rule 1): kty "OKP", crv "Ed25519" and an alg that is
+// "EdDSA" or absent. A present alg that is empty, null, not a string or any
+// other value makes the key unusable. The key returned always carries the alg,
+// which the key-set verification requires to equal the token header's.
+func usableKey(raw json.RawMessage) (jwk.Key, bool) {
+	if !IsEdDSASigningKey(raw) {
+		return nil, false
+	}
+	key, err := jwk.ParseKey(raw)
+	if err != nil || key.Set(jwk.AlgorithmKey, jwa.EdDSA()) != nil {
+		return nil, false
+	}
+	return key, true
+}
+
+// IsEdDSASigningKey applies usableKey's member checks to one JWKS entry.
+func IsEdDSASigningKey(raw json.RawMessage) bool {
+	var members map[string]json.RawMessage
+	if json.Unmarshal(raw, &members) != nil {
+		return false
+	}
+	is := func(name, want string) bool {
+		var s string // a JSON null leaves it empty
+		return json.Unmarshal(members[name], &s) == nil && s == want
+	}
+	if _, present := members["alg"]; present && !is("alg", "EdDSA") {
+		return false
+	}
+	return is("kty", "OKP") && is("crv", "Ed25519")
 }
 
 // hasJWK reports whether keys holds at least one JSON object with a string
