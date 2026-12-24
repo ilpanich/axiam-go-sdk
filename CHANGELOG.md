@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Time claims are range-checked on every path** (access, ID and logout tokens, SETs, DPoP
+  proofs, permission entries): `exp`, `nbf` and `iat` are finite JSON numbers from 0 to
+  253402300799. A fraction is now accepted and rounded so that the token never lives longer (it
+  failed the decode of ID tokens, permission entries and DPoP proofs before). A logout token that
+  is not yet valid (`nbf`) is refused.
 - **BREAKING:** `middleware.Middleware` panics unless an expected audience
   (`WithExpectedAudience`) or the new `WithAcceptAnyTenantAudience` opt-out is given, and also with
   both; `VerifyAccessToken`/`VerifyAccessTokenWithProofs` return the new `ErrGuardConfiguration`

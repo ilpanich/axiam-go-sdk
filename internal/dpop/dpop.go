@@ -41,9 +41,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ilpanich/axiam-go-sdk/internal/numericdate"
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
+	"math"
 )
 
 // IatLeeway is §21.7.2 check 7's "iat" acceptance window, applied in BOTH
@@ -258,9 +260,10 @@ type Request struct {
 type proofClaims struct {
 	HTM string `json:"htm"`
 	HTU string `json:"htu"`
-	IAT *int64 `json:"iat"`
-	JTI string `json:"jti"`
-	ATH string `json:"ath"`
+	// IAT is read by its exact name below, a fraction included.
+	IAT json.RawMessage `json:"iat"`
+	JTI string          `json:"jti"`
+	ATH string          `json:"ath"`
 }
 
 // VerifyProof verifies a DPoP proof against this request — all ten §21.7.2
@@ -347,6 +350,11 @@ func VerifyProof(proof string, req Request, store JtiStore) (string, error) {
 		return "", fmt.Errorf("%w: payload is not valid JSON", ErrMalformedProof)
 	}
 
+	// §10.1 "Time claims", before anything compares a time.
+	if _, err := numericdate.Read(payload); err != nil {
+		return "", fmt.Errorf("%w: %v", ErrMalformedProof, err)
+	}
+
 	// Check 5 — htm.
 	if claims.HTM != req.Method {
 		return "", fmt.Errorf("%w (proof %q, request %q)", ErrHTMMismatch, claims.HTM, req.Method)
@@ -362,7 +370,8 @@ func VerifyProof(proof string, req Request, store JtiStore) (string, error) {
 	// Check 7 — iat freshness, in both directions. A proof from the future is
 	// as suspect as a stale one: it is how a one-sided skew allowance becomes
 	// a long-lived proof.
-	if claims.IAT == nil {
+	seconds, err := numericdate.Parse(claims.IAT)
+	if err != nil {
 		return "", fmt.Errorf("%w: iat is missing or not a number", ErrMalformedProof)
 	}
 	leeway := req.Leeway
@@ -373,7 +382,8 @@ func VerifyProof(proof string, req Request, store JtiStore) (string, error) {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	iat := time.Unix(*claims.IAT, 0)
+	whole, fraction := math.Modf(seconds)
+	iat := time.Unix(int64(whole), int64(fraction*1e9))
 	if delta := now.Sub(iat); delta > leeway || delta < -leeway {
 		return "", fmt.Errorf("%w (%s)", ErrStaleProof, leeway)
 	}

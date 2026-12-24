@@ -146,7 +146,8 @@ func TestGuardPermissionTokens(t *testing.T) {
 		permissions(`[{"resource_id":"` + rptResource + `","resource_scopes":[null],"exp":1}]`),
 		permissions(`[{"resource_id":"` + rptResource + `","resource_scopes":[],"exp":"1"}]`),
 		permissions(`[{"resource_id":"` + rptResource + `","resource_scopes":[],"exp":1e400}]`),
-		permissions(`[{"resource_id":"` + rptResource + `","resource_scopes":[],"exp":1.5}]`),
+		permissions(`[{"resource_id":"` + rptResource + `","resource_scopes":[],"exp":-1}]`),
+		permissions(`[{"resource_id":"` + rptResource + `","resource_scopes":[],"exp":253402300800}]`),
 	}
 
 	strict := Middleware(verifier, testConfiguredTenant, WithExpectedAudience("axiam:user"))

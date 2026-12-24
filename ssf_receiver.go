@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/ilpanich/axiam-go-sdk/internal/jwks"
+	"github.com/ilpanich/axiam-go-sdk/internal/numericdate"
 )
 
 // MinSsfReplayWindow is the replay window's floor and default: seven days, the
@@ -683,15 +684,21 @@ func (r *SsfReceiver) judge(ctx context.Context, set string, expectedJti *string
 	if !ok || jti == "" {
 		return SecurityEvent{}, refuseSet(SetFailureInvalidRequest, "no jti")
 	}
-	var iat *float64
-	if raw := claims["iat"]; raw == nil || json.Unmarshal(raw, &iat) != nil || iat == nil {
+	// §10.1 "Time claims": also an nbf, though a SET has none of its own.
+	if nbf, has := claims["nbf"]; has {
+		if _, err := numericdate.Parse(nbf); err != nil {
+			return SecurityEvent{}, refuseSet(SetFailureInvalidRequest, "nbf is not a valid time")
+		}
+	}
+	iat, err := numericdate.Parse(claims["iat"])
+	if err != nil {
 		return SecurityEvent{}, refuseSet(SetFailureInvalidRequest, "no numeric iat")
 	}
 	// Both ends inclusive, compared before any conversion to an integer.
 	now := r.now().Unix()
 	oldest := now - int64(r.window/time.Second)
 	newest := now + int64(SsfIatFutureSkew/time.Second)
-	if !(*iat >= float64(oldest) && *iat <= float64(newest)) {
+	if !(iat >= float64(oldest) && iat <= float64(newest)) {
 		return SecurityEvent{}, refuseSet(SetFailureInvalidRequest, "iat is older than the replay window or too far in the future")
 	}
 	subID := claims["sub_id"]
@@ -713,7 +720,7 @@ func (r *SsfReceiver) judge(ctx context.Context, set string, expectedJti *string
 	txn, _ := rawString(claims["txn"])
 	return SecurityEvent{
 		Jti:       jti,
-		Iat:       int64(*iat),
+		Iat:       int64(math.Ceil(iat)),
 		Iss:       iss,
 		Aud:       claims["aud"],
 		Txn:       txn,

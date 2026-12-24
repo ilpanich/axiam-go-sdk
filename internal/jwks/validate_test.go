@@ -259,50 +259,6 @@ func TestContainsString(t *testing.T) {
 	}
 }
 
-// numericDate: absent/null yield (nil, nil); a JSON string is the wrong type
-// and is rejected rather than coerced; non-finite is rejected; a fractional
-// NumericDate truncates toward zero (RFC 7519 permits a non-integer value).
-func TestNumericDate(t *testing.T) {
-	cases := []struct {
-		name    string
-		raw     string
-		want    *int64
-		wantErr bool
-	}{
-		{name: "absent", raw: "", want: nil},
-		{name: "null", raw: "null", want: nil},
-		{name: "integer", raw: "1700000000", want: secs(1_700_000_000)},
-		{name: "fractional truncates", raw: "1700000000.9", want: secs(1_700_000_000)},
-		{name: "negative", raw: "-5", want: secs(-5)},
-		{name: "quoted numeric string rejected", raw: `"1700000000"`, wantErr: true},
-		{name: "quoted text rejected", raw: `"soon"`, wantErr: true},
-		{name: "boolean rejected", raw: "true", wantErr: true},
-		{name: "object rejected", raw: `{"a":1}`, wantErr: true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := numericDate(json.RawMessage(tc.raw))
-			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("expected an error for %q, got %v", tc.raw, got)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error for %q: %v", tc.raw, err)
-			}
-			switch {
-			case tc.want == nil && got != nil:
-				t.Fatalf("want nil, got %d", *got)
-			case tc.want != nil && got == nil:
-				t.Fatalf("want %d, got nil", *tc.want)
-			case tc.want != nil && *got != *tc.want:
-				t.Fatalf("want %d, got %d", *tc.want, *got)
-			}
-		})
-	}
-}
-
 // audience: RFC 7519 §4.1.3 allows a single StringOrURI or an array of them.
 func TestAudience(t *testing.T) {
 	cases := []struct {

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/ilpanich/axiam-go-sdk/internal/jwks"
+	"github.com/ilpanich/axiam-go-sdk/internal/numericdate"
 )
 
 // IDTokenFailureReason is one of the seven CONTRACT.md §12.3/§12.4 stable,
@@ -164,9 +165,6 @@ type wireIDTokenClaims struct {
 	Iss   string          `json:"iss"`
 	Sub   string          `json:"sub"`
 	Aud   json.RawMessage `json:"aud"`
-	Exp   *int64          `json:"exp"`
-	Iat   *int64          `json:"iat"`
-	Nbf   *int64          `json:"nbf"`
 	Nonce *string         `json:"nonce"`
 	Azp   string          `json:"azp"`
 }
@@ -261,24 +259,30 @@ func validateIDToken(payload []byte, exp idTokenExpectations, now time.Time) (ID
 	skew := int64(resolveClockSkewSec(exp.clockSkewSec))
 	nowSec := now.Unix()
 
+	// §10.1 "Time claims": read and range-checked before anything compares a time.
+	times, err := numericdate.Read(payload)
+	if err != nil {
+		return IDTokenClaims{}, idTokenAuthError(ReasonTokenExpired, err.Error())
+	}
+
 	// Rule 5 — exp must be in the future, iat must not be in the future,
 	// nbf is honored when present; all within skew seconds. exp/iat are
 	// treated as REQUIRED: a token with no expiry could never satisfy "exp
 	// must be in the future", so absence is an expiry failure, not a free
 	// pass (§12 port addendum item 11).
-	if wire.Exp == nil {
+	if times.Exp == nil {
 		return IDTokenClaims{}, idTokenAuthError(ReasonTokenExpired, "exp claim is missing")
 	}
-	if *wire.Exp+skew <= nowSec {
+	if *times.Exp+skew <= nowSec {
 		return IDTokenClaims{}, idTokenAuthError(ReasonTokenExpired, "exp is in the past")
 	}
-	if wire.Iat == nil {
+	if times.Iat == nil {
 		return IDTokenClaims{}, idTokenAuthError(ReasonTokenExpired, "iat claim is missing")
 	}
-	if *wire.Iat-skew > nowSec {
+	if *times.Iat-skew > nowSec {
 		return IDTokenClaims{}, idTokenAuthError(ReasonTokenExpired, "iat is in the future")
 	}
-	if wire.Nbf != nil && *wire.Nbf-skew > nowSec {
+	if times.Nbf != nil && *times.Nbf-skew > nowSec {
 		return IDTokenClaims{}, idTokenAuthError(ReasonTokenExpired, "nbf is in the future")
 	}
 
@@ -294,9 +298,9 @@ func validateIDToken(payload []byte, exp idTokenExpectations, now time.Time) (ID
 		Iss:   wire.Iss,
 		Sub:   wire.Sub,
 		Aud:   aud,
-		Exp:   *wire.Exp,
-		Iat:   *wire.Iat,
-		Nbf:   wire.Nbf,
+		Exp:   *times.Exp,
+		Iat:   *times.Iat,
+		Nbf:   times.Nbf,
 		Azp:   wire.Azp,
 		Extra: extractExtraClaims(payload),
 	}

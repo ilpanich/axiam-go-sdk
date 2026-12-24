@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/ilpanich/axiam-go-sdk/internal/numericdate"
 	"net/url"
 	"time"
 )
@@ -29,8 +30,6 @@ const (
 type logoutTokenClaims struct {
 	Iss    string                     `json:"iss"`
 	Aud    string                     `json:"aud"`
-	Iat    int64                      `json:"iat"`
-	Exp    int64                      `json:"exp"`
 	JTI    string                     `json:"jti"`
 	SID    string                     `json:"sid"`
 	Sub    string                     `json:"sub"`
@@ -148,16 +147,23 @@ func (c *Client) VerifyLogoutToken(ctx context.Context, token string, configurat
 	if claims.SID == "" && claims.Sub == "" {
 		return VerifiedLogoutToken{}, &AuthError{Message: "logout token names neither sid nor sub, so it identifies no session"}
 	}
+	times, err := numericdate.Read(payload)
+	if err != nil {
+		return VerifiedLogoutToken{}, expiredLogoutToken(err.Error())
+	}
 
 	now := time.Now()
 	skew := time.Duration(c.session.oidc.clockSkewSec) * time.Second
-	if claims.Exp == 0 || time.Unix(claims.Exp, 0).Add(skew).Before(now) {
-		return VerifiedLogoutToken{}, &AuthError{Message: "logout token has expired"}
+	if times.Exp == nil || time.Unix(*times.Exp, 0).Add(skew).Before(now) {
+		return VerifiedLogoutToken{}, expiredLogoutToken("logout token has expired")
 	}
-	if claims.Iat == 0 || time.Unix(claims.Iat, 0).Add(-skew).After(now) {
-		return VerifiedLogoutToken{}, &AuthError{Message: "logout token was issued in the future"}
+	if times.Nbf != nil && time.Unix(*times.Nbf, 0).Add(-skew).After(now) {
+		return VerifiedLogoutToken{}, expiredLogoutToken("logout token is not yet valid")
 	}
-	if now.Sub(time.Unix(claims.Iat, 0)) > maxLogoutTokenAge+skew {
+	if times.Iat == nil || time.Unix(*times.Iat, 0).Add(-skew).After(now) {
+		return VerifiedLogoutToken{}, expiredLogoutToken("logout token was issued in the future")
+	}
+	if now.Sub(time.Unix(*times.Iat, 0)) > maxLogoutTokenAge+skew {
 		return VerifiedLogoutToken{}, &AuthError{Message: "logout token is too old to be a live delivery"}
 	}
 
@@ -166,6 +172,10 @@ func (c *Client) VerifyLogoutToken(ctx context.Context, token string, configurat
 	}
 
 	return VerifiedLogoutToken{SID: claims.SID, Sub: claims.Sub, JTI: claims.JTI}, nil
+}
+
+func expiredLogoutToken(message string) error {
+	return &AuthError{Message: message, Reason: string(ReasonTokenExpired)}
 }
 
 // hasBackchannelLogoutEvent reports whether events carries the back-channel
