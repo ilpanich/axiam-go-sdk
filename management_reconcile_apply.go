@@ -311,8 +311,16 @@ func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingC
 		unassign = func(p string) error { return roles.UnassignFromServiceAccount(ctx, roleID, id, p) }
 	}
 
+	removed := false
 	if bc.previous != nil {
-		if err := unassign(bc.previous.scopeID()); err != nil {
+		// A 404 says the subject no longer holds what the plan wanted gone
+		// (contract 1.75, S2-R6), so it counts as done. Its body carries only
+		// "not_found" and a message, so an unknown role or subject is not told
+		// apart from an assignment already removed; either way nothing is left
+		// to remove.
+		err := unassign(bc.previous.scopeID())
+		removed = err == nil
+		if err != nil && !errors.Is(err, ErrNotFound) {
 			if bc.remove {
 				return fmt.Errorf("the assignment of role %q %s remains: %w", bc.roleKey, bc.where, err)
 			}
@@ -334,6 +342,9 @@ func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingC
 			return fmt.Errorf("%w (several scopes for one role need an AXIAM server implementing contract 1.75)", err)
 		}
 		return err
+	}
+	if !removed {
+		return err // this run removed nothing, so there is nothing to restore.
 	}
 	return &rebindFailure{assignErr: err, restoreErr: assign(restoreRequestFor(bc))}
 }

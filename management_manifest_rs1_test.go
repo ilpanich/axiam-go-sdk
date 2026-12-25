@@ -322,3 +322,86 @@ func TestRS1_TheSameScopeTwiceIsRefused(t *testing.T) {
 		}
 	})
 }
+
+// S2-R6: a 1.75 server answers 404 to an unassign that removed nothing.
+
+func TestS2R6_A404OnRemoveCountsAsDone(t *testing.T) {
+	forEachSubjectKind(t, func(t *testing.T, kind string) {
+		s := newRS1(t, kind)
+		s.hold(&s.b, &s.a, nil)
+		s.f.unassignStatus = 404
+		report := s.apply(t, s.manifest(ScopedRole("editor", "b")))
+		if !report.IsComplete() || !slices.Equal(s.f.unassigns, []string{"", s.a.String()}) {
+			t.Fatalf("apply: %q %+v", s.f.unassigns, report.Steps)
+		}
+		for _, step := range report.Steps[len(report.Steps)-2:] {
+			if step.Outcome.Status != StatusRemoved {
+				t.Fatalf("status = %v", step.Outcome.Status)
+			}
+		}
+	})
+}
+
+func TestS2R6_AnUpdateGoesOnAfterA404(t *testing.T) {
+	forEachSubjectKind(t, func(t *testing.T, kind string) {
+		s := newRS1(t, kind)
+		s.hold(&s.a)
+		s.f.unassignStatus = 404
+		report := s.apply(t, s.manifest(NonInheritedRole("editor", "a")))
+		if !report.IsComplete() || !slices.Equal(s.methods(), []string{"DELETE", "POST"}) {
+			t.Fatalf("apply: %v %+v", s.f.writes, report.Steps)
+		}
+	})
+}
+
+func TestS2R6_AfterA404AFailedAssignRestoresNothing(t *testing.T) {
+	forEachSubjectKind(t, func(t *testing.T, kind string) {
+		s := newRS1(t, kind)
+		s.hold(&s.a)
+		s.f.unassignStatus = 404
+		s.f.failNextUserAssign, s.f.failNextGroupAssign, s.f.failNextAccountAssign = true, true, true
+		report := s.apply(t, s.manifest(NonInheritedRole("editor", "a")))
+		failure, failed := report.Failure()
+		if !failed || !slices.Equal(s.methods(), []string{"DELETE", "POST"}) {
+			t.Fatalf("apply: %v %+v", s.f.writes, failure)
+		}
+		for _, step := range report.Steps {
+			if strings.HasPrefix(step.Action.Summary, "restore the previous binding") {
+				t.Fatal("nothing was removed, so nothing is restored")
+			}
+		}
+	})
+}
+
+func TestS2R6_AnotherErrorIsStillReported(t *testing.T) {
+	forEachSubjectKind(t, func(t *testing.T, kind string) {
+		s := newRS1(t, kind)
+		s.hold(&s.a)
+		s.f.unassignStatus = 500
+		report := s.apply(t, s.manifest(NonInheritedRole("editor", "a")))
+		if report.IsComplete() || !slices.Equal(s.methods(), []string{"DELETE"}) {
+			t.Fatalf("apply: %v %+v", s.f.writes, report.Steps)
+		}
+	})
+}
+
+func TestS2R6_ADirectUnassignStillReportsNotFound(t *testing.T) {
+	forEachSubjectKind(t, func(t *testing.T, kind string) {
+		s := newRS1(t, kind)
+		s.f.unassignStatus = 404
+		roles := s.c.Roles()
+		ctx := context.Background()
+		var err error
+		switch kind {
+		case "user":
+			err = roles.UnassignFromUser(ctx, s.role.ID, s.subject, "")
+		case "group":
+			err = roles.UnassignFromGroup(ctx, s.role.ID, s.subject, "")
+		default:
+			err = roles.UnassignFromServiceAccount(ctx, s.role.ID, s.subject, "")
+		}
+		if !errors.Is(err, ErrNotFound) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}

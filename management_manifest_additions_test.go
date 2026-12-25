@@ -59,6 +59,9 @@ type faketenant struct {
 
 	// failNextUnassign makes the next DELETE of any binding answer 500.
 	failNextUnassign bool
+	// unassignStatus, when not 0, answers every binding DELETE with it. With
+	// 404 the row is gone too: somebody else removed it since the plan.
+	unassignStatus int
 	// oneRolePerSubject answers like a server before contract 1.75, which
 	// held one assignment of a role per subject.
 	oneRolePerSubject bool
@@ -307,6 +310,15 @@ func (f *faketenant) server(t *testing.T) (*httptest.Server, *Client) {
 		f.recordWrite(r.Method, r.URL.Path)
 		roleID := uuid.MustParse(r.PathValue("id"))
 		uid := uuid.MustParse(r.PathValue("uid"))
+		if f.unassignStatus != 0 {
+			if f.unassignStatus == http.StatusNotFound {
+				f.userBindings[roleID] = f.unassign(r, f.userBindings[roleID], uid)
+			} else {
+				f.unassigns = append(f.unassigns, r.URL.Query().Get("resource_id"))
+			}
+			fakeWriteJSON(w, f.unassignStatus, map[string]any{"error": "not_found"})
+			return
+		}
 		if f.failNextUnassign {
 			f.failNextUnassign = false
 			fakeWriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
@@ -362,6 +374,15 @@ func (f *faketenant) server(t *testing.T) (*httptest.Server, *Client) {
 		f.recordWrite(r.Method, r.URL.Path)
 		roleID := uuid.MustParse(r.PathValue("id"))
 		gid := uuid.MustParse(r.PathValue("gid"))
+		if f.unassignStatus != 0 {
+			if f.unassignStatus == http.StatusNotFound {
+				f.groupBindings[roleID] = f.unassign(r, f.groupBindings[roleID], gid)
+			} else {
+				f.unassigns = append(f.unassigns, r.URL.Query().Get("resource_id"))
+			}
+			fakeWriteJSON(w, f.unassignStatus, map[string]any{"error": "not_found"})
+			return
+		}
 		if f.failNextUnassign {
 			f.failNextUnassign = false
 			fakeWriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
@@ -417,6 +438,15 @@ func (f *faketenant) server(t *testing.T) (*httptest.Server, *Client) {
 		f.recordWrite(r.Method, r.URL.Path)
 		roleID := uuid.MustParse(r.PathValue("id"))
 		said := uuid.MustParse(r.PathValue("said"))
+		if f.unassignStatus != 0 {
+			if f.unassignStatus == http.StatusNotFound {
+				f.accountBindings[roleID] = f.unassign(r, f.accountBindings[roleID], said)
+			} else {
+				f.unassigns = append(f.unassigns, r.URL.Query().Get("resource_id"))
+			}
+			fakeWriteJSON(w, f.unassignStatus, map[string]any{"error": "not_found"})
+			return
+		}
 		if f.failNextUnassign {
 			f.failNextUnassign = false
 			fakeWriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "internal"})

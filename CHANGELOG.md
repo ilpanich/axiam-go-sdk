@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: a manifest `Apply` treats a `404` on an unassign as removed
+
+- A 1.75 server answers `404` when a role is unassigned on a scope the subject does not hold it on.
+  `Manifest().Apply` counts that as removed, for a `Remove` and for the first half of an `Update`,
+  and goes on; other errors are reported as before. A direct `Roles().UnassignFrom*` call still
+  returns `*NotFoundError`.
+
 ### Security: webhook signature v2 (CONTRACT §13, contract 1.75)
 
 - `webhook.Verify` checks the `v2` signature, which covers the delivery id and the event type, when

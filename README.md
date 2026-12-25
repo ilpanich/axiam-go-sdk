@@ -2523,7 +2523,9 @@ shape, err := axiam.NewManifest().
   **run `Plan` first**. A role the subject's list does not name is left alone,
   and a subject with no roles loses nothing. Moving a role assigns the new scope
   **before** removing the old one; a refused assign changes nothing, and a
-  failed removal stops with the old assignment still there (run `Apply` again).
+  failed removal stops with the old assignment still there (run `Apply` again). A
+  `404` on an unassign means the assignment is already gone: `Apply` counts it as
+  removed (a direct `UnassignFrom*` call still returns `*NotFoundError`).
   A new assignment carries the `tenant_scope` the subject's other assignments of
   that role share; if they differ, `Plan` returns a `*ValidationError` naming
   the subject and role. One for a subject that does not hold the role at all
