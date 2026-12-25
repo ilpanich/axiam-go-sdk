@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security: webhook signature v2 (CONTRACT §13, contract 1.75)
+
+- `webhook.Verify` checks the `v2` signature, which covers the delivery id and the event type, when
+  `webhook.WithDelivery(id, eventType)` is given. With a `v2` present, a wrong `v2` is refused
+  whatever `v1` says.
+- New: `WithDelivery`, `WithRequireV2` (off by default), `Event.DeliveryID`,
+  `Event.SignatureVersion`, type `SignatureVersion` with `SignatureV1`/`SignatureV2`. A header with
+  only `v2` is accepted.
+- **Behaviour changes:** `t` must be digits only, and a stale delivery is now reported as stale
+  before its signature is checked. Code that builds `Event` with unkeyed fields must name them.
+- Deduplicate on webhook plus `DeliveryID` from a `v2` result only, keep it at least 24 hours, mark
+  it done after the work succeeded.
+- Upgrade order: the server, then the SDK, pass the two headers, then switch `WithRequireV2` on.
+
 ### Fixed: `Revoke` for a public client
 
 - `Revoke` sends `client_id` alone when no client secret is configured (it returned `*AuthError`

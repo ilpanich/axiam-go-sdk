@@ -863,6 +863,17 @@ See [`examples/reactor`](./examples/reactor).
 
 ### Webhook signature verification (§13)
 
+AXIAM signs every delivery:
+`X-Axiam-Signature: t=<unix_seconds>,v1=<hex>,v2=<hex>`, where
+`v1 = HMAC-SHA256(secret, "<t>.<raw_body>")` and
+`v2 = HMAC-SHA-512(secret, "axiam-webhook-v2\n<t>\n<X-Axiam-Delivery>\n<X-Axiam-Event>\n<raw_body>")`.
+`v2` covers the delivery id and the event type; `v1` covers neither. After a secret change the server
+signs with the new and the previous secret until the grace window ends.
+
+Pass the `X-Axiam-Delivery` and `X-Axiam-Event` headers. When your AXIAM server is 1.75 or later,
+switch on `webhook.WithRequireV2()`: without it, somebody who captured a delivery can strip the new
+signature and replay the body for up to five minutes under another delivery id.
+
 ```go
 // r.Body MUST be read into raw bytes and passed to Verify UNMODIFIED — never
 // re-serialize a parsed JSON body, since that changes key order/whitespace
@@ -873,24 +884,38 @@ if err != nil {
 	return
 }
 
-event, err := webhook.Verify(axiam.Sensitive(webhookSecret), r.Header.Get("X-Axiam-Signature"), body)
+event, err := webhook.Verify(axiam.Sensitive(webhookSecret), r.Header.Get("X-Axiam-Signature"), body,
+	webhook.WithDelivery(r.Header.Get("X-Axiam-Delivery"), r.Header.Get("X-Axiam-Event")),
+	webhook.WithRequireV2(), // server 1.75 or later
+)
 if err != nil {
 	http.Error(w, "invalid webhook signature", http.StatusUnauthorized)
 	return
 }
 
-// Dedup at-least-once retries using the X-Axiam-Delivery header (not part of
-// the MAC — keep a short-lived seen-set keyed on it).
-deliveryID := r.Header.Get("X-Axiam-Delivery")
-_ = deliveryID
-
-// event.Type, event.Body are now safe to use.
-switch event.Type {
-case "user.created":
-	// ...
+// Deduplicate on (this webhook, event.DeliveryID), from a v2 result only.
+key := ""
+if event.SignatureVersion == webhook.SignatureV2 {
+	key = "orders-webhook:" + event.DeliveryID
+	if seen.Contains(key) {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+}
+if err := handle(event); err != nil {
+	http.Error(w, "try again", http.StatusInternalServerError)
+	return
+}
+if key != "" {
+	seen.Add(key, 24*time.Hour) // only after the work succeeded
 }
 w.WriteHeader(http.StatusOK)
 ```
+
+**Deduplication.** The SDK ships no store. The key is the webhook plus `Event.DeliveryID`, only from
+a result verified with `v2`; keep it at least as long as the webhook retries and never less than
+24 hours; mark it done after the work succeeded. Never key on the signature, `t` or the body. With a
+`v1` result there is no safe key. Give each webhook its own secret.
 
 `webhook.Verify` defaults to a ±300-second freshness window (override with
 `webhook.WithTolerance`) and returns a `*webhook.VerifyError` (matchable via
