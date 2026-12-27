@@ -932,7 +932,7 @@ if err != nil {
 
 event, err := webhook.Verify(axiam.Sensitive(webhookSecret), r.Header.Get("X-Axiam-Signature"), body,
 	webhook.WithDelivery(r.Header.Get("X-Axiam-Delivery"), r.Header.Get("X-Axiam-Event")),
-	webhook.WithRequireV2(), // server 1.75 or later
+	webhook.WithRequireV2(), // AXIAM 1.8.0 or later
 )
 if err != nil {
 	http.Error(w, "invalid webhook signature", http.StatusUnauthorized)
@@ -940,13 +940,17 @@ if err != nil {
 }
 
 // Deduplicate on (this webhook, event.DeliveryID), from a v2 result only.
-// Claim the key atomically (set-if-absent) with a short lease, so that two
-// copies of one delivery cannot both do the work.
+// seen is your own store; Claim is an atomic set-if-absent with an expiry that
+// reports what it found.
 key := ""
 if event.SignatureVersion == webhook.SignatureV2 {
 	key = "orders-webhook:" + event.DeliveryID
-	if !seen.Claim(key, time.Minute) {
-		http.Error(w, "already in progress or done", http.StatusConflict)
+	switch seen.Claim(key, 30*time.Second) { // a lease shorter than the retries that remain
+	case Done:
+		w.WriteHeader(http.StatusOK) // the work is done; do not repeat it
+		return
+	case InProgress:
+		http.Error(w, "in progress", http.StatusServiceUnavailable) // try again later
 		return
 	}
 }
@@ -958,18 +962,20 @@ if err := handle(event); err != nil {
 	return
 }
 if key != "" {
-	seen.Extend(key, 24*time.Hour) // only after the work succeeded
+	seen.MarkDone(key, 24*time.Hour) // only after the work succeeded
 }
 w.WriteHeader(http.StatusOK)
 ```
 
 **Deduplication.** The SDK ships no store; `seen` above is yours (for example Redis `SET NX PX`).
-The key is the webhook plus `Event.DeliveryID`, only from a result verified with `v2`. Claim it
-atomically with a short lease, do the work, then extend the key to at least 24 hours and at least as
-long as the webhook retries; release it on failure. Checking first and marking afterwards lets two
-concurrent copies both do the work. A copy refused while the first is running is answered with a
-non-2xx status, so that the sender retries it if the first fails. Never key on the signature, `t` or
-the body. With a `v1` result there is no safe key. Give each webhook its own secret.
+The key is the webhook plus `Event.DeliveryID`, only from a result verified with `v2`. A key that is
+**done** is answered `2xx` without doing the work again. One that is **in progress** is answered
+`503`, so the server tries again. A **new** one is claimed atomically with a short lease, then the
+work is done, then the key is marked done and kept at least as long as the webhook retries and never
+under 24 hours; release it when the work fails. A `2xx` for a delivery still in progress loses the
+event if that work fails. The server retries at most `retry_policy.max_retries` times (5 by default,
+possibly 0), so the lease must be shorter than the retry time that remains. Never key on the
+signature, `t` or the body. With a `v1` result there is no safe key. Give each webhook its own secret.
 
 **Event type after `v1`.** `Event.Type` is then the string member `event` of the signed body, and
 AXIAM's user events have no such member, so expect `""`. Do not read the `X-Axiam-Event` header in

@@ -47,8 +47,8 @@ func vectors(t *testing.T) map[string]vector {
 	for _, c := range file.Cases {
 		out[c.Name] = c
 	}
-	if len(out) != 17 {
-		t.Fatalf("got %d vectors, want 17", len(out))
+	if len(out) != 40 {
+		t.Fatalf("got %d vectors, want 40", len(out))
 	}
 	return out
 }

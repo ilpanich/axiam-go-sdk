@@ -65,9 +65,10 @@ type Event struct {
 	Body []byte
 	// DeliveryID is the signed X-Axiam-Delivery value, set after v2 only; ""
 	// after v1. It stays the same over retries, so (webhook, DeliveryID) is the
-	// deduplication key: claim it atomically with a short lease, extend it to at
-	// least 24 hours (and as long as the webhook retries) after the work
-	// succeeded, and release it on failure. After v1 there is no safe key.
+	// deduplication key. Done: answer 2xx. In progress: answer 503, so that the
+	// server tries again. New: claim it atomically with a short lease (shorter
+	// than the retry time that remains), do the work, mark it done for at least
+	// 24 hours, and release it on failure. After v1 there is no safe key.
 	DeliveryID string
 	// SignatureVersion says which signature was checked.
 	SignatureVersion SignatureVersion
@@ -176,7 +177,7 @@ func WithDelivery(id, eventType string) Option {
 }
 
 // WithRequireV2 refuses a delivery that cannot be checked with v2. Switch it on
-// when your AXIAM server is 1.75 or later: without it, somebody who captured a
+// when your server is AXIAM 1.8.0 or later: without it, somebody who captured a
 // delivery can strip the new signature and replay the body for up to five
 // minutes under another delivery id.
 func WithRequireV2() Option {
@@ -328,20 +329,18 @@ func isSignable(s string, limit int) bool {
 	return true
 }
 
-// parseSignatureHeader splits header into comma-separated key=value pairs
-// and extracts exactly one "t" and every "v1" and "v2" (CONTRACT.md §13.3 rule
-// 3). Unknown keys and pairs without "=" are ignored for forward
-// compatibility. Returns *VerifyError{ReasonMalformedHeader} for an empty
+// parseSignatureHeader splits header at each comma, and each element at its
+// first "=", and extracts exactly one "t" and every "v1" and "v2" (CONTRACT.md
+// §13.3 rule 3). Spaces and tabs around an element, a key and a value are
+// removed. An element without "=" is a key with an empty value. Unknown keys,
+// the empty one included, are ignored for forward compatibility. Returns *VerifyError{ReasonMalformedHeader} for an empty
 // header, a missing t, or more than one t; *VerifyError{ReasonMissingV1} for
 // a header with a valid t but neither a v1 nor a v2.
 func parseSignatureHeader(header string) (t string, v1s, v2s []string, err error) {
 	haveT := false
 	for _, part := range strings.Split(header, ",") {
-		kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
-		if len(kv) != 2 {
-			continue
-		}
-		key, val := kv[0], kv[1]
+		key, val, _ := strings.Cut(part, "=")
+		key, val = strings.Trim(key, " \t"), strings.Trim(val, " \t")
 		switch key {
 		case "t":
 			if haveT {
