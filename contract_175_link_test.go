@@ -511,3 +511,46 @@ func TestContract175_OfferTransportFailures(t *testing.T) {
 		t.Error("a closed client started a step-up")
 	}
 }
+
+// §38.5 test 11: an account whose links a provider manages.
+func TestContract175_LinkManagedAccount(t *testing.T) {
+	srv, c := managementServer(t)
+	ctx := context.Background()
+	for body, want := range map[string]bool{
+		`{"links":[],"providers":[],"managed":true}`: true,
+		`{"links":[],"providers":[]}`:                false,
+	} {
+		srv.mount(http.MethodGet, federationLinksPath, http.StatusOK, body)
+		got, err := c.ListMyProviderLinks(ctx)
+		if err != nil || got.Managed != want {
+			t.Fatalf("%s: managed %v, %v", body, got.Managed, err)
+		}
+	}
+
+	const refusal = `{"error":"step_up_unavailable","reason_code":"managed_by_provider","message":"why"}`
+	calls := newOps(c)
+	for _, name := range []string{"start_with_proof", "unlink_with_proof", "offer_accept"} {
+		route := newOpRoutes()[name]
+		mounted := srv.mount(route[0], route[1], http.StatusForbidden, refusal)
+		var e *AuthzError
+		if err := calls[name](); !errors.As(err, &e) || e.ErrorCode != "step_up_unavailable" ||
+			e.ReasonCode != "managed_by_provider" || e.ServerMessage != "why" {
+			t.Errorf("%s: %v", name, err)
+		}
+		if mounted.calls() != 1 {
+			t.Errorf("%s: %d requests", name, mounted.calls())
+		}
+	}
+
+	// Nothing is refused locally: an administrator's invitation still works.
+	srv.mount(http.MethodGet, federationLinksPath, http.StatusOK, `{"links":[],"providers":[],"managed":true}`)
+	if _, err := c.ListMyProviderLinks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	start := srv.mount(http.MethodPost, federationLinksStartPath, http.StatusOK, `{"authorize_url":"https://idp.example.test/a"}`)
+	if _, err := c.StartProviderLink(ctx, StartProviderLinkInput{
+		FederationConfigID: exampleID, CurrentPassword: Sensitive(secretPassword),
+		InvitationToken: Sensitive(secretInvitation)}); err != nil || start.calls() != 1 {
+		t.Fatalf("start: %v, %d requests", err, start.calls())
+	}
+}

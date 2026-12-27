@@ -72,7 +72,17 @@ the §5.2 rule 4 `current_password` on `MfaConfirm` and `WebauthnRegisterFinish`
 - **Errors.** A `403` is an `*AuthzError` with `ErrorCode` `step_up_required` or
   `step_up_unavailable`, `ReasonCode` and `ServerMessage`. Whether an account without a password can
   set one by "forgot password" depends on its providers. Show the server's message, or use
-  `FirstPassword`; do not add advice of your own.
+  `FirstPassword`; do not add advice of your own. What a person can do next depends on the
+  `ReasonCode`: `sign_in_too_old`, sign out at the provider and try again; `sign_in_time_missing`
+  or `provider_cannot_prove_sign_in`, another linked provider or a password (set with an
+  administrator's help); `managed_by_provider`, only an administrator.
+- **Managed accounts.** `ListMyProviderLinks` answers `Managed: true` when a provider manages the
+  account: it changes none of its links itself, and the server says so with `403`
+  `managed_by_provider`. Show the server's message and offer no other way. The SDK refuses nothing
+  locally: an administrator's invitation still works.
+- A step-up return may carry `error` instead of `code` (`another_identity`,
+  `sign_in_time_missing`, `sign_in_too_old`, `provider_error` or the provider's own). It is an open
+  set. A refused `CompleteProviderLinkStepUp` uses up its `state`.
 - **Link offers.** A federation sign-in (`SsoComplete`, `SsoCompleteOauth2`, `SsoCompleteHandoff`)
   whose address already has an account is still refused with `409`; `AuthzError.LinkOffer` may now
   carry an offer. `GetProviderLinkOffer` describes it, `DeclineProviderLinkOffer` deletes it and
@@ -2989,3 +2999,19 @@ identically — asymmetric caching would leak which outcome occurred through lat
 are never memoized: caching a transport error as a deny would turn a blip into a TTL-long
 outage. The memo is cleared on `Login`, `VerifyMfa`, `Refresh` and `Logout`, since entries are
 keyed by subject rather than by session. It is safe for concurrent use.
+
+## Server behaviour to know (AXIAM 1.8.0 or later)
+
+- **Strict revocation over gRPC** refuses what REST refuses, with `UNAUTHENTICATED`: a user's token
+  whose session is over or cannot be read (it fails closed), and a user's token that names no
+  session, such as one of the device grant.
+- **`prompt` and `max_age=0`.** For a client registered to honour them, an authorization request
+  can end in `login_required`. Do not retry it automatically, and never send `axiam_login_hop` or
+  `axiam_consent_hop`.
+- **OPAQUE and the password sign-in.** If you fall back from a failed OPAQUE exchange to a password
+  sign-in, one mistyped password counts as **two** failed attempts.
+- **Apple sign-in settings.** Setting or clearing `apple_team_id` / `apple_key_id` on a federation
+  configuration needs `client_secret` in the same request, else `400`.
+- **Lock reports.** While a report is open, a `users.update` that sets `status` to `Active` or
+  `PendingVerification` answers `409`, as `users.unlock` does. After an unlock do not assume that
+  the account is `Active`: read `account_status` of the answer.

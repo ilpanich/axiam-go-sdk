@@ -121,6 +121,12 @@ type MyProviderLinks struct {
 	// FirstPassword says how the account can get a password; set only when
 	// StepUp is StepUpUnavailable.
 	FirstPassword FirstPasswordRoute `json:"first_password,omitempty"`
+	// Managed is true when a provider manages the accounts it signs in: the
+	// account then changes none of its links itself, and those calls are
+	// refused with ReasonCode managed_by_provider. Only an administrator can
+	// change them (an invitation still works, so nothing is refused locally).
+	// false from a server that does not send it.
+	Managed bool `json:"managed,omitempty"`
 }
 
 // LinkStepUpMethod is how an account confirms a change to its provider links.
@@ -363,7 +369,10 @@ type ProviderLinkStepUp struct {
 // links (LinkedProvider.CanStepUp). Send the browser to the result's
 // AuthorizeURL and pass state and code from the return to
 // CompleteProviderLinkStepUp on the SAME Client. A 403 (*AuthzError with
-// ErrorCode step_up_unavailable) says that this cannot work. Sent once.
+// ErrorCode step_up_unavailable) says that this cannot work; an account that has a password is answered
+// 400. A step-up return may carry an error instead of a code (another_identity,
+// sign_in_time_missing, sign_in_too_old, provider_error or the provider's own):
+// an open set. Sent once.
 func (c *Client) StartProviderLinkStepUp(ctx context.Context, linkID uuid.UUID, redirectURI string) (ProviderLinkStart, error) {
 	return sendFederationLink[ProviderLinkStart](ctx, c, managementCall{
 		operation:    "federation_links.step_up_start",
@@ -381,8 +390,9 @@ func (c *Client) StartProviderLinkStepUp(ctx context.Context, linkID uuid.UUID, 
 // POST /api/v1/users/me/federation-links/step-up/complete (contract 1.75).
 // Errors: 401 *AuthError (another identity, another account, an unknown or spent
 // state); 403 *AuthzError with ErrorCode step_up_unavailable and ReasonCode
-// sign_in_time_missing or sign_in_too_old (only the latter is worth another
-// try). Sent once.
+// sign_in_time_missing (use another linked provider or a password) or
+// sign_in_too_old (sign out at the provider and try again). A refused call uses
+// up the state. Sent once.
 func (c *Client) CompleteProviderLinkStepUp(ctx context.Context, state string, code Sensitive) (ProviderLinkStepUp, error) {
 	return sendFederationLink[ProviderLinkStepUp](ctx, c, managementCall{
 		operation:    "federation_links.step_up_complete",
