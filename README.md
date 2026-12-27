@@ -916,7 +916,7 @@ AXIAM signs every delivery:
 `v2` covers the delivery id and the event type; `v1` covers neither. After a secret change the server
 signs with the new and the previous secret until the grace window ends.
 
-Pass the `X-Axiam-Delivery` and `X-Axiam-Event` headers. When your AXIAM server is 1.75 or later,
+Pass the `X-Axiam-Delivery` and `X-Axiam-Event` headers. When your server is AXIAM 1.8.0 or later,
 switch on `webhook.WithRequireV2()`: without it, somebody who captured a delivery can strip the new
 signature and replay the body for up to five minutes under another delivery id.
 
@@ -980,7 +980,7 @@ signature, `t` or the body. With a `v1` result there is no safe key. Give each w
 **Event type after `v1`.** `Event.Type` is then the string member `event` of the signed body, and
 AXIAM's user events have no such member, so expect `""`. Do not read the `X-Axiam-Event` header in
 its place: `v1` does not sign it, and somebody who captured a delivery could change it (for example
-`user.created` to `user.deleted`). Upgrade the server to 1.75 first; then `v2` signs the type.
+`user.created` to `user.deleted`). Upgrade the server to AXIAM 1.8.0 first; then `v2` signs the type.
 
 `webhook.Verify` defaults to a ±300-second freshness window (override with
 `webhook.WithTolerance`) and returns a `*webhook.VerifyError` (matchable via
@@ -2595,8 +2595,8 @@ shape, err := axiam.NewManifest().
   that role share; if they differ, `Plan` returns a `*ValidationError` naming
   the subject and role. One for a subject that does not hold the role at all
   sends none, which in an organization's scope reaches every tenant.
-  **Moving a role or giving it a second scope needs an AXIAM server
-  implementing contract 1.75**: an older one answers `409`, `Apply` stops with
+  **Moving a role or giving it a second scope needs AXIAM
+  1.8.0 or later**: an older one answers `409`, `Apply` stops with
   nothing changed, and every further `Apply` fails at the same step.
 - **`ServiceAccountSpec` / `ManifestBuilder.ServiceAccount`+`ServiceAccountRole`**
   — reconciled by `Name`, which the server does **not** enforce unique:

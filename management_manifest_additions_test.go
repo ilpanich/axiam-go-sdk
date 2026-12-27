@@ -65,7 +65,7 @@ type faketenant struct {
 	// unassignRaw, when set, is the body of that answer instead of AXIAM's JSON
 	// (a proxy's or ingress's own 404 page).
 	unassignRaw *string
-	// oneRolePerSubject answers like a server before contract 1.75, which
+	// oneRolePerSubject answers like a server older than AXIAM 1.8.0, which
 	// held one assignment of a role per subject.
 	oneRolePerSubject bool
 	// unassigns records each binding DELETE's resource_id ("" for none).

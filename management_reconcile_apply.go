@@ -341,11 +341,11 @@ func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingC
 		return nil
 	}
 	if bc.previous == nil {
-		// A server before contract 1.75 keys an assignment on (subject, role).
+		// A server older than AXIAM 1.8.0 keys an assignment on (subject, role).
 		// Never answered by unassigning first.
 		var conflict *ConflictError
 		if bc.holdsRole && errors.As(err, &conflict) {
-			return fmt.Errorf("%w (several scopes for one role need an AXIAM server implementing contract 1.75)", err)
+			return fmt.Errorf("%w (several scopes for one role need AXIAM 1.8.0 or later)", err)
 		}
 		return err
 	}

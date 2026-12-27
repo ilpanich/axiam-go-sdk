@@ -63,8 +63,8 @@ func tenantShape() (axiam.ManagementManifest, error) {
 		// because a config file mentions one is not a shape change.
 		User("alice", "alice", "alice@example.test", axiam.Sensitive(env("ALICE_PASSWORD", ""))).
 		AssignRole("alice", "editor").
-		// The same role on a second scope (contract 1.75; needs a 1.75
-		// server): alice holds "editor" tenant-wide, above, and on "archive"
+		// The same role on a second scope (contract 1.75; needs AXIAM 1.8.0
+		// or later): alice holds "editor" tenant-wide, above, and on "archive"
 		// itself but not on what gets created under it later. For a role a
 		// subject names, its scopes here are the complete list: Apply REMOVES
 		// an assignment of "editor" alice holds on any other resource, shown

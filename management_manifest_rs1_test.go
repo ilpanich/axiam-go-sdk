@@ -290,7 +290,7 @@ func TestRS1_ResourceNotYetCreatedMatchesNothing(t *testing.T) {
 	})
 }
 
-// Against a server before contract 1.75 the Create of a second scope is a 409:
+// Against a server older than AXIAM 1.8.0 the Create of a second scope is a 409:
 // nothing is unassigned, and the error says what is needed.
 func TestRS1_OldServerConflictIsNeverAnsweredByUnassigning(t *testing.T) {
 	forEachSubjectKind(t, func(t *testing.T, kind string) {
@@ -299,7 +299,7 @@ func TestRS1_OldServerConflictIsNeverAnsweredByUnassigning(t *testing.T) {
 		s.hold(&s.a)
 		report := s.apply(t, s.manifest(ScopedRole("editor", "b")))
 		failure, failed := report.Failure()
-		if !failed || !strings.Contains(failure.Message, "1.75") || !slices.Equal(s.methods(), []string{"POST"}) {
+		if !failed || !strings.Contains(failure.Message, "AXIAM 1.8.0 or later") || !slices.Equal(s.methods(), []string{"POST"}) {
 			t.Fatalf("%v %+v", s.f.writes, failure)
 		}
 	})
@@ -323,7 +323,7 @@ func TestRS1_TheSameScopeTwiceIsRefused(t *testing.T) {
 	})
 }
 
-// S2-R6: a 1.75 server answers 404 to an unassign that removed nothing.
+// S2-R6: AXIAM 1.8.0 or later answers 404 to an unassign that removed nothing.
 
 func TestS2R6_A404OnRemoveCountsAsDone(t *testing.T) {
 	forEachSubjectKind(t, func(t *testing.T, kind string) {
