@@ -70,3 +70,16 @@ func TestALateChallengeIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// §23.2: LoginOpaque returns the same 200/202/403 union as Login.
+func TestLoginOpaqueSurfacesTheMfaSetupBranch(t *testing.T) {
+	s := newMatrixServer(t)
+	c := s.client()
+	s.opaque.enrol(t, c, "pw")
+	s.on(opaqueLoginFinishPath, reply(403, map[string]any{"mfa_setup_required": true, "setup_token": "s"}))
+	result, err := c.LoginOpaque(bg, "b@example.test", "pw")
+	mustDo(t, err)
+	if !result.MFASetupRequired || result.SetupToken.expose() != "s" {
+		t.Fatal("want the pending MFA setup")
+	}
+}

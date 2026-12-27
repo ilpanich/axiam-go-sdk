@@ -262,6 +262,10 @@ func (c *Client) LoginOpaque(ctx context.Context, usernameOrEmail, password stri
 	}
 	defer resp.Body.Close()
 
+	// §23.2: the same 200/202/403 union as Login.
+	if resp.StatusCode == http.StatusForbidden {
+		return c.mfaSetupOutcome(signingIn, resp)
+	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted {
 		return LoginResult{}, mapErrorResponse(resp)
 	}

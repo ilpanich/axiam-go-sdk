@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MFA challenge or pending MFA setup answered after a logout, a close or a later sign-in is now
   an `*AuthError`.
 
+### Fixed: `LoginOpaque` surfaces the pending MFA setup (§23.2)
+
+- **Upgrade note:** a `403 mfa_setup_required` from the OPAQUE login is now the same
+  `MFASetupRequired` result `Login` returns, with no error. Check that field before treating a
+  result as signed in, as for `Login`.
+
 ### Fixed: an empty tenant scope is refused, not dropped (CONTRACT §5.2.3)
 
 - **Upgrade note:** `Roles().AssignToUser`, `AssignToGroup` and `AssignToServiceAccount` with a

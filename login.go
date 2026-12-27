@@ -352,32 +352,35 @@ func (c *Client) login(ctx context.Context, signingIn *signIn, email, password s
 			AvailableMethods: wire.AvailableMethods,
 		}, nil
 	case http.StatusForbidden:
-		// CONTRACT.md §25.2 rule 1: a 403 carrying mfa_setup_required is an
-		// OUTCOME, not a refusal.
-		//
-		// Matched on the body's own discriminant rather than the status alone:
-		// a genuine authorization refusal is also a 403, and only one of the
-		// two carries a setup_token. The body is read into a buffer first so a
-		// non-matching 403 still reaches mapErrorResponse with its message
-		// intact.
-		body, readErr := io.ReadAll(resp.Body)
-		if readErr == nil {
-			var wire mfaSetupRequiredResponseWire
-			if json.Unmarshal(body, &wire) == nil && wire.MfaSetupRequired && wire.SetupToken != "" {
-				if err := c.requireWanted(signingIn); err != nil {
-					return LoginResult{}, err
-				}
-				return LoginResult{
-					MFASetupRequired: true,
-					SetupToken:       Sensitive(wire.SetupToken),
-				}, nil
-			}
-		}
-		resp.Body = io.NopCloser(bytes.NewReader(body))
-		return LoginResult{}, mapErrorResponse(resp)
+		return c.mfaSetupOutcome(signingIn, resp)
 	default:
 		return LoginResult{}, mapErrorResponse(resp)
 	}
+}
+
+// mfaSetupOutcome reads the 403 of a login, plain or OPAQUE.
+//
+// CONTRACT.md §25.2 rule 1: a 403 carrying mfa_setup_required is an OUTCOME,
+// not a refusal. It is matched on the body's own discriminant rather than the
+// status alone: a genuine authorization refusal is also a 403, and only one of
+// the two carries a setup_token. The body is read into a buffer first so a
+// non-matching 403 still reaches mapErrorResponse with its message intact.
+func (c *Client) mfaSetupOutcome(signingIn *signIn, resp *http.Response) (LoginResult, error) {
+	body, readErr := io.ReadAll(resp.Body)
+	if readErr == nil {
+		var wire mfaSetupRequiredResponseWire
+		if json.Unmarshal(body, &wire) == nil && wire.MfaSetupRequired && wire.SetupToken != "" {
+			if err := c.requireWanted(signingIn); err != nil {
+				return LoginResult{}, err
+			}
+			return LoginResult{
+				MFASetupRequired: true,
+				SetupToken:       Sensitive(wire.SetupToken),
+			}, nil
+		}
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return LoginResult{}, mapErrorResponse(resp)
 }
 
 // VerifyMfa performs POST /api/v1/auth/mfa/verify (CONTRACT.md §1),
