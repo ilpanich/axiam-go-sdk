@@ -38,20 +38,19 @@ func (c *Client) Logout(ctx context.Context) error {
 		case <-ctx.Done():
 			return newNetworkError(fmt.Sprintf("logout abandoned while a refresh was in flight: %v", ctx.Err()), nil, ctx.Err())
 		}
+		// That refresh spent the token. However it went, the logout is sent
+		// once, with its result or with the access token already held.
 		spent = true
-		switch {
-		case d.flight.status == http.StatusUnauthorized:
-			return nil // the session is already over at the server
-		case d.flight.status == http.StatusOK && heldValue(d.flight.held, accessCookie) != "":
+		if d.flight.status == http.StatusOK && heldValue(d.flight.held, accessCookie) != "" {
 			d.absorb(d.flight.held, d.flight.csrf)
-		case !usable(d.access):
+		} else if d.access == "" && d.flight.err != nil {
 			return d.flight.err
 		}
 	}
 
 	if !spent && !usable(d.access) && d.canRefresh() {
 		spent = true
-		if over, err := d.refresh(ctx); over || err != nil {
+		if err := d.refresh(ctx); err != nil {
 			return err
 		}
 	}
@@ -68,19 +67,24 @@ func (c *Client) Logout(ctx context.Context) error {
 	}
 	if resp.StatusCode == http.StatusUnauthorized && !spent && d.canRefresh() {
 		drain(resp)
-		if over, err := d.refresh(ctx); over || err != nil {
+		if err := d.refresh(ctx); err != nil {
 			return err
 		}
 		if resp, err = d.send(ctx); err != nil {
 			return err
 		}
 	}
-	defer drain(resp)
+	return loggedOut(resp)
+}
 
-	if resp.StatusCode >= 300 {
-		return mapErrorResponse(resp)
+// loggedOut reads the answer to a logout. Only a 204 is a success (CONTRACT.md
+// §9 rule 9).
+func loggedOut(resp *http.Response) error {
+	defer drain(resp)
+	if resp.StatusCode == http.StatusNoContent {
+		return nil
 	}
-	return nil
+	return mapErrorResponse(resp)
 }
 
 // detached is what a logout took with it. Nothing here goes back into the
@@ -206,23 +210,19 @@ func (d *detached) post(ctx context.Context, path string, body any, cookies []*h
 	return resp, nil
 }
 
-// refresh is the one private refresh of a logout. over reports that the server
-// refused it because the session has already ended.
-func (d *detached) refresh(ctx context.Context) (over bool, err error) {
+// refresh is the one private refresh of a logout. A refusal is an error like
+// any other: a 401 does not prove that the session is over.
+func (d *detached) refresh(ctx context.Context) error {
 	resp, err := d.post(ctx, refreshPath, d.workspace, d.refreshWith)
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer drain(resp)
-	switch resp.StatusCode {
-	case http.StatusOK:
-		d.absorb([]heldCookies{{cookies: resp.Cookies()}}, resp.Header.Get("X-CSRF-Token"))
-		return false, nil
-	case http.StatusUnauthorized:
-		return true, nil
-	default:
-		return false, mapErrorResponse(resp)
+	if resp.StatusCode != http.StatusOK {
+		return mapErrorResponse(resp)
 	}
+	d.absorb([]heldCookies{{cookies: resp.Cookies()}}, resp.Header.Get("X-CSRF-Token"))
+	return nil
 }
 
 func (d *detached) send(ctx context.Context) (*http.Response, error) {
@@ -249,11 +249,7 @@ func (d *detached) sendBearer(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer drain(resp)
-	if resp.StatusCode >= 300 {
-		return mapErrorResponse(resp)
-	}
-	return nil
+	return loggedOut(resp)
 }
 
 // drain consumes and closes a response body so its connection can be reused.

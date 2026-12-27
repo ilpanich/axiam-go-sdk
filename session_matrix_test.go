@@ -1266,12 +1266,23 @@ func TestRow17LogoutOfAnExpiredSession(t *testing.T) {
 		}
 		s.assertHoldsNothing(c)
 	})
-	t.Run("a refused refresh is success", func(t *testing.T) {
+	t.Run("a refused refresh is a failure and no logout is sent", func(t *testing.T) {
 		s, c := expired(t)
 		s.on(refreshPath, status(401))
-		mustDo(t, c.Logout(bg))
+		authError(t, c.Logout(bg))
 		samePaths(t, s.paths(), refreshPath)
 		s.assertHoldsNothing(c)
+	})
+	t.Run("only a 204 is success", func(t *testing.T) {
+		for _, code := range []int{200, 202} {
+			s := newMatrixServer(t)
+			c := s.signedIn()
+			s.on(logoutPath, status(code))
+			if c.Logout(bg) == nil {
+				t.Fatalf("a logout answered %d succeeded", code)
+			}
+			s.assertHoldsNothing(c)
+		}
 	})
 	t.Run("a failed refresh is reported", func(t *testing.T) {
 		s, c := expired(t)
@@ -1304,7 +1315,8 @@ func TestRow17LogoutOfAnExpiredSession(t *testing.T) {
 			} else {
 				held.release(status(code))
 			}
-			mustDo(t, result(t, ending))
+			err := result(t, ending)
+			mustDo(t, err)
 			_ = result(t, refresh)
 			if s.count(refreshPath) != 1 {
 				t.Fatalf("%d refreshes", s.count(refreshPath))
@@ -1315,8 +1327,9 @@ func TestRow17LogoutOfAnExpiredSession(t *testing.T) {
 					t.Fatalf("logged out with %q", got)
 				}
 			case 401:
-				if s.count(logoutPath) != 0 {
-					t.Fatal("logged out a session that is over")
+				// A refused refresh proves nothing: the held token ends the session.
+				if s.count(logoutPath) != 1 || holder(cookieOf(s.last(logoutPath).cookie, accessCookie)) != "a-1" {
+					t.Fatal("not logged out with the held token")
 				}
 			default:
 				// The access token is still usable, so it ends the session.
@@ -1324,6 +1337,26 @@ func TestRow17LogoutOfAnExpiredSession(t *testing.T) {
 					t.Fatal("not logged out")
 				}
 			}
+		})
+	}
+	for _, code := range []int{401, 500} {
+		t.Run("reports the logout refused after a running refresh answered "+strconv.Itoa(code), func(t *testing.T) {
+			s := newMatrixServer(t)
+			c := s.signedIn()
+			s.on(logoutPath, status(401))
+			held := s.hold(refreshPath)
+			refresh := inBackground(func() error { return c.Refresh(bg) })
+			held.wait()
+			generation := c.SessionGeneration()
+			ending := inBackground(func() error { return c.Logout(bg) })
+			waitFor(t, func() bool { return c.SessionGeneration() != generation })
+			held.release(status(code))
+			authError(t, result(t, ending))
+			_ = result(t, refresh)
+			if s.count(refreshPath) != 1 || s.count(logoutPath) != 1 {
+				t.Fatalf("%d refreshes, %d logouts", s.count(refreshPath), s.count(logoutPath))
+			}
+			s.assertHoldsNothing(c)
 		})
 	}
 	t.Run("reports a failed refresh in flight once the access token expired", func(t *testing.T) {

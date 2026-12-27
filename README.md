@@ -344,8 +344,12 @@ have a total deadline, response body included.
 
 `Logout` holds nothing of the session from the start of the call, whatever the server answers. If
 the access token has expired, or is refused, it refreshes once, privately, and logs out with the
-result; a refused refresh means the session is already over and `Logout` succeeds. Any other failure
-is returned, because the session may still be live at the server.
+result. Only a `204` of the logout is success. Every other answer is an error, a refused refresh
+(`401`) included: it does not prove that the session is over, and no logout is then sent. If a refresh
+was already running and failed, the logout is still sent once with the access token held.
+
+**After a failed `Logout` do not tell the person that they are signed out.** Say that the sign-out
+could not be confirmed: the session may still be live at the server.
 
 With an adopted bearer credential, `Logout` sends a native sign-in token to the logout endpoint,
 which ends its session. A client-credentials, device-certificate, device-grant or CIBA token is only
