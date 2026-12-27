@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: a sign-in sends nothing of the previous session (CONTRACT §9 rule 10)
+
+- A sign-in request, the start of an OPAQUE login included, no longer carries the previous session's
+  access or refresh cookie, CSRF cookie or header, or an adopted bearer. The federation binding
+  cookie is still sent.
+- An MFA challenge or pending MFA setup answered after a logout, a close or a later sign-in is now
+  an `*AuthError`.
+
+### Fixed: an empty tenant scope is refused, not dropped (CONTRACT §5.2.3)
+
+- **Upgrade note:** `Roles().AssignToUser`, `AssignToGroup` and `AssignToServiceAccount` with a
+  non-nil empty `TenantScope` now return a `*ValidationError` and send nothing. Before, the field
+  was left out, which assigns the role for every tenant it reaches. Leave `TenantScope` nil for
+  that. A nil slice, also one that a filter left nil, still means no restriction.
+
 ### Fixed: an empty list that means something is sent (§27.4 rule 5)
 
 - `TokenExchangeTrustRequest.AllowedClientIDs: []string{}` was left out of the request, so the server
@@ -196,8 +211,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   session whole, and one still in flight at a `Logout` or `Close` fails and signs nobody in.
 - **`Logout` clears first and then sends**, so it cannot end a session signed in meanwhile.
 - **`Logout` ends the session at the server once the access token has expired** (or is answered
-  `401`): one refresh, then one logout. A refresh refused with `401` is success; other failures are
-  returned. It waits for a refresh already in flight and uses its result.
+  `401`): one refresh, then one logout. It waits for a refresh already in flight and uses its result.
 - **A login does not discard a refresh by starting**, only by succeeding.
 - **`ListAll`, manifest `Plan`/`Apply` and the device and CIBA polls stop** with `*AuthError` before
   their next request when the session changes.

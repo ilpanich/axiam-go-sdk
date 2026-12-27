@@ -26,6 +26,7 @@ const (
 	logoutPath    = "/api/v1/auth/logout"
 	accessCookie  = "axiam_access"
 	refreshCookie = "axiam_refresh"
+	csrfCookie    = "axiam_csrf"
 )
 
 // ---------------------------------------------------------------------------
@@ -342,6 +343,9 @@ func (c *Client) login(ctx context.Context, signingIn *signIn, email, password s
 		if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
 			return LoginResult{}, deserErr(err)
 		}
+		if err := c.requireWanted(signingIn); err != nil {
+			return LoginResult{}, err
+		}
 		return LoginResult{
 			MFARequired:      true,
 			MFAToken:         Sensitive(wire.ChallengeToken),
@@ -360,6 +364,9 @@ func (c *Client) login(ctx context.Context, signingIn *signIn, email, password s
 		if readErr == nil {
 			var wire mfaSetupRequiredResponseWire
 			if json.Unmarshal(body, &wire) == nil && wire.MfaSetupRequired && wire.SetupToken != "" {
+				if err := c.requireWanted(signingIn); err != nil {
+					return LoginResult{}, err
+				}
 				return LoginResult{
 					MFASetupRequired: true,
 					SetupToken:       Sensitive(wire.SetupToken),

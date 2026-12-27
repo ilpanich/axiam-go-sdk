@@ -171,6 +171,11 @@ var callSiteNotes = map[string]string{
 // I/O, by name of a hand-written function in management_checks.go.
 var prechecks = map[string]string{
 	"saml.parse_sp_metadata": "checkParseSAMLSpMetadata",
+	// §5.2.3 rule 1: an empty tenant scope is neither sent nor silently
+	// dropped.
+	"roles.assign_to_user":            "checkAssignRoleToUser",
+	"roles.assign_to_group":           "checkAssignRoleToGroup",
+	"roles.assign_to_service_account": "checkAssignRoleToServiceAccount",
 }
 
 // precheckTestBodies is the body the generated surface test sends to an
@@ -1850,7 +1855,7 @@ func emitOperation(b *strings.Builder, ns, opName string, op operation, handle s
 	// {tenant_id} from the client. Everywhere else it is total, and giving it an
 	// error return anyway would put an unreachable branch in every one of the
 	// 190 operations — dead code that no test can honestly cover.
-	fallible := len(implicit) > 0
+	fallible := len(implicit) > 0 || prechecks[canonical] != ""
 	var pre strings.Builder
 	route := op.Path
 	fmtArgs := []string{}

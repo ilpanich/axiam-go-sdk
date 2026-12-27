@@ -25,6 +25,30 @@ func checkParseSAMLSpMetadata(body ParseSAMLSpMetadata) error {
 	return nil
 }
 
+// checkTenantScope is §5.2.3 rule 1: an empty tenant_scope is refused by the
+// server, and leaving the field out instead would assign the role for every
+// tenant of the organization. A non-nil empty slice is therefore a local
+// *ValidationError: nothing is sent. Nil means no restriction.
+func checkTenantScope(operation string, scope []uuid.UUID) error {
+	if scope != nil && len(scope) == 0 {
+		return localRefusal(operation, "tenant_scope",
+			"an empty list names no tenant; leave the field nil to assign for every tenant the role reaches (CONTRACT.md §5.2.3)")
+	}
+	return nil
+}
+
+func checkAssignRoleToUser(body AssignRoleToUserRequest) error {
+	return checkTenantScope("roles.assign_to_user", body.TenantScope)
+}
+
+func checkAssignRoleToGroup(body AssignRoleToGroupRequest) error {
+	return checkTenantScope("roles.assign_to_group", body.TenantScope)
+}
+
+func checkAssignRoleToServiceAccount(body AssignRoleToServiceAccountRequest) error {
+	return checkTenantScope("roles.assign_to_service_account", body.TenantScope)
+}
+
 // ParseSAMLSpMetadataFromURL is a parse request for the server to fetch the
 // SP's metadata from metadataURL (https only, through its SSRF guard).
 func ParseSAMLSpMetadataFromURL(metadataURL string) ParseSAMLSpMetadata {

@@ -105,3 +105,23 @@ func TestContract175_AnUnknownRegistrationTokenIsNotFound(t *testing.T) {
 		t.Fatalf("want *NotFoundError, got %T: %v", err, err)
 	}
 }
+
+// §5.2.3 rule 1: an empty tenant scope reaches no tenant. Sending it is refused by the server;
+// leaving it out would assign the role for every tenant. It is refused before any request.
+func TestAnEmptyTenantScopeIsRefusedNotDropped(t *testing.T) {
+	srv, c := managementServer(t)
+	_ = srv
+	ctx := context.Background()
+	empty := []uuid.UUID{}
+	calls := map[string]error{
+		"user":    c.Roles().AssignToUser(ctx, exampleID, AssignRoleToUserRequest{UserID: exampleID, TenantScope: empty}),
+		"group":   c.Roles().AssignToGroup(ctx, exampleID, AssignRoleToGroupRequest{GroupID: exampleID, TenantScope: empty}),
+		"account": c.Roles().AssignToServiceAccount(ctx, exampleID, AssignRoleToServiceAccountRequest{ServiceAccountID: exampleID, TenantScope: empty}),
+	}
+	for name, err := range calls {
+		var refused *ValidationError
+		if !errors.As(err, &refused) || len(refused.Fields) != 1 || refused.Fields[0].Field != "tenant_scope" {
+			t.Errorf("%s: want a local refusal of tenant_scope, got %v", name, err)
+		}
+	}
+}

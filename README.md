@@ -1167,6 +1167,10 @@ extract or verify a token themselves, only consuming the identity
 `Middleware` already injected — and they perform no decision caching: every
 request re-checks.
 
+`RequireAccess` asks about the request's verified user, not about the application's own account
+(`CanAs` with that user's id). **The account your application signs in with therefore needs the
+`authz:check_as` permission** (§11.2 rule 13); without it every check is refused with `403`.
+
 With a permission-token identity (`WithAcceptPermissionTokens`, above), `RequireAuth` admits it;
 `RequireAccess` requires one of its entries to name the resource and action before it asks the
 server (else 403, no check call); `RequireRole` and `RequireScope` always answer 403.

@@ -159,14 +159,17 @@ func (a *RolesAPI) ListUsers(ctx context.Context, roleID uuid.UUID) ([]RoleUserA
 
 // callRolesAssignToUser builds the roles.assign_to_user call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
-func (a *RolesAPI) callRolesAssignToUser(roleID uuid.UUID, body AssignRoleToUserRequest) managementCall {
+func (a *RolesAPI) callRolesAssignToUser(roleID uuid.UUID, body AssignRoleToUserRequest) (managementCall, error) {
+	if err := checkAssignRoleToUser(body); err != nil {
+		return managementCall{}, err
+	}
 	return managementCall{
 		operation:    "roles.assign_to_user",
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/roles/{role_id}/users",
 		path:         fmt.Sprintf("/api/v1/roles/%s/users", roleID.String()),
 		body:         body,
-	}
+	}, nil
 }
 
 // AssignToUser issues POST /api/v1/roles/{role_id}/users.
@@ -174,7 +177,10 @@ func (a *RolesAPI) callRolesAssignToUser(roleID uuid.UUID, body AssignRoleToUser
 // Not retried on failure (§27.4 rule 8): every write on this surface is
 // issued exactly once, including the ones that look idempotent.
 func (a *RolesAPI) AssignToUser(ctx context.Context, roleID uuid.UUID, body AssignRoleToUserRequest) error {
-	call := a.callRolesAssignToUser(roleID, body)
+	call, err := a.callRolesAssignToUser(roleID, body)
+	if err != nil {
+		return err
+	}
 	return sendManagementNoContent(ctx, a.c, call)
 }
 
@@ -222,14 +228,17 @@ func (a *RolesAPI) ListGroups(ctx context.Context, roleID uuid.UUID) ([]RoleGrou
 
 // callRolesAssignToGroup builds the roles.assign_to_group call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
-func (a *RolesAPI) callRolesAssignToGroup(roleID uuid.UUID, body AssignRoleToGroupRequest) managementCall {
+func (a *RolesAPI) callRolesAssignToGroup(roleID uuid.UUID, body AssignRoleToGroupRequest) (managementCall, error) {
+	if err := checkAssignRoleToGroup(body); err != nil {
+		return managementCall{}, err
+	}
 	return managementCall{
 		operation:    "roles.assign_to_group",
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/roles/{role_id}/groups",
 		path:         fmt.Sprintf("/api/v1/roles/%s/groups", roleID.String()),
 		body:         body,
-	}
+	}, nil
 }
 
 // AssignToGroup issues POST /api/v1/roles/{role_id}/groups.
@@ -237,7 +246,10 @@ func (a *RolesAPI) callRolesAssignToGroup(roleID uuid.UUID, body AssignRoleToGro
 // Not retried on failure (§27.4 rule 8): every write on this surface is
 // issued exactly once, including the ones that look idempotent.
 func (a *RolesAPI) AssignToGroup(ctx context.Context, roleID uuid.UUID, body AssignRoleToGroupRequest) error {
-	call := a.callRolesAssignToGroup(roleID, body)
+	call, err := a.callRolesAssignToGroup(roleID, body)
+	if err != nil {
+		return err
+	}
 	return sendManagementNoContent(ctx, a.c, call)
 }
 
@@ -343,14 +355,17 @@ func (a *RolesAPI) ListServiceAccounts(ctx context.Context, roleID uuid.UUID) ([
 
 // callRolesAssignToServiceAccount builds the roles.assign_to_service_account call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
-func (a *RolesAPI) callRolesAssignToServiceAccount(roleID uuid.UUID, body AssignRoleToServiceAccountRequest) managementCall {
+func (a *RolesAPI) callRolesAssignToServiceAccount(roleID uuid.UUID, body AssignRoleToServiceAccountRequest) (managementCall, error) {
+	if err := checkAssignRoleToServiceAccount(body); err != nil {
+		return managementCall{}, err
+	}
 	return managementCall{
 		operation:    "roles.assign_to_service_account",
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/roles/{role_id}/service-accounts",
 		path:         fmt.Sprintf("/api/v1/roles/%s/service-accounts", roleID.String()),
 		body:         body,
-	}
+	}, nil
 }
 
 // AssignToServiceAccount issues POST /api/v1/roles/{role_id}/service-accounts.
@@ -358,7 +373,10 @@ func (a *RolesAPI) callRolesAssignToServiceAccount(roleID uuid.UUID, body Assign
 // Not retried on failure (§27.4 rule 8): every write on this surface is
 // issued exactly once, including the ones that look idempotent.
 func (a *RolesAPI) AssignToServiceAccount(ctx context.Context, roleID uuid.UUID, body AssignRoleToServiceAccountRequest) error {
-	call := a.callRolesAssignToServiceAccount(roleID, body)
+	call, err := a.callRolesAssignToServiceAccount(roleID, body)
+	if err != nil {
+		return err
+	}
 	return sendManagementNoContent(ctx, a.c, call)
 }
 

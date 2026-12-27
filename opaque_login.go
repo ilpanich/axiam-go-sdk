@@ -271,6 +271,9 @@ func (c *Client) LoginOpaque(ctx context.Context, usernameOrEmail, password stri
 		if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
 			return LoginResult{}, deserErr(err)
 		}
+		if err := c.requireWanted(signingIn); err != nil {
+			return LoginResult{}, err
+		}
 		return LoginResult{
 			MFARequired:      true,
 			MFAToken:         Sensitive(wire.ChallengeToken),

@@ -193,6 +193,14 @@ func (c *Client) stillWanted(t *signIn) error {
 	return nil
 }
 
+// requireWanted refuses the challenge or pending setup of a sign-in that was
+// overtaken: nothing may be continued from it (§9 rule 10).
+func (c *Client) requireWanted(t *signIn) error {
+	c.session.credMu.Lock()
+	defer c.session.credMu.Unlock()
+	return c.stillWanted(t)
+}
+
 // newGeneration records a session change; the caller holds credMu.
 func (c *Client) newGeneration() {
 	c.session.credEpoch++

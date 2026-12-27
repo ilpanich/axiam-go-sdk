@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -944,13 +945,22 @@ func (c *Client) send(req *http.Request, o sendOptions) (*http.Response, *sendin
 	jar.outbound = !o.bare && !c.isOAuth2Path(req) && (o.signIn || c.deviceCredential() == "")
 	if !o.bare {
 		c.decorateRequest(req)
+		// §9 rule 10: a sign-in carries nothing of the session before it.
 		if o.signIn {
 			req.Header.Del("Authorization")
+			req.Header.Del("X-CSRF-Token")
 		}
 	}
 	if jar.outbound {
 		jar.first = req.URL.String()
 		jar.cookies = c.httpc.Jar.Cookies(req.URL)
+		if o.signIn {
+			// The federation binding cookie, and cookies that are not the
+			// session's, are still sent.
+			jar.cookies = slices.DeleteFunc(jar.cookies, func(ck *http.Cookie) bool {
+				return ck.Name == accessCookie || ck.Name == refreshCookie || ck.Name == csrfCookie
+			})
+		}
 		for _, ck := range jar.cookies {
 			if ck.Name == accessCookie {
 				s.access = ck.Value
