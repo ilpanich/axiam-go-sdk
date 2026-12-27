@@ -27,6 +27,11 @@ type AuthError struct {
 	// which tells them apart from the §12.4 ones (invalid_issuer and
 	// invalid_audience are spelled the same in both).
 	Reason string
+	// ReasonCode is the `reason_code` member of a refused provider-link call,
+	// when the server sent one: `link_offer_invalid` says that a link offer is
+	// gone (CONTRACT.md §38.2). A 401 without it is about the password or the
+	// step-up token.
+	ReasonCode string
 
 	// setRefusal marks an SsfReceiver SET refusal (§32.7), so
 	// SetFailureReasonOf does not mistake a §12.4 Reason for one.
@@ -106,6 +111,19 @@ type AuthzError struct {
 	Message    string
 	Action     string
 	ResourceID string
+	// ErrorCode is the body's `error` member on the provider-link operations and
+	// a federation sign-in: `step_up_required`, `step_up_unavailable`,
+	// `conflict`, ... Empty where the body is not read (CONTRACT.md §38.2).
+	ErrorCode string
+	// ReasonCode is the body's `reason_code` member, when there is one.
+	ReasonCode string
+	// ServerMessage is the body's `message` member on those operations. Show it
+	// to the person as it is; add no advice of your own.
+	ServerMessage string
+	// LinkOffer is the offer of a federation sign-in refused with 409 because
+	// the address already has an account (contract 1.75); empty when the server
+	// made none. The SDK never acts on it. See GetProviderLinkOffer.
+	LinkOffer Sensitive
 }
 
 func (e *AuthzError) Error() string {
@@ -235,6 +253,25 @@ func newNetworkError(message string, resp *http.Response, cause error) *NetworkE
 		}
 	}
 	return &NetworkError{Message: message, cause: cause}
+}
+
+// linkErrorBody is what a refused provider-link call or federation sign-in
+// says beside its status.
+type linkErrorBody struct {
+	Error      string `json:"error"`
+	Message    string `json:"message"`
+	ReasonCode string `json:"reason_code"`
+	LinkOffer  string `json:"link_offer"`
+}
+
+// parseLinkError best-effort decodes body; a body that is not JSON, or has
+// another shape, yields zero values.
+func parseLinkError(body []byte) linkErrorBody {
+	var parsed linkErrorBody
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return linkErrorBody{}
+	}
+	return parsed
 }
 
 // errorFromHTTPStatus maps an HTTP status code to an AxiamError-family

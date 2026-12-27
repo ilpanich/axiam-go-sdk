@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 
@@ -218,8 +219,13 @@ func (c *Client) adoptCookieSession(t *signIn, apply func()) error {
 	if err := c.stillWanted(t); err != nil {
 		return err
 	}
+	// The federation browser binding is not a session credential: a sign-in in
+	// between a provider sign-in and the acceptance of its link offer must keep
+	// it (contract 1.75, §38.1 rule 10). What this response sets wins.
+	binding := c.federationBinding()
 	c.forgetSession()
 	c.session.adopted = t.started
+	c.restoreFederationBinding(binding)
 	c.store(t.held, t.csrf)
 	c.keepSessionIdentity(uuidOrNil(claims.OrgID), uuidOrNil(claims.TenantID))
 	c.session.guard.Load().Seed(
@@ -365,4 +371,33 @@ func totalTimeout(configured time.Duration) time.Duration {
 		return configured
 	}
 	return defaultConnectRequestTimeout
+}
+
+// The names of the browser-binding cookie of a federation flow: with the Secure
+// prefix, and the plain one of a server without TLS.
+var federationBindingCookies = []string{"__Host-axiam_fed_bind", "axiam_fed_bind"}
+
+// federationBindingMaxAge is the server's own lifetime of that cookie.
+const federationBindingMaxAge = 15 * 60
+
+// federationBinding reads the binding cookies the jar holds for this origin.
+func (c *Client) federationBinding() []*http.Cookie {
+	var held []*http.Cookie
+	for _, ck := range c.httpc.Jar.Cookies(c.baseURL) {
+		if slices.Contains(federationBindingCookies, ck.Name) {
+			held = append(held, ck)
+		}
+	}
+	return held
+}
+
+// restoreFederationBinding puts them back into the emptied jar. The jar keeps
+// no attributes, so they are set again as the server sets them.
+func (c *Client) restoreFederationBinding(held []*http.Cookie) {
+	for _, ck := range held {
+		c.httpc.Jar.SetCookies(c.baseURL, []*http.Cookie{{
+			Name: ck.Name, Value: ck.Value, Path: "/", MaxAge: federationBindingMaxAge,
+			Secure: c.baseURL.Scheme == "https", HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		}})
+	}
 }

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: provider linking, step-up and link offers (CONTRACT §38, contract 1.75)
+
+- `StartProviderLinkStepUp`, `CompleteProviderLinkStepUp` (`ProviderLinkStepUp`),
+  `StartProviderLinkWithProof` (`StartProviderLinkWithProofInput`), `UnlinkProviderWithProof`,
+  `LinkProof` with `LinkProofPassword` and `LinkProofStepUpToken`.
+- `GetProviderLinkOffer` (`ProviderLinkOffer`), `DeclineProviderLinkOffer`,
+  `AcceptProviderLinkOffer`.
+- `MyProviderLinks.StepUp` and `.FirstPassword`, `LinkedProvider.CanStepUp`;
+  `AuthzError.ErrorCode`, `.ReasonCode`, `.ServerMessage`, `.LinkOffer`; `AuthError.ReasonCode`.
+  Code that builds these structs with unkeyed fields must name them.
+- Each new operation is sent once; a `401` starts no refresh.
+
+### Fixed: a sign-in keeps the federation browser binding
+
+- A sign-in replaced the whole cookie jar, the `axiam_fed_bind` binding cookie included, so a link
+  offer could never be accepted after the sign-in it requires. That cookie now survives a sign-in;
+  logout and `Close` still clear it.
+
 ### Fixed: a manifest `Apply` treats a `404` on an unassign as removed
 
 - A 1.75 server answers `404` when a role is unassigned on a scope the subject does not hold it on.

@@ -1147,7 +1147,7 @@ func (c *Client) completeFederationSession(
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return SsoCompleteResult{}, mapErrorResponse(resp)
+		return SsoCompleteResult{}, mapFederationSignInError(resp)
 	}
 
 	var wire ssoLoginSuccessResponseWire

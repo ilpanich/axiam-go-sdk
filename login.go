@@ -673,6 +673,22 @@ func mapErrorResponse(resp *http.Response) error {
 	return err
 }
 
+// mapFederationSignInError is mapErrorResponse for a federation sign-in: a
+// refusal also carries the server's `error`, `reason_code`, `message` and, on a
+// 409 whose address already has an account, the `link_offer` (contract 1.75).
+func mapFederationSignInError(resp *http.Response) error {
+	_, body := readBodyForError(resp.Body)
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	err := mapErrorResponse(resp)
+	var authzErr *AuthzError
+	if errors.As(err, &authzErr) {
+		parsed := parseLinkError(body)
+		authzErr.ErrorCode, authzErr.ReasonCode = parsed.Error, parsed.ReasonCode
+		authzErr.ServerMessage, authzErr.LinkOffer = parsed.Message, Sensitive(parsed.LinkOffer)
+	}
+	return err
+}
+
 // parseRetryAfter reads an RFC 7231 Retry-After header as a duration, zero when
 // absent or unparseable.
 //

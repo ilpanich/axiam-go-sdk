@@ -54,11 +54,53 @@ the §5.2 rule 4 `current_password` on `MfaConfirm` and `WebauthnRegisterFinish`
   application sends the browser and passes the returned `state` and `code` back.
 - **No retry (rule 12).** Each of these calls is sent once, a `GET` included. `AlreadyLinked: true`
   is a success; `Link.ExternalAccount` is what to show the person.
-- **Secrets.** `current_password`, `invitation_token` and `code` are `Sensitive` and never appear in
-  an error or a log line.
+- **Secrets.** `current_password`, `invitation_token`, `code`, `step_up_token`, link offers and a
+  `LinkProof` are `Sensitive` and never appear in an error or a log line.
 - `MfaConfirm(ctx, code, currentPassword...)` and `WebauthnRegisterFinish(ctx, ..., currentPassword...)`
   take the password as an optional trailing argument, omitted from the body when absent.
   `Users().DeleteMFAMethod` and `Users().ResetMFA` take an optional `*Sensitive` (nil sends no body).
+
+**Provider linking, contract 1.75 (§38), additive.** The released operations are unchanged.
+
+- **One proof, chosen by you.** `StartProviderLinkWithProof` and `UnlinkProviderWithProof` take a
+  `LinkProof`: `LinkProofPassword` or `LinkProofStepUpToken`. The SDK never picks one, keeps one or
+  starts a step-up after a `403`.
+- **Step-up.** `ListMyProviderLinks` says how the account confirms a change (`StepUp`, per link
+  `CanStepUp`, and `FirstPassword` when it cannot). An account without a password calls
+  `StartProviderLinkStepUp`, sends the browser to `AuthorizeURL`, and passes `state` and `code` from
+  the return to `CompleteProviderLinkStepUp` on the same `*Client`.
+- **Errors.** A `403` is an `*AuthzError` with `ErrorCode` `step_up_required` or
+  `step_up_unavailable`, `ReasonCode` and `ServerMessage`. Whether an account without a password can
+  set one by "forgot password" depends on its providers. Show the server's message, or use
+  `FirstPassword`; do not add advice of your own.
+- **Link offers.** A federation sign-in (`SsoComplete`, `SsoCompleteOauth2`, `SsoCompleteHandoff`)
+  whose address already has an account is still refused with `409`; `AuthzError.LinkOffer` may now
+  carry an offer. `GetProviderLinkOffer` describes it, `DeclineProviderLinkOffer` deletes it and
+  `AcceptProviderLinkOffer` links it after an ordinary sign-in on the same `*Client`, second factor
+  included. The SDK never signs in, accepts or declines on its own. If your application has its own
+  callback page instead (the SAML and Apple returns), read `axiam_link_offer` beside
+  `error=account_exists`, comparing `state` first.
+
+```go
+_, err := client.SsoComplete(ctx, axiam.SsoCompleteParams{State: state, Code: code})
+var refused *axiam.AuthzError
+if !errors.As(err, &refused) || refused.LinkOffer == "" {
+	return err // no offer: an ordinary refusal
+}
+offer, err := client.GetProviderLinkOffer(ctx, refused.LinkOffer)
+if err != nil {
+	return err
+}
+// Show offer.ProviderName and BOTH offer.ExternalName and offer.ExternalAccount
+// before asking for a password.
+if _, err := client.Login(ctx, offer.Email, password); err != nil { // and VerifyMfa if asked
+	return err
+}
+linked, err := client.AcceptProviderLinkOffer(ctx, refused.LinkOffer, nil)
+```
+
+`signed_in_to_another_account` leaves the offer valid: sign in with the other account on the same
+`*Client`. Do not call `Logout` first; it clears every cookie, the offer's browser binding included.
 
 **Contract 1.73 §6.3 (TLS 1.3 minimum).** This SDK also conforms to §6.3 (§34.17 clauses a, b
 and d): every TLS transport it builds — REST, gRPC, AMQP, JWKS/discovery and §6.1 mTLS — sets

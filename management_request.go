@@ -222,8 +222,13 @@ func managementError(operation string, resp *http.Response, body []byte) error {
 	// §2's SDK-Q02 members: a 403 names the permission that was missing in
 	// `action` and the node it was checked on in `resource_id` (CONTRACT §36.3
 	// rule 1, §36.4), and the SDK surfaces both without parsing `message`.
-	if authzErr, ok := err.(*AuthzError); ok {
-		authzErr.Action, authzErr.ResourceID = parseAuthzFields(body)
+	switch typed := err.(type) {
+	case *AuthzError:
+		typed.Action, typed.ResourceID = parseAuthzFields(body)
+		parsed := parseLinkError(body)
+		typed.ErrorCode, typed.ReasonCode, typed.ServerMessage = parsed.Error, parsed.ReasonCode, parsed.Message
+	case *AuthError:
+		typed.ReasonCode = parseReasonCode(body)
 	}
 	return err
 }
