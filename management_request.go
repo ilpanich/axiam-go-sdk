@@ -200,6 +200,7 @@ func managementError(operation string, resp *http.Response, body []byte) error {
 	case http.StatusNotFound:
 		return &NotFoundError{
 			Operation: operation,
+			Code:      parseErrorCode(body),
 			Message: fmt.Sprintf(
 				"%s: not found (or not visible to this tenant)%s", operation, detail),
 		}

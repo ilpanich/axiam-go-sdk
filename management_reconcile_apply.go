@@ -281,6 +281,12 @@ func restoreRequestFor(bc bindingChange) bindingRequest {
 	return req
 }
 
+// unassignFoundNothing reports AXIAM's own 404 to an unassign.
+func unassignFoundNothing(err error) bool {
+	var notFound *NotFoundError
+	return errors.As(err, &notFound) && notFound.Code == "not_found"
+}
+
 // runBinding carries out one role-assignment step for any subject kind.
 func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingChange, res *resolved) error {
 	roles := a.c.Roles()
@@ -313,14 +319,14 @@ func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingC
 
 	removed := false
 	if bc.previous != nil {
-		// A 404 says the subject no longer holds what the plan wanted gone
-		// (contract 1.75, S2-R6), so it counts as done. Its body carries only
-		// "not_found" and a message, so an unknown role or subject is not told
-		// apart from an assignment already removed; either way nothing is left
-		// to remove.
+		// AXIAM's own 404 says the subject no longer holds what the plan wanted
+		// gone (contract 1.75, S2-R6), so it counts as done. A 404 without its
+		// "not_found" body — a proxy's or an ingress's — removed nothing. AXIAM's
+		// body does not tell an unknown role or subject from an assignment
+		// already removed; either way nothing is left to remove.
 		err := unassign(bc.previous.scopeID())
 		removed = err == nil
-		if err != nil && !errors.Is(err, ErrNotFound) {
+		if err != nil && !unassignFoundNothing(err) {
 			if bc.remove {
 				return fmt.Errorf("the assignment of role %q %s remains: %w", bc.roleKey, bc.where, err)
 			}
@@ -344,7 +350,9 @@ func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingC
 		return err
 	}
 	if !removed {
-		return err // this run removed nothing, so there is nothing to restore.
+		// This run removed nothing, so there is nothing to restore; but the
+		// subject now holds neither binding.
+		return fmt.Errorf("%w (the previous assignment was already gone; the subject holds no such binding)", err)
 	}
 	return &rebindFailure{assignErr: err, restoreErr: assign(restoreRequestFor(bc))}
 }

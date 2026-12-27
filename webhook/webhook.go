@@ -52,7 +52,8 @@ const (
 type Event struct {
 	// Type is the event type. After v2 it is the signed X-Axiam-Event value;
 	// after v1 it is the string member "event" of the (signed) JSON body, or
-	// "" when the body has none.
+	// "" when the body has none, as AXIAM's user events do. Do not use the
+	// unsigned X-Axiam-Event header in its place.
 	Type string
 	// Timestamp is the verified t= value from the signature header (unix
 	// seconds). X-Axiam-Timestamp carries the same value redundantly
@@ -64,9 +65,9 @@ type Event struct {
 	Body []byte
 	// DeliveryID is the signed X-Axiam-Delivery value, set after v2 only; ""
 	// after v1. It stays the same over retries, so (webhook, DeliveryID) is the
-	// deduplication key: keep it at least 24 hours and as long as the webhook
-	// retries, and mark it done after the work succeeded. After v1 there is no
-	// safe key.
+	// deduplication key: claim it atomically with a short lease, extend it to at
+	// least 24 hours (and as long as the webhook retries) after the work
+	// succeeded, and release it on failure. After v1 there is no safe key.
 	DeliveryID string
 	// SignatureVersion says which signature was checked.
 	SignatureVersion SignatureVersion

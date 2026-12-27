@@ -894,28 +894,41 @@ if err != nil {
 }
 
 // Deduplicate on (this webhook, event.DeliveryID), from a v2 result only.
+// Claim the key atomically (set-if-absent) with a short lease, so that two
+// copies of one delivery cannot both do the work.
 key := ""
 if event.SignatureVersion == webhook.SignatureV2 {
 	key = "orders-webhook:" + event.DeliveryID
-	if seen.Contains(key) {
-		w.WriteHeader(http.StatusOK)
+	if !seen.Claim(key, time.Minute) {
+		http.Error(w, "already in progress or done", http.StatusConflict)
 		return
 	}
 }
 if err := handle(event); err != nil {
+	if key != "" {
+		seen.Release(key) // the retry must be able to claim it
+	}
 	http.Error(w, "try again", http.StatusInternalServerError)
 	return
 }
 if key != "" {
-	seen.Add(key, 24*time.Hour) // only after the work succeeded
+	seen.Extend(key, 24*time.Hour) // only after the work succeeded
 }
 w.WriteHeader(http.StatusOK)
 ```
 
-**Deduplication.** The SDK ships no store. The key is the webhook plus `Event.DeliveryID`, only from
-a result verified with `v2`; keep it at least as long as the webhook retries and never less than
-24 hours; mark it done after the work succeeded. Never key on the signature, `t` or the body. With a
-`v1` result there is no safe key. Give each webhook its own secret.
+**Deduplication.** The SDK ships no store; `seen` above is yours (for example Redis `SET NX PX`).
+The key is the webhook plus `Event.DeliveryID`, only from a result verified with `v2`. Claim it
+atomically with a short lease, do the work, then extend the key to at least 24 hours and at least as
+long as the webhook retries; release it on failure. Checking first and marking afterwards lets two
+concurrent copies both do the work. A copy refused while the first is running is answered with a
+non-2xx status, so that the sender retries it if the first fails. Never key on the signature, `t` or
+the body. With a `v1` result there is no safe key. Give each webhook its own secret.
+
+**Event type after `v1`.** `Event.Type` is then the string member `event` of the signed body, and
+AXIAM's user events have no such member, so expect `""`. Do not read the `X-Axiam-Event` header in
+its place: `v1` does not sign it, and somebody who captured a delivery could change it (for example
+`user.created` to `user.deleted`). Upgrade the server to 1.75 first; then `v2` signs the type.
 
 `webhook.Verify` defaults to a ±300-second freshness window (override with
 `webhook.WithTolerance`) and returns a `*webhook.VerifyError` (matchable via

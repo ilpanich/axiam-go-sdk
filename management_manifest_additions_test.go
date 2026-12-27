@@ -62,6 +62,9 @@ type faketenant struct {
 	// unassignStatus, when not 0, answers every binding DELETE with it. With
 	// 404 the row is gone too: somebody else removed it since the plan.
 	unassignStatus int
+	// unassignRaw, when set, is the body of that answer instead of AXIAM's JSON
+	// (a proxy's or ingress's own 404 page).
+	unassignRaw *string
 	// oneRolePerSubject answers like a server before contract 1.75, which
 	// held one assignment of a role per subject.
 	oneRolePerSubject bool
@@ -316,7 +319,7 @@ func (f *faketenant) server(t *testing.T) (*httptest.Server, *Client) {
 			} else {
 				f.unassigns = append(f.unassigns, r.URL.Query().Get("resource_id"))
 			}
-			fakeWriteJSON(w, f.unassignStatus, map[string]any{"error": "not_found"})
+			f.writeUnassignFailure(w)
 			return
 		}
 		if f.failNextUnassign {
@@ -380,7 +383,7 @@ func (f *faketenant) server(t *testing.T) (*httptest.Server, *Client) {
 			} else {
 				f.unassigns = append(f.unassigns, r.URL.Query().Get("resource_id"))
 			}
-			fakeWriteJSON(w, f.unassignStatus, map[string]any{"error": "not_found"})
+			f.writeUnassignFailure(w)
 			return
 		}
 		if f.failNextUnassign {
@@ -444,7 +447,7 @@ func (f *faketenant) server(t *testing.T) (*httptest.Server, *Client) {
 			} else {
 				f.unassigns = append(f.unassigns, r.URL.Query().Get("resource_id"))
 			}
-			fakeWriteJSON(w, f.unassignStatus, map[string]any{"error": "not_found"})
+			f.writeUnassignFailure(w)
 			return
 		}
 		if f.failNextUnassign {
@@ -1398,4 +1401,14 @@ func TestManifestAdditions_TwoEntriesForOneResourceAreRefusedWithZeroWireCalls(t
 	if err := validateManifest(m); err != nil {
 		t.Fatalf("distinct identities: %v", err)
 	}
+}
+
+// writeUnassignFailure answers a failed unassign: AXIAM's JSON, or unassignRaw.
+func (f *faketenant) writeUnassignFailure(w http.ResponseWriter) {
+	if f.unassignRaw != nil {
+		w.WriteHeader(f.unassignStatus)
+		_, _ = w.Write([]byte(*f.unassignRaw))
+		return
+	}
+	fakeWriteJSON(w, f.unassignStatus, map[string]any{"error": "not_found"})
 }

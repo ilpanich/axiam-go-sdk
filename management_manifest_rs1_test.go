@@ -405,3 +405,52 @@ func TestS2R6_ADirectUnassignStillReportsNotFound(t *testing.T) {
 		}
 	})
 }
+
+// Review F1: only AXIAM's own 404 (a JSON body whose "error" is "not_found")
+// says the assignment is gone. A proxy's or ingress's 404 removed nothing.
+func TestF1_AForeign404DoesNotCountAsRemoved(t *testing.T) {
+	bodies := map[string]string{
+		"html":           "<html>default backend - 404</html>",
+		"empty":          "",
+		"other json":     `{"error":"no_route"}`,
+		"json array":     `["not_found"]`,
+		"numeric member": `{"error":404}`,
+	}
+	for name, body := range bodies {
+		t.Run(name, func(t *testing.T) {
+			forEachSubjectKind(t, func(t *testing.T, kind string) {
+				remove := newRS1(t, kind)
+				remove.hold(&remove.b, &remove.a)
+				remove.f.unassignStatus, remove.f.unassignRaw = 404, &body
+				report := remove.apply(t, remove.manifest(ScopedRole("editor", "b")))
+				if report.IsComplete() {
+					t.Fatalf("remove: reported complete: %+v", report.Steps)
+				}
+
+				update := newRS1(t, kind)
+				update.hold(&update.a)
+				update.f.unassignStatus, update.f.unassignRaw = 404, &body
+				report = update.apply(t, update.manifest(NonInheritedRole("editor", "a")))
+				if report.IsComplete() || !slices.Equal(update.methods(), []string{"DELETE"}) {
+					t.Fatalf("update: %v %+v", update.f.writes, report.Steps)
+				}
+			})
+		})
+	}
+}
+
+// Review F7: after a 404 the run removed nothing, so a failed assign leaves the
+// subject with neither binding, and the failure says so.
+func TestF7_AFailedAssignAfterA404SaysNeitherBindingIsHeld(t *testing.T) {
+	forEachSubjectKind(t, func(t *testing.T, kind string) {
+		s := newRS1(t, kind)
+		s.hold(&s.a)
+		s.f.unassignStatus = 404
+		s.f.failNextUserAssign, s.f.failNextGroupAssign, s.f.failNextAccountAssign = true, true, true
+		report := s.apply(t, s.manifest(NonInheritedRole("editor", "a")))
+		failure, failed := report.Failure()
+		if !failed || !strings.Contains(failure.Message, "the previous assignment was already gone; the subject holds no such binding") {
+			t.Fatalf("message = %q", failure.Message)
+		}
+	})
+}

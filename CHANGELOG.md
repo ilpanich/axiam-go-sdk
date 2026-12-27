@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Manifest().Apply` counts that as removed, for a `Remove` and for the first half of an `Update`,
   and goes on; other errors are reported as before. A direct `Roles().UnassignFrom*` call still
   returns `*NotFoundError`.
+- Only AXIAM's own `404` counts: the body must be a JSON object whose `error` is `not_found`. A
+  proxy's or ingress's `404` (HTML or empty) fails the step, as before the change.
+  `NotFoundError.Code` carries the body's `error` member (additive; code that builds the struct with
+  unkeyed fields must name them).
+- When an `Update` finds the old assignment already gone and the new assignment then fails, the
+  failure says that the subject holds no such binding.
 
 ### Security: webhook signature v2 (CONTRACT §13, contract 1.75)
 
@@ -24,9 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only `v2` is accepted.
 - **Behaviour changes:** `t` must be digits only, and a stale delivery is now reported as stale
   before its signature is checked. Code that builds `Event` with unkeyed fields must name them.
-- Deduplicate on webhook plus `DeliveryID` from a `v2` result only, keep it at least 24 hours, mark
-  it done after the work succeeded.
+- Deduplicate on webhook plus `DeliveryID` from a `v2` result only.
 - Upgrade order: the server, then the SDK, pass the two headers, then switch `WithRequireV2` on.
+- After a `v1` result the event type is the body's `event` member, and AXIAM's user events have
+  none, so `Event.Type` is `""`. Do not read the unsigned `X-Axiam-Event` header in its place;
+  upgrade the server first.
+- Deduplication advice: claim the key atomically with a short lease, extend it to 24 hours after
+  success, release it on failure.
 
 ### Fixed: `Revoke` for a public client
 
