@@ -1274,7 +1274,7 @@ func TestRow17LogoutOfAnExpiredSession(t *testing.T) {
 		s.assertHoldsNothing(c)
 	})
 	t.Run("only a 204 is success", func(t *testing.T) {
-		for _, code := range []int{200, 202} {
+		for _, code := range []int{200, 202, 302, 307} {
 			s := newMatrixServer(t)
 			c := s.signedIn()
 			s.on(logoutPath, status(code))

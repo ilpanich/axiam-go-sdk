@@ -83,6 +83,12 @@ type AuthzDecision struct {
 // AuthzTransport is the seam between the requester and a broker: it declares
 // the private reply queue and publishes requests. The amqp091 implementation
 // is NewAuthzRequester; tests supply a fake.
+//
+// A transport of your own that uses a NAMED reply queue (not one the broker
+// names, "amq.gen-…", nor direct reply-to) needs the server operator to list
+// that queue in AXIAM__AMQP__AUTHZ_REPLY_QUEUES. Otherwise the answers go to the
+// shared queue and every check times out (CONTRACT §8 "Requester obligations"
+// rule 5).
 type AuthzTransport interface {
 	// DeclareReplyQueue declares an EXCLUSIVE, auto-delete, broker-named queue
 	// only this requester consumes (an `amq.gen-…` queue) and starts consuming

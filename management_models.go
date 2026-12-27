@@ -5029,7 +5029,10 @@ type TokenExchangeTrustRequest struct {
 	// most 64 entries, none blank, each a client of this tenant. **Omitted on
 	// an update, the stored list is kept**, unlike the other members; send
 	// `[]` to clear it.
-	AllowedClientIDs []string `json:"allowed_client_ids,omitempty"`
+	//
+	// A nil slice is absent from the request; a non-nil empty one ([]T{}) is
+	// sent as [] (§27.4 rule 5).
+	AllowedClientIDs []string `json:"allowed_client_ids,omitzero"`
 	// Enabled Off unless explicitly enabled. Configuring a provider for *login* is
 	// not agreement to accept its tokens as API credentials.
 	Enabled *bool `json:"enabled,omitempty"`
@@ -5819,6 +5822,10 @@ func (v UpdateWebhookRequest) toWire() updateWebhookRequestWire {
 }
 
 // UserAttributeMap Which directory attribute feeds each AXIAM user field.
+//
+// ExternalID binds an account to its directory entry, so the attribute it
+// names must be one users cannot write on their own entry (CONTRACT §30.3
+// rule 11).
 type UserAttributeMap struct {
 	// DisplayName The attribute holding the human-readable name.
 	DisplayName string `json:"display_name"`
@@ -5950,7 +5957,10 @@ type WebauthnAttestationPolicy struct {
 	// is safe — a client that sends `[]` when it meant `null` gets a
 	// locked-down tenant, which is visible immediately, rather than an open
 	// one, which is not.
-	AllowedAaguids []uuid.UUID `json:"allowed_aaguids,omitempty"`
+	//
+	// A nil slice is absent from the request; a non-nil empty one ([]T{}) is
+	// sent as [] (§27.4 rule 5).
+	AllowedAaguids []uuid.UUID `json:"allowed_aaguids,omitzero"`
 	// BlockRevokedStatus Deny registration if the MDS entry has ever reported `REVOKED` or any
 	// `*_COMPROMISE` status (sticky — D8 step 7).
 	BlockRevokedStatus bool `json:"block_revoked_status"`

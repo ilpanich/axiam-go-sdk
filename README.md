@@ -20,7 +20,7 @@ Official Go client SDK for [AXIAM](https://github.com/ilpanich/axiam) — Access
 
 ## Contract conformance
 
-This SDK conforms to **contract 1.75**, which adds to 1.74 the rules described in the changelog: only a `204` is a
+This SDK conforms to **contract 1.75** (§34.19), which adds to 1.74 the rules described in the changelog: only a `204` is a
 successful logout, the webhook header rules, `client_ip` on a token exchange, `client.OAuth2Clients().RevokeRegistrationToken`
 and managed provider links. It conforms to **contract 1.74** (1.62's surface, released as 1.1.0, plus the 1.63 clarifications — no session cookie or `X-CSRF-Token` on `/oauth2/*`, and the manifest's refusal of an unknown open-enum value — the 1.64 rule that `DeviceLogin` waits out a `429 rate_limit_exceeded` on a poll, and the 1.65 additions: native sign-in with a provider ID token, §37, and the `idp_hint` input of `OidcBegin` and `OidcPar`, §12.1 and §26.2 rule 8, and the 1.66 rule that a federated sign-in completes through the cookie jar that started it, §12.1 rule 12b, confirmed by test with no API change; the 1.68 rules — §10.1 rules 10–12, §11.2 rule 11 and the §8 signed authorization responses — and the 1.69 rules of §34.13: the logout token is verified by its `kid`, §12.7.3 rule 1, and the AMQP authorization requester offers no unsigned-response opt-out and logs the §8 consumer obligation 4 discard event): CONTRACT.md §1–§13 and §12.7, §14, §15, §17, §19,
 §20, §21, §22, §23, §24, §25, §26, §27, §28, §28.12, §29, §30, §31, §32, §33, §36 and §37, with §32.7
@@ -769,7 +769,9 @@ if err == nil && d.Allowed { /* allowed */ }
 
 - **Private reply queue.** The requester declares an exclusive, auto-delete, broker-named
   (`amq.gen-…`) queue only it consumes and names it in `reply_to` (`req.ReplyTo()`); it never reads
-  the shared `axiam.authz.response`. A queue name starting `axiam.` is refused.
+  the shared `axiam.authz.response`. A queue name starting `axiam.` is refused. A transport of your
+  own that uses a **named** reply queue needs the server operator to list it in
+  `AXIAM__AMQP__AUTHZ_REPLY_QUEUES`, or every check times out.
 - **Fresh ids.** Each request carries a new random `correlation_id` and `nonce`, tracked in an
   outstanding-request map; an accepted answer retires its entry.
 - **Verification.** A response must have a boolean `allowed` and `tenant_id`, `nonce`,
@@ -2401,7 +2403,8 @@ something specific.** `Tenant.Kind` is `nil` on a row written before organizatio
 scope existed — read it as `standard`. `MtlsTrustAnchorResponse.TrustedAnchors`
 is `nil` when nothing was reloaded, which is *not* zero: "the listener trusts no
 CAs" and "there was no listener to ask" are different states, and only one is a
-problem. `Certificate.BoundServiceAccountID` is resolved by
+problem. `RestartRequired` can be `true` beside a number (another listener could
+not be reloaded), so do not derive one from the other; `Message` explains. `Certificate.BoundServiceAccountID` is resolved by
 `Certificates().List` and `nil` on `Get`; the SDK does not issue a second
 request to fill it in.
 
@@ -2419,6 +2422,12 @@ rather than a runtime check: a slug does not compile.
 
 Four namespaces of contract 1.54 – 1.57, generated like the rest, with the
 contract's call-site warnings in each method's doc comment. Three things they add:
+
+**The attribute that identifies a directory account must be one users cannot
+write** (§30.3 rule 11). `UserAttributeMap.ExternalID` binds an account to its
+directory entry, so keep the default the directory assigns (`entryUUID`,
+`objectGUID`) unless you know that users cannot edit the attribute you name on
+their own entry.
 
 **Write-only secrets, and the URL they are bound to.** `SetDirectoryConfig.BindSecret`,
 `SCIMTargetInput.Credential` and `SsfStreamInput.AuthorizationHeader` are
@@ -2606,9 +2615,11 @@ shape, err := axiam.NewManifest().
   **run `Plan` first**. A role the subject's list does not name is left alone,
   and a subject with no roles loses nothing. Moving a role assigns the new scope
   **before** removing the old one; a refused assign changes nothing, and a
-  failed removal stops with the old assignment still there (run `Apply` again). A
-  `404` on an unassign means the assignment is already gone: `Apply` counts it as
-  removed (a direct `UnassignFrom*` call still returns `*NotFoundError`).
+  failed removal stops with the old assignment still there (run `Apply` again).
+  AXIAM's own `404` on an unassign (`error` is `not_found`) means the assignment
+  is already gone: `Apply` counts it as removed. Any other `404`, a gateway's for
+  example, fails the step (a direct `UnassignFrom*` call still returns
+  `*NotFoundError`).
   A new assignment carries the `tenant_scope` the subject's other assignments of
   that role share; if they differ, `Plan` returns a `*ValidationError` naming
   the subject and role. One for a subject that does not hold the role at all

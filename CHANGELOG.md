@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: an empty list that means something is sent (§27.4 rule 5)
+
+- `TokenExchangeTrustRequest.AllowedClientIDs: []string{}` was left out of the request, so the server
+  kept the stored restriction. It is now sent as `[]`, which lifts it.
+- `WebauthnAttestationPolicy.AllowedAaguids: []uuid.UUID{}` was left out, which the server reads as
+  "every authenticator". It is now sent as `[]`, which admits none.
+- **Upgrade note:** code that passed an empty, non-nil slice for one of these two now changes what
+  the server stores. Pass `nil` to leave the member out.
+
 ### Added: the rest of contract 1.75
 
 - `TokenExchangeParams.ClientIP`: the end user's address as your backend saw it, sent as
