@@ -107,6 +107,9 @@ func (c *Client) TokenExchange(ctx context.Context, params TokenExchangeParams) 
 	if params.Resource != "" {
 		form.Set("resource", params.Resource)
 	}
+	if params.ClientIP != "" {
+		form.Set("axiam_client_ip", params.ClientIP)
+	}
 	form.Set("client_id", c.session.oidc.clientID)
 	form.Set("client_secret", secret)
 

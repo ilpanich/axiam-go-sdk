@@ -937,7 +937,7 @@ func waitForGoroutines() {
 }
 
 // A code exchange that asked for openid and is answered without an id_token is
-// refused, and nothing of the answer is returned (contract 1.75 draft).
+// refused, and nothing of the answer is returned (contract 1.75).
 func TestOidcExchange_WithoutAnIDTokenIsRefused(t *testing.T) {
 	srv := newOidcTestServer(t)
 	srv.TokenHandler = func(w http.ResponseWriter, _ *http.Request) {

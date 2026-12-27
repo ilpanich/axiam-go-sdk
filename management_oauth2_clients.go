@@ -189,3 +189,23 @@ func (a *OAuth2ClientsAPI) ListRegistrationTokens(ctx context.Context) ([]Regist
 	call := a.callOAuth2ClientsListRegistrationTokens()
 	return sendManagement[[]RegistrationTokenResponse](ctx, a.c, call)
 }
+
+// callOAuth2ClientsRevokeRegistrationToken builds the oauth2_clients.revoke_registration_token call. Shared by the operation and its
+// auto-paging form, so the path, query and body are decided in one place.
+func (a *OAuth2ClientsAPI) callOAuth2ClientsRevokeRegistrationToken(tokenID uuid.UUID) managementCall {
+	return managementCall{
+		operation:    "oauth2_clients.revoke_registration_token",
+		method:       http.MethodDelete,
+		pathTemplate: "/api/v1/oauth2-clients/registration-tokens/{token_id}",
+		path:         fmt.Sprintf("/api/v1/oauth2-clients/registration-tokens/%s", tokenID.String()),
+	}
+}
+
+// RevokeRegistrationToken issues DELETE /api/v1/oauth2-clients/registration-tokens/{token_id}.
+//
+// Not retried on failure (§27.4 rule 8): every write on this surface is
+// issued exactly once, including the ones that look idempotent.
+func (a *OAuth2ClientsAPI) RevokeRegistrationToken(ctx context.Context, tokenID uuid.UUID) error {
+	call := a.callOAuth2ClientsRevokeRegistrationToken(tokenID)
+	return sendManagementNoContent(ctx, a.c, call)
+}

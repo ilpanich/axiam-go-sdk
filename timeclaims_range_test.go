@@ -1,6 +1,6 @@
 package axiam
 
-// Contract 1.75 draft, group D: a time claim is a finite JSON number from 0 to 253402300799 on
+// Contract 1.75, group D: a time claim is a finite JSON number from 0 to 253402300799 on
 // every path that verifies a signed token (§10.1 "Time claims"), and an ID or logout token
 // names its subject with a non-empty string (§12.4 rule 8, §12.7.3 rule 5).
 

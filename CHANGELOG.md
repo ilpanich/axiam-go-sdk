@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: the rest of contract 1.75
+
+- `TokenExchangeParams.ClientIP`: the end user's address as your backend saw it, sent as
+  `axiam_client_ip` (§15.2 rule 11). It is a statement, not evidence.
+- `client.OAuth2Clients().RevokeRegistrationToken` ends an initial access token that was not used
+  (`*ConflictError` for a used one), and `RegistrationTokenResponse.RevokedAt`.
+- `AccountLockReport.PreviousStatus`. After an unlock, do not assume the account is `Active`.
+- `ManagesAccounts` on federation configurations and `AllowedClientIDs` and `SingleUse` in the token
+  exchange block; a server up to 1.7.1 does not send them and they read as `false`, `[]`, `false`.
+- Vendored `CONTRACT.md`, `openapi.json` and `management-registry.json` are the final 1.75
+  (207 operations).
+
 ### Added: `MyProviderLinks.Managed` (CONTRACT §38 rule 19, contract 1.75)
 
 - `true` when a provider manages the account's links; `false` when the server does not send it.
