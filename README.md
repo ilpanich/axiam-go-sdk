@@ -20,7 +20,9 @@ Official Go client SDK for [AXIAM](https://github.com/ilpanich/axiam) — Access
 
 ## Contract conformance
 
-This SDK conforms to **contract 1.74** (1.62's surface, released as 1.1.0, plus the 1.63 clarifications — no session cookie or `X-CSRF-Token` on `/oauth2/*`, and the manifest's refusal of an unknown open-enum value — the 1.64 rule that `DeviceLogin` waits out a `429 rate_limit_exceeded` on a poll, and the 1.65 additions: native sign-in with a provider ID token, §37, and the `idp_hint` input of `OidcBegin` and `OidcPar`, §12.1 and §26.2 rule 8, and the 1.66 rule that a federated sign-in completes through the cookie jar that started it, §12.1 rule 12b, confirmed by test with no API change; the 1.68 rules — §10.1 rules 10–12, §11.2 rule 11 and the §8 signed authorization responses — and the 1.69 rules of §34.13: the logout token is verified by its `kid`, §12.7.3 rule 1, and the AMQP authorization requester offers no unsigned-response opt-out and logs the §8 consumer obligation 4 discard event): CONTRACT.md §1–§13 and §12.7, §14, §15, §17, §19,
+This SDK conforms to **contract 1.75** (§34.19), which adds to 1.74 the rules described in the changelog: only a `204` is a
+successful logout, the webhook header rules, `client_ip` on a token exchange, `client.OAuth2Clients().RevokeRegistrationToken`
+and managed provider links. It conforms to **contract 1.74** (1.62's surface, released as 1.1.0, plus the 1.63 clarifications — no session cookie or `X-CSRF-Token` on `/oauth2/*`, and the manifest's refusal of an unknown open-enum value — the 1.64 rule that `DeviceLogin` waits out a `429 rate_limit_exceeded` on a poll, and the 1.65 additions: native sign-in with a provider ID token, §37, and the `idp_hint` input of `OidcBegin` and `OidcPar`, §12.1 and §26.2 rule 8, and the 1.66 rule that a federated sign-in completes through the cookie jar that started it, §12.1 rule 12b, confirmed by test with no API change; the 1.68 rules — §10.1 rules 10–12, §11.2 rule 11 and the §8 signed authorization responses — and the 1.69 rules of §34.13: the logout token is verified by its `kid`, §12.7.3 rule 1, and the AMQP authorization requester offers no unsigned-response opt-out and logs the §8 consumer obligation 4 discard event): CONTRACT.md §1–§13 and §12.7, §14, §15, §17, §19,
 §20, §21, §22, §23, §24, §25, §26, §27, §28, §28.12, §29, §30, §31, §32, §33, §36 and §37, with §32.7
 and §33.2 signed (including §6.1 mTLS), and the §34.2 clarifications with the §34.4 rows
 contract 1.60 assigns it. §35 (certificate revocation lists) is informative and has no SDK
@@ -54,11 +56,63 @@ the §5.2 rule 4 `current_password` on `MfaConfirm` and `WebauthnRegisterFinish`
   application sends the browser and passes the returned `state` and `code` back.
 - **No retry (rule 12).** Each of these calls is sent once, a `GET` included. `AlreadyLinked: true`
   is a success; `Link.ExternalAccount` is what to show the person.
-- **Secrets.** `current_password`, `invitation_token` and `code` are `Sensitive` and never appear in
-  an error or a log line.
+- **Secrets.** `current_password`, `invitation_token`, `code`, `step_up_token`, link offers and a
+  `LinkProof` are `Sensitive` and never appear in an error or a log line.
 - `MfaConfirm(ctx, code, currentPassword...)` and `WebauthnRegisterFinish(ctx, ..., currentPassword...)`
   take the password as an optional trailing argument, omitted from the body when absent.
   `Users().DeleteMFAMethod` and `Users().ResetMFA` take an optional `*Sensitive` (nil sends no body).
+
+**Provider linking, contract 1.75 (§38), additive.** The released operations are unchanged.
+
+- **One proof, chosen by you.** `StartProviderLinkWithProof` and `UnlinkProviderWithProof` take a
+  `LinkProof`: `LinkProofPassword` or `LinkProofStepUpToken`. The SDK never picks one, keeps one or
+  starts a step-up after a `403`.
+- **Step-up.** `ListMyProviderLinks` says how the account confirms a change (`StepUp`, per link
+  `CanStepUp`, and `FirstPassword` when it cannot). An account without a password calls
+  `StartProviderLinkStepUp`, sends the browser to `AuthorizeURL`, and passes `state` and `code` from
+  the return to `CompleteProviderLinkStepUp` on the same `*Client`.
+- **Errors.** A `403` is an `*AuthzError` with `ErrorCode` `step_up_required` or
+  `step_up_unavailable`, `ReasonCode` and `ServerMessage`. Whether an account without a password can
+  set one by "forgot password" depends on its providers. Show the server's message, or use
+  `FirstPassword`; do not add advice of your own. What a person can do next depends on the
+  `ReasonCode`: `sign_in_too_old`, sign out at the provider and try again; `sign_in_time_missing`
+  or `provider_cannot_prove_sign_in`, another linked provider or a password (set with an
+  administrator's help); `managed_by_provider`, only an administrator.
+- **Managed accounts.** `ListMyProviderLinks` answers `Managed: true` when a provider manages the
+  account: it changes none of its links itself, and the server says so with `403`
+  `managed_by_provider`. Show the server's message and offer no other way. The SDK refuses nothing
+  locally: an administrator's invitation still works.
+- A step-up return may carry `error` instead of `code` (`another_identity`,
+  `sign_in_time_missing`, `sign_in_too_old`, `provider_error` or the provider's own). It is an open
+  set. A refused `CompleteProviderLinkStepUp` uses up its `state`.
+- **Link offers.** A federation sign-in (`SsoComplete`, `SsoCompleteOauth2`, `SsoCompleteHandoff`)
+  whose address already has an account is still refused with `409`; `AuthzError.LinkOffer` may now
+  carry an offer. `GetProviderLinkOffer` describes it, `DeclineProviderLinkOffer` deletes it and
+  `AcceptProviderLinkOffer` links it after an ordinary sign-in on the same `*Client`, second factor
+  included. The SDK never signs in, accepts or declines on its own. If your application has its own
+  callback page instead (the SAML and Apple returns), read `axiam_link_offer` beside
+  `error=account_exists`, comparing `state` first.
+
+```go
+_, err := client.SsoComplete(ctx, axiam.SsoCompleteParams{State: state, Code: code})
+var refused *axiam.AuthzError
+if !errors.As(err, &refused) || refused.LinkOffer == "" {
+	return err // no offer: an ordinary refusal
+}
+offer, err := client.GetProviderLinkOffer(ctx, refused.LinkOffer)
+if err != nil {
+	return err
+}
+// Show offer.ProviderName and BOTH offer.ExternalName and offer.ExternalAccount
+// before asking for a password.
+if _, err := client.Login(ctx, offer.Email, password); err != nil { // and VerifyMfa if asked
+	return err
+}
+linked, err := client.AcceptProviderLinkOffer(ctx, refused.LinkOffer, nil)
+```
+
+`signed_in_to_another_account` leaves the offer valid: sign in with the other account on the same
+`*Client`. Do not call `Logout` first; it clears every cookie, the offer's browser binding included.
 
 **Contract 1.73 §6.3 (TLS 1.3 minimum).** This SDK also conforms to §6.3 (§34.17 clauses a, b
 and d): every TLS transport it builds — REST, gRPC, AMQP, JWKS/discovery and §6.1 mTLS — sets
@@ -83,14 +137,15 @@ reports it per transport, and the negotiated group is readable on every transpor
 [Post-quantum key exchange](#post-quantum-key-exchange-62-contract-170). This is a statement
 about §6.2 alone; the conformance level above is unchanged by it.
 
-§27 is the management API — 206 administrative operations across 29 namespaces,
+§27 is the management API — 207 administrative operations across 29 namespaces,
 generated from the vendored [`management-registry.json`](./management-registry.json)
 and re-checked against it in CI. See [Management API (§27)](#management-api-27).
 
 §36 (network segments, reply profiles and the RADIUS decision) is a §27 namespace, stated by name
 as CONTRACT.md's Conformance Statement gives it; §36.11's decision route is not SDK surface.
-Manifest pruning: not offered in any namespace (§27.10) — this SDK's manifest deletes nothing, so
-`network` has none either.
+Manifest pruning: not offered in any namespace (§27.10) — this SDK's manifest deletes no object,
+so `network` has none either. The one thing `apply` removes is a role **assignment** a manifest does
+not list for a subject and role it does name (§27.6.1); run `Plan` first.
 
 **Contract 1.53 – 1.58 — what this SDK ships:**
 
@@ -131,7 +186,7 @@ the release's other changes. What changed here:
 
 | Item | Here |
 |---|---|
-| (l) the `network` namespace | `client.Network()`: `ListSegments`/`ListSegmentsAll`, `CreateSegment`, `GetSegment`, `ReplaceSegment`, `DeleteSegment`, `ListProfiles`/`ListProfilesAll`, `CreateProfile`, `GetProfile`, `ReplaceProfile`, `DeleteProfile`, `GetPolicy`, `ReplacePolicy`: twelve operations, 206 across 29 namespaces in all. Every write is conditional on the version you read and is never retried; `DeleteSegment` and `DeleteProfile` take it as an `int64`. A `409` is a `*ConflictError` whose `ReasonCode` says which (`stale_version`, `strands_profile`, `duplicate_vlan`, ...; the vocabulary is open, an unknown value is surfaced verbatim). A `403` is an `*AuthzError` carrying `Action` and `ResourceID`. `POST /api/v1/network/decide` is FreeRADIUS's route and is not in this SDK. |
+| (l) the `network` namespace | `client.Network()`: `ListSegments`/`ListSegmentsAll`, `CreateSegment`, `GetSegment`, `ReplaceSegment`, `DeleteSegment`, `ListProfiles`/`ListProfilesAll`, `CreateProfile`, `GetProfile`, `ReplaceProfile`, `DeleteProfile`, `GetPolicy`, `ReplacePolicy`: twelve operations (207 across 29 namespaces in all today). Every write is conditional on the version you read and is never retried; `DeleteSegment` and `DeleteProfile` take it as an `int64`. A `409` is a `*ConflictError` whose `ReasonCode` says which (`stale_version`, `strands_profile`, `duplicate_vlan`, ...; the vocabulary is open, an unknown value is surfaced verbatim). A `403` is an `*AuthzError` carrying `Action` and `ResourceID`. `POST /api/v1/network/decide` is FreeRADIUS's route and is not in this SDK. |
 | (n), (u), (v), (w) `network` in the manifest | `ManagementManifest.Network`: a segment by site + kind + name (`kind` is the wire spelling, `"access"` or `"quarantine"`), a profile by its segment, the policy a singleton; planned policy, segments, profiles. `filter_ids` compare as a set and a repeat is refused at `Plan` with zero wire calls; every member is judged on the value as the read returns it, so a `SessionTimeoutSecs` above the tenant's cap plans an `Update` whose `Apply` the server refuses with `403`, reported as the step's failure. A `409` fails its step and `StepOutcome.ReasonCode` / `ManifestFailure.ReasonCode` carry the reason. **No pruning**: this SDK's manifest deletes nothing in any namespace, so `network` has none either. |
 | (e) the change-taking form | `SsfStream.ToInputWith(SsfStreamChanges{...})` applies the changes over the read, sends `EventsRequested` and `ExpectedUpdatedAt` as read, and cuts `EventsRequested` to a lowered `EventsAllowed`. `ToInput()` remains; cutting is the caller's duty there. |
 | (f), (g) | Already held: a request member that can be unset is a pointer, an assigned `nil` is omitted and `null` is never sent; `SsfStream.UpdatedAt` and `SCIMTargetResponse.UpdatedAt` are the server's own strings. |
@@ -287,6 +342,32 @@ results, err := client.BatchCheck(ctx, []axiam.AccessCheck{
 
 See [`examples/authz-check`](./examples/authz-check).
 
+### One client, one session at a time (§9)
+
+A REST call answered `401` is refreshed and replayed once; concurrent calls share that one refresh.
+A request that carries the current password or a single-use proof (a TOTP code, a WebAuthn state
+token, a provider-link state) and the provider-link operations other than the list are sent once:
+their `401` is the answer and starts no refresh. When the access token is already gone, the client
+refreshes before sending them. No redirect is followed for any request other than `GET` or `HEAD`.
+A sign-in, `Logout` or `Close` overtakes everything sent before it: late answers are not stored,
+their requests are not repeated, waiting retries and device or CIBA polls are abandoned, and
+`ListAll` and manifest `Plan`/`Apply` stop before their next request. Sign-in, refresh and logout
+have a total deadline, response body included.
+
+`Logout` holds nothing of the session from the start of the call, whatever the server answers. If
+the access token has expired, or is refused, it refreshes once, privately, and logs out with the
+result. Only a `204` of the logout is success. Every other answer is an error, a refused refresh
+(`401`) included: it does not prove that the session is over, and no logout is then sent. If a refresh
+was already running and failed, the logout is still sent once with the access token held.
+
+**After a failed `Logout` do not tell the person that they are signed out.** Say that the sign-out
+could not be confirmed: the session may still be live at the server.
+
+With an adopted bearer credential, `Logout` sends a native sign-in token to the logout endpoint,
+which ends its session. A client-credentials, device-certificate, device-grant or CIBA token is only
+discarded: nothing is sent and `Logout` succeeds. An application that holds a refresh token from CIBA
+or the device grant ends that grant with `Revoke`.
+
 ### gRPC authorization checks (§1, §5, §9)
 
 ```go
@@ -298,6 +379,9 @@ allowed, denyReason, err := authzClient.CheckAccess(ctx, axiamgrpc.CheckAccessRe
 	TenantID: tenantID, SubjectID: subjectID, Action: "resource:read", ResourceID: resourceID,
 })
 ```
+
+A call for which the interceptor attaches no `authorization: Bearer` token fails with `*AuthError`
+and is not sent, with or without a client certificate.
 
 See [`examples/grpc-checkaccess`](./examples/grpc-checkaccess).
 
@@ -549,12 +633,25 @@ client offers the hybrid group first. This SDK does, on all three transports.
 
 **How it is offered.** The SDK does not set `tls.Config.CurvePreferences`: since Go 1.24 the
 runtime default *is* `X25519MLKEM768` first (followed, from Go 1.26, by `SecP256r1MLKEM768` and
-`SecP384r1MLKEM1024`, then X25519, P-256, P-384, P-521), and an X25519 key share is sent beside
-the hybrid one, so a classical-only server answers without a `HelloRetryRequest`. An explicit
+`SecP384r1MLKEM1024`, then the classical curves), and a classical key share is sent beside
+the hybrid one, so a classical-only server can usually answer without a `HelloRetryRequest`. An explicit
 list could not do better — `crypto/tls` ignores the *order* of an explicit `CurvePreferences`
 and only filters its own default order by it. The SDK configures only the `tls.Config` values
 it builds itself; `http.DefaultTransport`, GODEBUG and every caller-owned object are left as
 they are.
+
+**The further hybrid groups (§6.2 rule 7, contract 1.75).** `SecP256r1MLKEM768` and
+`SecP384r1MLKEM1024` are offered after `X25519MLKEM768` by every Go version this module supports
+(1.26 and later, the floor being 1.26), with no key share of their own and no pure ML-KEM group.
+`GODEBUG=tlssecpmlkem=0` or `tlsmlkem=0` removes them. The order of the classical curves follows
+your application's Go version: X25519, P-256, P-384, P-521 up to a `go 1.26` module, and P-384,
+P-521, X25519, P-256 from `go 1.27` (`GODEBUG=tlsdemote256ecc=0` restores the former). The SDK
+cannot reorder them.
+
+**No `prefer_strongest_kex` option (§6.2 rule 8).** The SDK declines it because `crypto/tls`
+ignores the order of `CurvePreferences` (since Go 1.24): `X25519MLKEM768` is always preferred
+over `SecP384r1MLKEM1024` when both are offered, and dropping the other groups instead would
+break the required fallback.
 
 **The capability query.** `axiam.PostQuantumKexAvailable()` returns a
 `PostQuantumKexSupport{REST, GRPC, AMQP bool}`; `client.PostQuantumKexAvailable()` answers REST
@@ -672,7 +769,9 @@ if err == nil && d.Allowed { /* allowed */ }
 
 - **Private reply queue.** The requester declares an exclusive, auto-delete, broker-named
   (`amq.gen-…`) queue only it consumes and names it in `reply_to` (`req.ReplyTo()`); it never reads
-  the shared `axiam.authz.response`. A queue name starting `axiam.` is refused.
+  the shared `axiam.authz.response`. A queue name starting `axiam.` is refused. A transport of your
+  own that uses a **named** reply queue needs the server operator to list it in
+  `AXIAM__AMQP__AUTHZ_REPLY_QUEUES`, or every check times out.
 - **Fresh ids.** Each request carries a new random `correlation_id` and `nonce`, tracked in an
   outstanding-request map; an accepted answer retires its entry.
 - **Verification.** A response must have a boolean `allowed` and `tenant_id`, `nonce`,
@@ -824,6 +923,17 @@ See [`examples/reactor`](./examples/reactor).
 
 ### Webhook signature verification (§13)
 
+AXIAM signs every delivery:
+`X-Axiam-Signature: t=<unix_seconds>,v1=<hex>,v2=<hex>`, where
+`v1 = HMAC-SHA256(secret, "<t>.<raw_body>")` and
+`v2 = HMAC-SHA-512(secret, "axiam-webhook-v2\n<t>\n<X-Axiam-Delivery>\n<X-Axiam-Event>\n<raw_body>")`.
+`v2` covers the delivery id and the event type; `v1` covers neither. After a secret change the server
+signs with the new and the previous secret until the grace window ends.
+
+Pass the `X-Axiam-Delivery` and `X-Axiam-Event` headers. When your server is AXIAM 1.8.0 or later,
+switch on `webhook.WithRequireV2()`: without it, somebody who captured a delivery can strip the new
+signature and replay the body for up to five minutes under another delivery id.
+
 ```go
 // r.Body MUST be read into raw bytes and passed to Verify UNMODIFIED — never
 // re-serialize a parsed JSON body, since that changes key order/whitespace
@@ -834,24 +944,57 @@ if err != nil {
 	return
 }
 
-event, err := webhook.Verify(axiam.Sensitive(webhookSecret), r.Header.Get("X-Axiam-Signature"), body)
+event, err := webhook.Verify(axiam.Sensitive(webhookSecret), r.Header.Get("X-Axiam-Signature"), body,
+	webhook.WithDelivery(r.Header.Get("X-Axiam-Delivery"), r.Header.Get("X-Axiam-Event")),
+	webhook.WithRequireV2(), // AXIAM 1.8.0 or later
+)
 if err != nil {
 	http.Error(w, "invalid webhook signature", http.StatusUnauthorized)
 	return
 }
 
-// Dedup at-least-once retries using the X-Axiam-Delivery header (not part of
-// the MAC — keep a short-lived seen-set keyed on it).
-deliveryID := r.Header.Get("X-Axiam-Delivery")
-_ = deliveryID
-
-// event.Type, event.Body are now safe to use.
-switch event.Type {
-case "user.created":
-	// ...
+// Deduplicate on (this webhook, event.DeliveryID), from a v2 result only.
+// seen is your own store; Claim is an atomic set-if-absent with an expiry that
+// reports what it found.
+key := ""
+if event.SignatureVersion == webhook.SignatureV2 {
+	key = "orders-webhook:" + event.DeliveryID
+	switch seen.Claim(key, 30*time.Second) { // a lease shorter than the retries that remain
+	case Done:
+		w.WriteHeader(http.StatusOK) // the work is done; do not repeat it
+		return
+	case InProgress:
+		http.Error(w, "in progress", http.StatusServiceUnavailable) // try again later
+		return
+	}
+}
+if err := handle(event); err != nil {
+	if key != "" {
+		seen.Release(key) // the retry must be able to claim it
+	}
+	http.Error(w, "try again", http.StatusInternalServerError)
+	return
+}
+if key != "" {
+	seen.MarkDone(key, 24*time.Hour) // only after the work succeeded
 }
 w.WriteHeader(http.StatusOK)
 ```
+
+**Deduplication.** The SDK ships no store; `seen` above is yours (for example Redis `SET NX PX`).
+The key is the webhook plus `Event.DeliveryID`, only from a result verified with `v2`. A key that is
+**done** is answered `2xx` without doing the work again. One that is **in progress** is answered
+`503`, so the server tries again. A **new** one is claimed atomically with a short lease, then the
+work is done, then the key is marked done and kept at least as long as the webhook retries and never
+under 24 hours; release it when the work fails. A `2xx` for a delivery still in progress loses the
+event if that work fails. The server retries at most `retry_policy.max_retries` times (5 by default,
+possibly 0), so the lease must be shorter than the retry time that remains. Never key on the
+signature, `t` or the body. With a `v1` result there is no safe key. Give each webhook its own secret.
+
+**Event type after `v1`.** `Event.Type` is then the string member `event` of the signed body, and
+AXIAM's user events have no such member, so expect `""`. Do not read the `X-Axiam-Event` header in
+its place: `v1` does not sign it, and somebody who captured a delivery could change it (for example
+`user.created` to `user.deleted`). Upgrade the server to AXIAM 1.8.0 first; then `v2` signs the type.
 
 `webhook.Verify` defaults to a ±300-second freshness window (override with
 `webhook.WithTolerance`) and returns a `*webhook.VerifyError` (matchable via
@@ -862,7 +1005,9 @@ in either the returned error or any log output.
 
 ```go
 verifier, err := axiam.NewJWKSVerifier(ctx, baseURL, nil)
-guarded := middleware.Middleware(verifier, tenantSlug)(mux)
+guarded := middleware.Middleware(verifier, tenantID, // the tenant UUID
+	middleware.WithExpectedAudience("axiam:user"),
+)(mux)
 
 // inside a handler:
 user, ok := middleware.UserFromContext(r.Context())
@@ -879,17 +1024,18 @@ never a skipped check:
 
 | # | Claim | What the guard does |
 |---|---|---|
-| 1 | signature | Verified against the org JWKS with `alg` pinned to `EdDSA` **before** any key lookup, so `alg: none` and HS-family confusion are rejected without ever consulting a key. |
+| 1 | signature | Verified against the org JWKS with `alg` pinned to `EdDSA` **before** any key lookup, so `alg: none` and HS-family confusion are rejected without ever consulting a key. A JWKS entry is used only if it is an Ed25519 key whose own `alg` is `EdDSA` or absent (§12.4 rule 1). |
 | 2 | `exp` | **Required.** No `exp`, or a non-numeric `exp`, is rejected. An absent `exp` is a permanent credential, not an absent constraint. |
 | 3 | `nbf` | Honoured when present; an `nbf` in the future is rejected. An absent `nbf` is valid. |
 | 4 | `tenant_id` | **Required and asserted** against the configured tenant. An absent claim — or a guard constructed with an empty tenant — is rejected. The JWKS is organization-wide, so a valid signature alone never bounds a token to a tenant. |
 | 5 | `iss` | Checked **only** when `WithExpectedIssuer` is configured. Unset by default. |
-| 6 | `aud` | Checked **only** when `WithExpectedAudience` is configured. Unset by default. |
+| 6 | `aud` | Must contain one of the `WithExpectedAudience` values. **`Middleware` panics** unless one is given or `WithAcceptAnyTenantAudience` is (contract 1.75). |
 | 7 | clock skew | `axiam.ClockSkewLeeway` — a named 60-second constant applied to rules 2 and 3. Deliberately **not** operator-configurable. |
 | 9 | `cnf` | A token carrying `cnf` is **not** a bearer token, and is not accepted as one without evidence (contract 1.51). See below. |
 | 10 | `typ` (contract 1.68) | When the protected header carries `typ`, it must be `at+jwt` (ASCII case-insensitive, an `application/` prefix allowed). An MFA-challenge, WebAuthn-state or logout token is refused, and so is a pre-1.67 access token (`typ: JWT`). A token with no `typ` is not refused by this rule. |
 | 11 | `purpose` (contract 1.68) | A token carrying a `purpose` claim, `null` included, is refused: AXIAM signs its MFA and WebAuthn purpose tokens with the access-token key. |
 | 12 | `kid` (contract 1.68) | **Required.** The key is selected by the header's `kid`, enforced by the JWKS library's key-set verification: no `kid` is refused, with no fallback to the only key of the set. An unknown `kid` causes at most one JWKS re-fetch per 60 s cooldown window, however many such tokens arrive, and is then refused (§12.4 rule 2). |
+| 14 | `permissions` (contract 1.75) | A UMA permission token (RPT) is **refused** unless `WithAcceptPermissionTokens` is set. |
 
 Rules 10–12 apply to the access-token path only (`VerifyAccessToken*`, `Middleware` and
 everything built on it); the ID-token and logout-token verifiers keep their own rules (§10.1
@@ -898,17 +1044,34 @@ carries `typ: JWT` and is refused by rule 10, so every such token answers 401 un
 refreshes it against a 1.67 or later server; upgrade the server first, or accept 401s for at most
 one access-token lifetime (15 minutes by default).
 
-`iss` and `aud` are conditional and default to unset; this SDK hardcodes no
-issuer or audience. Configure them when your deployment has an expectation to
-assert — a guard fronting a user-facing resource server should generally
-expect `axiam:user`:
+**Name the audience (required).** `iss` is checked only when configured. The audience is
+required: without one, a token minted for another resource server, or for a machine, would be a
+sign-in here. Expect `axiam:user` where people call you and `axiam:m2m` where machines do; give
+several values to accept any of them. Nothing is filled in for you, and a blank value (an unset
+environment variable) counts as not set.
 
 ```go
-guarded := middleware.Middleware(verifier, tenantSlug,
+guarded := middleware.Middleware(verifier, tenantID,
 	middleware.WithExpectedIssuer("https://axiam.example.com"),
 	middleware.WithExpectedAudience("axiam:user"),
 )(mux)
 ```
+
+`WithAcceptAnyTenantAudience()` switches the check off, deliberately: any access token of the
+tenant is then admitted. It cannot be combined with `WithExpectedAudience` or
+`WithResourceMetadataURL`. `VerifyAccessToken` and `VerifyAccessTokenWithProofs` apply the same
+rule through `TokenValidationOptions` (`ExpectedAudience` or `ExpectedAudiences`, or
+`AcceptAnyTenantAudience`); with neither they return `ErrGuardConfiguration` before reading the
+token, which is your configuration error and not a reason to answer 401.
+`VerifySignatureOnlyUnchecked` checks no claim and is unaffected.
+
+**UMA permission tokens.** A token with a `permissions` claim answers for those resources and
+scopes, not for everything its subject may do, so the guard refuses it (401). A service that is
+a UMA resource server sets `WithAcceptPermissionTokens()` as well as the audience
+(`AcceptPermissionTokens` when verifying directly). `User.IsPermissionToken` then marks the
+identity and `User.Permissions` lists its unexpired entries. Reaching a handler proves only that
+the token is genuine: **a handler behind `Middleware` alone must read `User.Permissions`**, or
+sit behind `RequireAccess` (below), which does.
 
 **Rule 9 (`cnf`), and the contract-1.51 fix (BREAKING).** Before contract 1.51,
 `VerifyAccessToken` — the only method `Middleware` ever called — applied rules
@@ -964,7 +1127,8 @@ cacheable fetch per interval:
 ```go
 feed, err := axiam.NewRevocationFeed(nil, baseURL)
 verifier, err := axiam.NewJWKSVerifier(ctx, baseURL, nil)
-guarded := middleware.Middleware(verifier.WithRevocationFeed(feed), tenantSlug)(mux)
+guarded := middleware.Middleware(verifier.WithRevocationFeed(feed), tenantID,
+	middleware.WithExpectedAudience("axiam:user"))(mux)
 ```
 
 **It is not a control, and every property follows from that.** It is off unless
@@ -1002,6 +1166,14 @@ other AXIAM SDK uses. They run strictly *after* the §10 guard — they never
 extract or verify a token themselves, only consuming the identity
 `Middleware` already injected — and they perform no decision caching: every
 request re-checks.
+
+`RequireAccess` asks about the request's verified user, not about the application's own account
+(`CanAs` with that user's id). **The account your application signs in with therefore needs the
+`authz:check_as` permission** (§11.2 rule 13); without it every check is refused with `403`.
+
+With a permission-token identity (`WithAcceptPermissionTokens`, above), `RequireAuth` admits it;
+`RequireAccess` requires one of its entries to name the resource and action before it asks the
+server (else 403, no check call); `RequireRole` and `RequireScope` always answer 403.
 
 ```go
 verifier, err := axiam.NewJWKSVerifier(ctx, baseURL, nil)
@@ -1082,7 +1254,7 @@ buttons:
 | `OidcRefresh(ctx, params)` | `POST /oauth2/token` (`refresh_token`) | Refresh an `OidcTokenSet` under a single-flight guard. |
 | `LoginClientCredentials(ctx, params)` | `POST /oauth2/token` (`client_credentials`) | Service-account machine-to-machine login. |
 | `Introspect(ctx, params)` | `POST /oauth2/introspect` | RFC 7662 token introspection. |
-| `Revoke(ctx, params)` | `POST /oauth2/revoke` | RFC 7009 token revocation (idempotent). |
+| `Revoke(ctx, params)` | `POST /oauth2/revoke` | RFC 7009 token revocation (idempotent). A public client sends its `client_id` alone; `Introspect` needs the secret. |
 | `SsoStart(ctx, params)` | `POST /api/v1/auth/federation/oidc/start` | Step 1 of upstream-IdP SSO. |
 | `SsoComplete(ctx, params)` | `POST /api/v1/auth/federation/oidc/callback` | Step 2: establishes the session via `Set-Cookie`. |
 | `SsoProviders(ctx, params)` | `GET /api/v1/auth/federation/providers` | Which "Sign in with X" buttons to render. Identifiers go in the **query string**, not a body. An **empty list is a success** — see below. |
@@ -1195,6 +1367,7 @@ bridge the login and callback requests:
 store := axiam.NewMemoryOidcStateStore(0) // 10-minute TTL, single-use consume
 opts := middleware.OidcLoginOptions{
 	Client: client, Store: store, RedirectURI: redirectURI, Scope: "openid profile",
+	TenantID: tenantID, // the tenant UUID; the code exchange sends it
 	OnSuccess: func(w http.ResponseWriter, r *http.Request, tokens axiam.OidcTokenSet, entry axiam.OidcStateEntry) {
 		// establish YOUR OWN application session here — the SDK never does.
 	},
@@ -1422,6 +1595,12 @@ Most of what this method does is refuse to be helpful:
   silently narrowing precisely so the caller finds out here.
 - **No refresh token, ever** — `ExchangedToken` has no such field. Re-run the
   exchange.
+- **`ClientIP` is your statement, not evidence** (§15.2 rule 11). Set it to the
+  end user's address as your backend saw it (one IPv4 or IPv6 address, no port,
+  no list); leave it empty to send nothing. The server records it as
+  `client_ip_unverified` in its audit and reactor events and decides nothing
+  from it. The SDK sends it as given, never fills it from a request header and
+  does not log it. A server older than AXIAM 1.8.0 ignores it.
 - **No adoption**, and no flag to enable it. A MUST NOT, where
   `LoginClientCredentials` and `DeviceLogin` adoption is a MAY.
 
@@ -1554,6 +1733,12 @@ calls rather than by inspection:
 The requested scope is the AXIAM **action**, so the ticket asks for exactly the
 authority that was refused and the engine's deny rules keep applying to
 whatever RPT comes back.
+
+**Accept the RPT that comes back.** The guard refuses permission tokens by default, so the
+caller's retry answers 401 unless `Middleware` has `WithAcceptPermissionTokens()` next to
+`WithExpectedAudience("axiam:user")`. `RequireAccess` then needs an unexpired entry naming the
+resource and action, else 403 without asking the server, and when one does the ordinary check
+still runs and its answer is final.
 
 Both halves run end-to-end in [`examples/uma-resource-server`](examples/uma-resource-server)
 and [`examples/uma-client`](examples/uma-client).
@@ -2157,7 +2342,7 @@ it genuinely answers `false` when that artifact is absent.
 
 ## Management API (§27)
 
-206 administrative operations across 29 namespaces, reached as
+207 administrative operations across 29 namespaces, reached as
 `client.<Namespace>().<Operation>(ctx, ...)`. Acquiring a handle performs no I/O,
 so there is nothing to cache and nothing to close:
 
@@ -2184,7 +2369,7 @@ _, err = client.Users().Update(ctx, user.ID, axiam.UpdateUserRequest{
 
 | Rule | What it means here |
 |------|--------------------|
-| §27.2 | Namespaced, not flat. Twenty namespaces have a `List` and fourteen a `Get`; flattening 206 operations onto `*Client` would bury the eight §1 methods most callers want. |
+| §27.2 | Namespaced, not flat. Twenty namespaces have a `List` and fourteen a `Get`; flattening 207 operations onto `*Client` would bury the eight §1 methods most callers want. |
 | §27.4 rule 1 | No session, no wire call — `Login` first, or an `*AuthError` before anything is sent. |
 | §27.4 rule 3 | `{org_id}` and `{tenant_id}` default from the client. `.InOrg(...)` / `.ForTenant(...)` override them and return a *new* handle. |
 | §27.4 rule 4 | `Page.Total` is the whole set. `ListAll` walks it, and stops on an empty page even if `Total` disagrees. Bare-array reads such as `Scopes().List` return a slice, not a page. `PageRequest.Search` filters **server-side**, before `Offset`/`Limit`, and `ListAll` carries the term across the whole walk. |
@@ -2222,7 +2407,8 @@ something specific.** `Tenant.Kind` is `nil` on a row written before organizatio
 scope existed — read it as `standard`. `MtlsTrustAnchorResponse.TrustedAnchors`
 is `nil` when nothing was reloaded, which is *not* zero: "the listener trusts no
 CAs" and "there was no listener to ask" are different states, and only one is a
-problem. `Certificate.BoundServiceAccountID` is resolved by
+problem. `RestartRequired` can be `true` beside a number (another listener could
+not be reloaded), so do not derive one from the other; `Message` explains. `Certificate.BoundServiceAccountID` is resolved by
 `Certificates().List` and `nil` on `Get`; the SDK does not issue a second
 request to fill it in.
 
@@ -2240,6 +2426,12 @@ rather than a runtime check: a slug does not compile.
 
 Four namespaces of contract 1.54 – 1.57, generated like the rest, with the
 contract's call-site warnings in each method's doc comment. Three things they add:
+
+**The attribute that identifies a directory account must be one users cannot
+write** (§30.3 rule 11). `UserAttributeMap.ExternalID` binds an account to its
+directory entry, so keep the default the directory assigns (`entryUUID`,
+`objectGUID`) unless you know that users cannot edit the attribute you name on
+their own entry.
 
 **Write-only secrets, and the URL they are bound to.** `SetDirectoryConfig.BindSecret`,
 `SCIMTargetInput.Credential` and `SsfStreamInput.AuthorizationHeader` are
@@ -2373,7 +2565,7 @@ above the cap differs from the read, so `Plan` shows an `Update` and the server
 refuses it with `403`, which fails the step and stops `Apply`. A `409` fails its step
 and `StepOutcome.ReasonCode` says which. The namespace is human-only: a service
 account's token meets `401`. **This SDK's manifest has no pruning in any namespace**
-(it deletes nothing, ever), so there is no way to prune `network`.
+(it deletes no object, ever), so there is no way to prune `network`.
 
 Certificates, CA certificates, PGP keys and SCIM tokens are deliberately absent
 from the manifest: they mint one-time secrets, and "ensure a certificate exists"
@@ -2408,11 +2600,37 @@ shape, err := axiam.NewManifest().
   internally so existing calls keep compiling), `axiam.ScopedRole(role,
   resource)` (resource-scoped, inheriting) and `axiam.NonInheritedRole(role,
   resource)` ("here only" — server T22.11's non-inheritable assignment). A
-  role bound twice to one subject — plain and scoped included — is refused
-  before any request, as is a global role bound with `NonInheritedRole` (a
-  global role has no resource to stop at). Changing a binding's resource is
-  an unassign followed by an assign; a failed assign re-assigns the previous
-  binding and `ApplyReport` carries both outcomes.
+  subject may hold one role on several scopes, tenant-wide being one of them;
+  the same role and scope twice is refused before any request, as is a global
+  role bound with `NonInheritedRole` (a global role has no resource to stop at).
+- **One role on several scopes (contract 1.75).** For each subject and role the
+  manifest names, the scopes listed are **the complete list**:
+
+  ```go
+  UserRole("alice", axiam.ScopedRole("editor", "docs")).
+  UserRole("alice", axiam.ScopedRole("editor", "archive")).
+  ```
+
+  A listed scope not held is a `Create`; a changed `NoInherit` on a held one is
+  an `Update` (unassign, then assign; a failed assign restores the previous one
+  and the report says whether that worked. If the process ends between the two calls, the subject holds neither until the next `apply`; losing a role that carries a `deny` grant widens access meanwhile.); **a held scope not listed is a
+  `Remove`** (`ChangeRemove`, `StatusRemoved`). So `Apply` removes assignments a
+  manifest does not list for a role it names, including ones made by hand:
+  **run `Plan` first**. A role the subject's list does not name is left alone,
+  and a subject with no roles loses nothing. Moving a role assigns the new scope
+  **before** removing the old one; a refused assign changes nothing, and a
+  failed removal stops with the old assignment still there (run `Apply` again).
+  AXIAM's own `404` on an unassign (`error` is `not_found`) means the assignment
+  is already gone: `Apply` counts it as removed. Any other `404`, a gateway's for
+  example, fails the step (a direct `UnassignFrom*` call still returns
+  `*NotFoundError`).
+  A new assignment carries the `tenant_scope` the subject's other assignments of
+  that role share; if they differ, `Plan` returns a `*ValidationError` naming
+  the subject and role. One for a subject that does not hold the role at all
+  sends none, which in an organization's scope reaches every tenant.
+  **Moving a role or giving it a second scope needs AXIAM
+  1.8.0 or later**: an older one answers `409`, `Apply` stops with
+  nothing changed, and every further `Apply` fails at the same step.
 - **`ServiceAccountSpec` / `ManifestBuilder.ServiceAccount`+`ServiceAccountRole`**
   — reconciled by `Name`, which the server does **not** enforce unique:
   `Plan` fails before any write when more than one existing account matches.
@@ -2471,7 +2689,7 @@ mux := http.NewServeMux()
 middleware.ServeProtectedResourceMetadata(mux, metadata) // GET /.well-known/oauth-protected-resource/mcp
 
 verifier, err := axiam.NewJWKSVerifier(ctx, baseURL, nil)
-guarded := middleware.Middleware(verifier, tenantSlug,
+guarded := middleware.Middleware(verifier, tenantID,
     middleware.WithExpectedAudience(metadata.Document.Resource), // §10.1 rule 6 — §28 adds no second audience option
     middleware.WithResourceMetadataURL(metadata.MetadataURL),    // turns §28 on for this guard
 )(mux)
@@ -2481,8 +2699,8 @@ That one option, `WithResourceMetadataURL`, is what turns §28 on. **Unset —
 the default — every guard's behaviour is byte-for-byte identical to what it
 was before §28 existed**: no `WWW-Authenticate` on any response, no status
 changed, no path exempted. Once set, `WithExpectedAudience` on the *same*
-`Middleware` call becomes mandatory — `Middleware` panics at construction,
-naming both options, if it is not (CONTRACT.md §28.5 rule 2). A resource
+`Middleware` call becomes mandatory, with exactly one value —
+`Middleware` panics at construction, naming both options, if it is not (CONTRACT.md §28.5 rule 2). A resource
 server that publishes "tokens for me carry this `aud`" and then does not
 check `aud` is opened by a token minted for a different resource server, so
 this is refused rather than merely discouraged.
@@ -2653,9 +2871,16 @@ for _, r := range result.Refused {
 parts and JSON objects (`malformed`), `typ` `secevent+jwt` (`invalid_type`), `alg`
 exactly `EdDSA`, the `kid` in the configured JWKS — one refetch on a miss, at most
 once a minute — and the Ed25519 signature (`invalid_key`), `iss` (`invalid_issuer`),
-`aud` (`invalid_audience`), no `exp` / `sub` and exactly one event
+`aud` (`invalid_audience`), no `exp` / `sub`, an `iat` within the replay window and at most
+300 s ahead, and exactly one event
 (`invalid_request`), then the `jti` against a replay store (`replayed`; seven days
 by default and at least, in memory unless you plug in a shared `SsfReplayStore`).
+
+**Run a persistent, shared replay store in production.** The default store is forgotten on
+restart and is not shared between instances: a restarted receiver accepts again any SET it had
+seen that is still inside the window, and each replica accepts it once. A store is asked to hold
+a `jti` for the replay window plus ten minutes. Keep the receiver's clock synchronised (NTP):
+`iat` is compared with it.
 A JWKS that cannot be fetched is a `*NetworkError`, not a verdict. The key set is
 cached for 300 s after the fetch that filled it (§34.2 P6 bounds it at ten minutes),
 and the next SET after that fetches again. The once-a-minute limit counts the
@@ -2797,3 +3022,19 @@ identically — asymmetric caching would leak which outcome occurred through lat
 are never memoized: caching a transport error as a deny would turn a blip into a TTL-long
 outage. The memo is cleared on `Login`, `VerifyMfa`, `Refresh` and `Logout`, since entries are
 keyed by subject rather than by session. It is safe for concurrent use.
+
+## Server behaviour to know (AXIAM 1.8.0 or later)
+
+- **Strict revocation over gRPC** refuses what REST refuses, with `UNAUTHENTICATED`: a user's token
+  whose session is over or cannot be read (it fails closed), and a user's token that names no
+  session, such as one of the device grant.
+- **`prompt` and `max_age=0`.** For a client registered to honour them, an authorization request
+  can end in `login_required`. Do not retry it automatically, and never send `axiam_login_hop` or
+  `axiam_consent_hop`.
+- **OPAQUE and the password sign-in.** If you fall back from a failed OPAQUE exchange to a password
+  sign-in, one mistyped password counts as **two** failed attempts.
+- **Apple sign-in settings.** Setting or clearing `apple_team_id` / `apple_key_id` on a federation
+  configuration needs `client_secret` in the same request, else `400`.
+- **Lock reports.** While a report is open, a `users.update` that sets `status` to `Active` or
+  `PendingVerification` answers `409`, as `users.unlock` does. After an unlock do not assume that
+  the account is `Active`: read `account_status` of the answer.

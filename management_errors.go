@@ -49,6 +49,10 @@ type NotFoundError struct {
 	Operation string
 	// Message is the full, caller-facing description.
 	Message string
+	// Code is the `error` member of the response body, when the body is a JSON
+	// object that has one. AXIAM's own 404 carries "not_found"; a proxy's or an
+	// ingress's 404 page carries none, and says nothing about the resource.
+	Code string
 }
 
 func (e *NotFoundError) Error() string { return e.Message }
@@ -115,6 +119,18 @@ func (e *ValidationError) Error() string { return e.Message }
 // Is matches both ErrValidation and the §2 ErrNetwork sentinel.
 func (e *ValidationError) Is(target error) bool {
 	return target == ErrValidation || target == ErrNetwork
+}
+
+// parseErrorCode lifts the `error` member out of an error body; "" when the
+// body is not a JSON object or carries no string there.
+func parseErrorCode(body []byte) string {
+	var envelope struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return ""
+	}
+	return envelope.Error
 }
 
 // parseReasonCode lifts the `reason_code` member out of a 409 body, on a

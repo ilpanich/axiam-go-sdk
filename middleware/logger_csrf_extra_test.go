@@ -33,7 +33,7 @@ func nopHandler() http.Handler {
 func TestWithLogger_LogsRejections(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))
-	mw := Middleware(stubVerifier{}, "tenant-abc", WithLogger(logger))
+	mw := Middleware(stubVerifier{}, "tenant-abc", WithLogger(logger), WithAcceptAnyTenantAudience())
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/", nil) // no credentials -> 401
@@ -61,7 +61,7 @@ func TestCsrf_CookieSourcedStateChanging(t *testing.T) {
 		t.Fatal("verifier must not be called when the CSRF gate rejects")
 		return jwks.Claims{}, nil
 	})
-	mw := Middleware(panicVerifier, "tenant-abc")
+	mw := Middleware(panicVerifier, "tenant-abc", WithAcceptAnyTenantAudience())
 
 	t.Run("header present but no csrf cookie -> 403", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/", nil)
@@ -91,7 +91,7 @@ func TestCsrf_CookieSourcedStateChanging(t *testing.T) {
 // branch: a Basic (or empty-Bearer) Authorization header is rejected as
 // missing credentials, never treated as a token.
 func TestExtractToken_MalformedAuthorizationHeader(t *testing.T) {
-	mw := Middleware(stubVerifier{}, "tenant-abc")
+	mw := Middleware(stubVerifier{}, "tenant-abc", WithAcceptAnyTenantAudience())
 	for _, h := range []string{"Basic dXNlcjpwYXNz", "Bearer   ", "Bearer"} {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req.Header.Set("Authorization", h)

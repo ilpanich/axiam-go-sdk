@@ -171,6 +171,11 @@ var callSiteNotes = map[string]string{
 // I/O, by name of a hand-written function in management_checks.go.
 var prechecks = map[string]string{
 	"saml.parse_sp_metadata": "checkParseSAMLSpMetadata",
+	// §5.2.3 rule 1: an empty tenant scope is neither sent nor silently
+	// dropped.
+	"roles.assign_to_user":            "checkAssignRoleToUser",
+	"roles.assign_to_group":           "checkAssignRoleToGroup",
+	"roles.assign_to_service_account": "checkAssignRoleToServiceAccount",
 }
 
 // precheckTestBodies is the body the generated surface test sends to an
@@ -1238,8 +1243,14 @@ func lowerFirstSentence(s string) string {
 // events_allowed, [] is stored as the receiver's "none", a list is stored as
 // given. omitempty would drop the [] and turn "none" into "all", so the field is
 // generated with omitzero: nil is absent, a non-nil empty slice is sent as [].
+//
+// TokenExchangeTrustRequest.allowed_client_ids: absent keeps the stored list,
+// [] lifts the restriction. WebauthnAttestationPolicy.allowed_aaguids: absent
+// admits every authenticator, [] admits none.
 var sendableEmptyListFields = map[string]map[string]bool{
-	"SsfStreamInput": {"events_requested": true},
+	"SsfStreamInput":            {"events_requested": true},
+	"TokenExchangeTrustRequest": {"allowed_client_ids": true},
+	"WebauthnAttestationPolicy": {"allowed_aaguids": true},
 }
 
 // stepUpOps are the operations whose registry request_body is `untyped` because
@@ -1370,6 +1381,13 @@ var inheritDefaultTrueTypes = map[string]bool{
 	"RoleServiceAccountAssignment": true,
 }
 
+// schemaNotes are sentences the contract asks an SDK to say about a schema and
+// the spec does not.
+var schemaNotes = map[string]string{
+	"UserAttributeMap": "\n\nExternalID binds an account to its directory entry, so the attribute it " +
+		"names must be one users cannot write on their own entry (CONTRACT §30.3 rule 11).",
+}
+
 func emitStruct(b *strings.Builder, typeName, schemaName string, secrets map[string]bool, outbound, sparse, replacement bool, projected []projectedField) {
 	props, order, required, desc := flatten(schemaName)
 	for f := range forceOptionalFields[schemaName] {
@@ -1398,6 +1416,7 @@ func emitStruct(b *strings.Builder, typeName, schemaName string, secrets map[str
 	} else {
 		desc = lowerFirstSentence(desc)
 	}
+	desc += schemaNotes[schemaName]
 	allOptional := len(order) > 0 && len(required) == 0
 	if allOptional && sparse {
 		desc += "\n\nEvery field is optional, so this is a SPARSE body: what you leave nil " +
@@ -1836,7 +1855,7 @@ func emitOperation(b *strings.Builder, ns, opName string, op operation, handle s
 	// {tenant_id} from the client. Everywhere else it is total, and giving it an
 	// error return anyway would put an unreachable branch in every one of the
 	// 190 operations — dead code that no test can honestly cover.
-	fallible := len(implicit) > 0
+	fallible := len(implicit) > 0 || prechecks[canonical] != ""
 	var pre strings.Builder
 	route := op.Path
 	fmtArgs := []string{}

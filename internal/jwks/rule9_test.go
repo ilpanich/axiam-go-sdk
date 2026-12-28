@@ -103,11 +103,12 @@ func TestBoundClaimSurvivesParsing(t *testing.T) {
 func TestValidateClaimsDoesNotApplyRule9(t *testing.T) {
 	exp := int64(1 << 40)
 	claims := Claims{
+		Subject:      "user-123",
 		TenantID:     "acme",
 		Exp:          &exp,
 		Confirmation: &Confirmation{X5tS256: testThumbprint},
 	}
-	if err := ValidateClaims(claims, ValidationOptions{Tenant: "acme"}); err != nil {
+	if err := ValidateClaims(claims, ValidationOptions{Tenant: "acme", AcceptAnyTenantAudience: true}); err != nil {
 		t.Fatalf("ValidateClaims checks rules 2-7, not rule 9: %v", err)
 	}
 	if err := VerifyCertificateBinding(claims, ""); err == nil {

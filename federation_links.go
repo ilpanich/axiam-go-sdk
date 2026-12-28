@@ -32,13 +32,23 @@ package axiam
 //   - Show what was linked (rule 13). The result carries the whole link, whose
 //     ExternalAccount the application shows the person.
 //
-// Sensitive (§38.3): current_password, invitation_token and code are Sensitive
-// on the way in and never appear in an error message or a log line.
+// Sensitive (§38.3): current_password, invitation_token, code, step_up_token,
+// link offers and the content of a LinkProof never appear in an error message or
+// a log line.
+//
+// Contract 1.75 adds a proof that is the current password or a step-up token
+// (StartProviderLinkWithProof, UnlinkProviderWithProof), the step-up at a linked
+// provider (StartProviderLinkStepUp, CompleteProviderLinkStepUp) and the link
+// offer of a federation sign-in (GetProviderLinkOffer, DeclineProviderLinkOffer,
+// AcceptProviderLinkOffer). Each is sent once. The SDK picks no proof, starts no
+// step-up, signs in for nobody and repeats no acceptance.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -48,6 +58,13 @@ const (
 	federationLinksPath         = "/api/v1/users/me/federation-links"
 	federationLinksStartPath    = federationLinksPath + "/start"
 	federationLinksCompletePath = federationLinksPath + "/complete"
+
+	stepUpStartPath    = federationLinksPath + "/step-up/start"
+	stepUpCompletePath = federationLinksPath + "/step-up/complete"
+	offerAcceptPath    = federationLinksPath + "/offer/complete"
+
+	offerDescribePath = "/api/v1/auth/federation/link-offer"
+	offerDeclinePath  = offerDescribePath + "/decline"
 )
 
 // LinkedProvider is a provider identity linked to the caller's account.
@@ -69,6 +86,10 @@ type LinkedProvider struct {
 	ExternalEmail *string `json:"external_email,omitempty"`
 	// CreatedAt is when the link was made (RFC 3339).
 	CreatedAt string `json:"created_at"`
+	// CanStepUp says whether a new sign-in at this provider can confirm a change
+	// to the links (contract 1.75); nil from an older server, which is not the
+	// same as false. true does not promise it.
+	CanStepUp *bool `json:"can_step_up,omitempty"`
 }
 
 // LinkableProvider is a provider the caller could link.
@@ -94,7 +115,41 @@ type MyProviderLinks struct {
 	Links []LinkedProvider `json:"links"`
 	// Providers are the providers the caller could link.
 	Providers []LinkableProvider `json:"providers"`
+	// StepUp says how the account confirms a change to its links (contract
+	// 1.75); empty from an older server.
+	StepUp LinkStepUpMethod `json:"step_up,omitempty"`
+	// FirstPassword says how the account can get a password; set only when
+	// StepUp is StepUpUnavailable.
+	FirstPassword FirstPasswordRoute `json:"first_password,omitempty"`
+	// Managed is true when a provider manages the accounts it signs in: the
+	// account then changes none of its links itself, and those calls are
+	// refused with ReasonCode managed_by_provider. Only an administrator can
+	// change them (an invitation still works, so nothing is refused locally).
+	// false from a server that does not send it.
+	Managed bool `json:"managed,omitempty"`
 }
+
+// LinkStepUpMethod is how an account confirms a change to its provider links.
+// An open set: a value this SDK does not know is kept as received.
+type LinkStepUpMethod string
+
+// The known values of LinkStepUpMethod.
+const (
+	StepUpPassword    LinkStepUpMethod = "password"
+	StepUpProvider    LinkStepUpMethod = "provider"
+	StepUpUnavailable LinkStepUpMethod = "unavailable"
+)
+
+// FirstPasswordRoute is how an account without a password can get one. An open
+// set.
+type FirstPasswordRoute string
+
+// The known values of FirstPasswordRoute.
+const (
+	FirstPasswordResetMail        FirstPasswordRoute = "reset_mail"
+	FirstPasswordVerifyEmailFirst FirstPasswordRoute = "verify_email_first"
+	FirstPasswordAdministrator    FirstPasswordRoute = "administrator"
+)
 
 // StartProviderLinkInput is the argument of StartProviderLink.
 type StartProviderLinkInput struct {
@@ -244,5 +299,294 @@ func sendFederationLinkRaw(ctx context.Context, c *Client, call managementCall) 
 	if err := c.requireSession(call.operation); err != nil {
 		return nil, err
 	}
+	if call.method != http.MethodGet {
+		ctx = sendOnce(ctx)
+	}
 	return c.sendManagementOnce(ctx, call, 1)
+}
+
+// LinkProof confirms a change to the provider links: the caller's current
+// password or the token of a step-up at a linked provider, never both. Make one
+// with LinkProofPassword or LinkProofStepUpToken; its content is never
+// rendered. The zero value holds no proof and is refused before a request.
+type LinkProof struct {
+	password    *Sensitive
+	stepUpToken *Sensitive
+}
+
+// LinkProofPassword is a proof by the caller's current password (a directory
+// account: its directory password).
+func LinkProofPassword(password Sensitive) LinkProof {
+	return LinkProof{password: &password}
+}
+
+// LinkProofStepUpToken is a proof by the step_up_token of
+// CompleteProviderLinkStepUp. The token is used once.
+func LinkProofStepUpToken(token Sensitive) LinkProof {
+	return LinkProof{stepUpToken: &token}
+}
+
+// String implements fmt.Stringer without the content.
+func (LinkProof) String() string { return "LinkProof(" + redacted + ")" }
+
+// Format implements fmt.Formatter for every verb, %#v included.
+func (p LinkProof) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, p.String()) }
+
+// wire is the one body member the proof becomes; the other is absent, not null.
+type linkProofWire struct {
+	CurrentPassword *string `json:"current_password,omitempty"`
+	StepUpToken     *string `json:"step_up_token,omitempty"`
+}
+
+func (p LinkProof) wire(operation string) (linkProofWire, error) {
+	var out linkProofWire
+	switch {
+	case p.password != nil:
+		v := p.password.expose()
+		out.CurrentPassword = &v
+	case p.stepUpToken != nil:
+		v := p.stepUpToken.expose()
+		out.StepUpToken = &v
+	default:
+		return out, &ValidationError{Operation: operation, Message: operation +
+			": the LinkProof is empty; make it with LinkProofPassword or LinkProofStepUpToken"}
+	}
+	return out, nil
+}
+
+// ProviderLinkStepUp is the answer of CompleteProviderLinkStepUp.
+type ProviderLinkStepUp struct {
+	// StepUpToken takes the place of the password on one start or unlink of
+	// this session (LinkProofStepUpToken).
+	StepUpToken Sensitive `json:"step_up_token"`
+	// ExpiresInSecs is how long the token lives.
+	ExpiresInSecs int64 `json:"expires_in_secs"`
+}
+
+// StartProviderLinkStepUp performs
+// POST /api/v1/users/me/federation-links/step-up/start (contract 1.75): an
+// account without a password signs in again at the provider of one of its own
+// links (LinkedProvider.CanStepUp). Send the browser to the result's
+// AuthorizeURL and pass state and code from the return to
+// CompleteProviderLinkStepUp on the SAME Client. A 403 (*AuthzError with
+// ErrorCode step_up_unavailable) says that this cannot work; an account that has a password is answered
+// 400. A step-up return may carry an error instead of a code (another_identity,
+// sign_in_time_missing, sign_in_too_old, provider_error or the provider's own):
+// an open set. Sent once.
+func (c *Client) StartProviderLinkStepUp(ctx context.Context, linkID uuid.UUID, redirectURI string) (ProviderLinkStart, error) {
+	return sendFederationLink[ProviderLinkStart](ctx, c, managementCall{
+		operation:    "federation_links.step_up_start",
+		method:       http.MethodPost,
+		pathTemplate: stepUpStartPath,
+		path:         stepUpStartPath,
+		body: struct {
+			LinkID      uuid.UUID `json:"link_id"`
+			RedirectURI string    `json:"redirect_uri"`
+		}{linkID, redirectURI},
+	})
+}
+
+// CompleteProviderLinkStepUp performs
+// POST /api/v1/users/me/federation-links/step-up/complete (contract 1.75).
+// Errors: 401 *AuthError (another identity, another account, an unknown or spent
+// state); 403 *AuthzError with ErrorCode step_up_unavailable and ReasonCode
+// sign_in_time_missing (use another linked provider or a password) or
+// sign_in_too_old (sign out at the provider and try again). A refused call uses
+// up the state. Sent once.
+func (c *Client) CompleteProviderLinkStepUp(ctx context.Context, state string, code Sensitive) (ProviderLinkStepUp, error) {
+	return sendFederationLink[ProviderLinkStepUp](ctx, c, managementCall{
+		operation:    "federation_links.step_up_complete",
+		method:       http.MethodPost,
+		pathTemplate: stepUpCompletePath,
+		path:         stepUpCompletePath,
+		body:         completeProviderLinkWire{State: state, Code: code.expose()},
+	})
+}
+
+// StartProviderLinkWithProofInput is the argument of StartProviderLinkWithProof.
+type StartProviderLinkWithProofInput struct {
+	// FederationConfigID is the provider to link.
+	FederationConfigID uuid.UUID
+	// RedirectURI is as in StartProviderLinkInput.
+	RedirectURI string
+	// Proof is the current password or a step-up token.
+	Proof LinkProof
+	// InvitationToken is omitted from the request when empty.
+	InvitationToken Sensitive
+}
+
+// StartProviderLinkWithProof is StartProviderLink with a LinkProof in place of
+// the password (contract 1.75). A 403 (*AuthzError) with ErrorCode
+// step_up_required means: confirm at a linked provider first. Sent once.
+func (c *Client) StartProviderLinkWithProof(ctx context.Context, in StartProviderLinkWithProofInput) (ProviderLinkStart, error) {
+	const operation = "federation_links.start"
+	proof, err := in.Proof.wire(operation)
+	if err != nil {
+		return ProviderLinkStart{}, err
+	}
+	wire := struct {
+		FederationConfigID uuid.UUID `json:"federation_config_id"`
+		RedirectURI        string    `json:"redirect_uri"`
+		linkProofWire
+		InvitationToken *string `json:"invitation_token,omitempty"`
+	}{FederationConfigID: in.FederationConfigID, RedirectURI: in.RedirectURI, linkProofWire: proof}
+	if in.InvitationToken != "" {
+		token := in.InvitationToken.expose()
+		wire.InvitationToken = &token
+	}
+	return sendFederationLink[ProviderLinkStart](ctx, c, managementCall{
+		operation:    operation,
+		method:       http.MethodPost,
+		pathTemplate: federationLinksStartPath,
+		path:         federationLinksStartPath,
+		body:         wire,
+	})
+}
+
+// UnlinkProviderWithProof is UnlinkProvider with a LinkProof in place of the
+// password (contract 1.75). Sent once.
+func (c *Client) UnlinkProviderWithProof(ctx context.Context, linkID uuid.UUID, proof LinkProof) error {
+	const operation = "federation_links.unlink"
+	wire, err := proof.wire(operation)
+	if err != nil {
+		return err
+	}
+	_, err = sendFederationLinkRaw(ctx, c, managementCall{
+		operation:    operation,
+		method:       http.MethodDelete,
+		pathTemplate: federationLinksPath + "/{link_id}",
+		path:         fmt.Sprintf("%s/%s", federationLinksPath, linkID.String()),
+		body:         wire,
+	})
+	return err
+}
+
+// ProviderLinkOffer describes a link offer. Everything in it is as the provider
+// reported it; nothing is read from the existing account.
+type ProviderLinkOffer struct {
+	// ProviderName is the provider's display name.
+	ProviderName string `json:"provider_name"`
+	// ProviderKind is the provider's kind, decoded openly.
+	ProviderKind string `json:"provider_kind"`
+	// FederationConfigID is the provider the sign-in used.
+	FederationConfigID uuid.UUID `json:"federation_config_id"`
+	// ExternalAccount is the address the provider reported or, when it gave no
+	// name, its subject masked to the last four characters.
+	ExternalAccount string `json:"external_account"`
+	// ExternalName is the provider's name for the person, if it gave one. Show it
+	// together with ExternalAccount before asking for a password.
+	ExternalName *string `json:"external_name,omitempty"`
+	// Email is the address, to fill in on a sign-in form.
+	Email string `json:"email"`
+	// OrgSlug is the organization to sign in to.
+	OrgSlug string `json:"org_slug"`
+	// TenantSlug is the tenant to sign in to; nil for the organization's own
+	// scope.
+	TenantSlug *string `json:"tenant_slug,omitempty"`
+	// ExpiresInSecs is how long the offer still lives.
+	ExpiresInSecs int64 `json:"expires_in_secs"`
+}
+
+type linkOfferWire struct {
+	Offer string `json:"offer"`
+}
+
+// GetProviderLinkOffer performs POST /api/v1/auth/federation/link-offer
+// (contract 1.75): what a LinkOffer of a refused federation sign-in would link.
+// It needs no session, but must run on the Client that made that sign-in: the
+// offer works only in its cookie jar. Read only. A 401 (*AuthError with
+// ReasonCode link_offer_invalid) says the offer is gone. Sent once.
+//
+// An offer tells nothing about the account: do not conclude from it that the
+// account has a password.
+func (c *Client) GetProviderLinkOffer(ctx context.Context, offer Sensitive) (ProviderLinkOffer, error) {
+	raw, err := c.sendLinkOffer(ctx, "federation_links.offer_describe", offerDescribePath, offer)
+	var out ProviderLinkOffer
+	if err != nil {
+		return out, err
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return out, deserErr(err)
+	}
+	return out, nil
+}
+
+// DeclineProviderLinkOffer performs
+// POST /api/v1/auth/federation/link-offer/decline (contract 1.75). The server
+// answers 204 also when the offer is already gone. Sent once.
+func (c *Client) DeclineProviderLinkOffer(ctx context.Context, offer Sensitive) error {
+	_, err := c.sendLinkOffer(ctx, "federation_links.offer_decline", offerDeclinePath, offer)
+	return err
+}
+
+// AcceptProviderLinkOffer performs
+// POST /api/v1/users/me/federation-links/offer/complete (contract 1.75): link
+// the offer's provider account to the signed-in account. Call it after an
+// ordinary sign-in (second factor included) made after the offer, on the SAME
+// Client; pass a nil proof. A session made before the offer, or through a
+// provider, also needs a proof.
+//
+// Errors, offer kept: 409 *ConflictError with ReasonCode
+// signed_in_to_another_account; 403 *AuthzError with ErrorCode step_up_required
+// (ReasonCode current_password: send the password; none: send a step-up token)
+// or step_up_unavailable; 401 *AuthError without ReasonCode (the proof was
+// wrong). A 401 with ReasonCode link_offer_invalid says the offer is gone. Sent
+// once.
+func (c *Client) AcceptProviderLinkOffer(ctx context.Context, offer Sensitive, proof *LinkProof) (ProviderLinkResult, error) {
+	const operation = "federation_links.offer_complete"
+	wire := struct {
+		linkOfferWire
+		linkProofWire
+	}{linkOfferWire: linkOfferWire{Offer: offer.expose()}}
+	if proof != nil {
+		p, err := proof.wire(operation)
+		if err != nil {
+			return ProviderLinkResult{}, err
+		}
+		wire.linkProofWire = p
+	}
+	return sendFederationLink[ProviderLinkResult](ctx, c, managementCall{
+		operation:    operation,
+		method:       http.MethodPost,
+		pathTemplate: offerAcceptPath,
+		path:         offerAcceptPath,
+		body:         wire,
+	})
+}
+
+// sendLinkOffer sends one public offer request, with the Client's cookie jar and
+// no session credential of its own; a 401 starts no refresh.
+func (c *Client) sendLinkOffer(ctx context.Context, operation, path string, offer Sensitive) ([]byte, error) {
+	if err := c.ensureOpen(); err != nil {
+		return nil, err
+	}
+	if err := c.checkPin(ctx); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(linkOfferWire{Offer: offer.expose()})
+	if err != nil {
+		return nil, &NetworkError{Message: operation + ": could not encode the request body"}
+	}
+	req, err := c.newRequest(ctx, http.MethodPost, path, bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	sp := c.telemetry.startRequest(operation, http.MethodPost, path, 1)
+	resp, _, err := c.send(req, sendOptions{signIn: true})
+	if err != nil {
+		sp.end(0, OutcomeFailure)
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		sp.end(resp.StatusCode, OutcomeFailure)
+		return nil, &NetworkError{Message: fmt.Sprintf("%s: could not read the server's response: %v", operation, err)}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		sp.end(resp.StatusCode, OutcomeFailure)
+		return nil, managementError(operation, resp, body)
+	}
+	sp.end(resp.StatusCode, OutcomeSuccess)
+	return body, nil
 }

@@ -21,7 +21,7 @@ func n15Serve(t *testing.T, guard func(http.Handler) http.Handler, claims testCl
 	priv, pubJWK := generateTestKey(t, "kid-1")
 	verifier := newTestVerifier(t, newTestJWKSServer(t, pubJWK))
 	rec := &recordingHandler{}
-	h := Middleware(verifier, testConfiguredTenant)(guard(rec.handler()))
+	h := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())(guard(rec.handler()))
 
 	req := httptest.NewRequest(http.MethodGet, "/admin", nil)
 	req.Header.Set("Authorization", "Bearer "+signTestToken(t, priv, "kid-1", claims))
@@ -94,7 +94,7 @@ func TestRequireRole_N15_RolesClaimNotAnArrayFailsClosed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := &recordingHandler{}
-			h := Middleware(verifier, testConfiguredTenant)(RequireRole("admin")(rec.handler()))
+			h := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())(RequireRole("admin")(rec.handler()))
 			body := `{"sub":"user-123","tenant_id":"` + testConfiguredTenant + `","exp":` + strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10) + `,"scope":"openid admin","roles":` + payload + `}`
 			req := httptest.NewRequest(http.MethodGet, "/admin", nil)
 			req.Header.Set("Authorization", "Bearer "+signTestTokenRaw(t, priv, "kid-1", []byte(body)))

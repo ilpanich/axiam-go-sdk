@@ -16,6 +16,10 @@
 //  3. Guard a route with middleware.RequireAccess(..., WithUmaChallenge(...)),
 //     so a denial carries `WWW-Authenticate: UMA` with a fresh ticket.
 //
+// Set AXIAM_TENANT_ID (the tenant UUID), the OAuth2 client's
+// AXIAM_OIDC_CLIENT_ID and _SECRET, and a service account's
+// AXIAM_SERVICE_CLIENT_ID and _SECRET.
+//
 // Its counterpart is examples/uma-client, which consumes that header.
 //
 // This example is illustrative/compilable — it starts a real net/http server
@@ -35,6 +39,7 @@ import (
 	"os"
 
 	axiam "github.com/ilpanich/axiam-go-sdk"
+	"github.com/ilpanich/axiam-go-sdk/examples/internal/serviceaccount"
 	"github.com/ilpanich/axiam-go-sdk/middleware"
 )
 
@@ -42,6 +47,8 @@ func main() {
 	ctx := context.Background()
 	baseURL := getenv("AXIAM_BASE_URL", "https://localhost:8443")
 	tenantSlug := getenv("AXIAM_TENANT_SLUG", "acme")
+	// The guard and the token endpoint both need the tenant UUID.
+	tenantID := os.Getenv("AXIAM_TENANT_ID")
 	listenAddr := getenv("AXIAM_LISTEN_ADDR", "127.0.0.1:8081")
 
 	client, err := axiam.NewClient(baseURL, tenantSlug,
@@ -49,6 +56,19 @@ func main() {
 		axiam.WithOidcClientSecret(getenv("AXIAM_OIDC_CLIENT_SECRET", "resource-server-secret")))
 	if err != nil {
 		log.Fatalf("failed to construct client: %v", err)
+	}
+
+	// Decisions about the caller are asked by a second client, signed in as a
+	// service account whose role grants authz:check_as: an OAuth2 client's own
+	// token, such as the PAT below, is not admitted on the authorization check.
+	decisions, err := axiam.NewClient(baseURL, tenantSlug,
+		axiam.WithOidcClientID(os.Getenv("AXIAM_SERVICE_CLIENT_ID")),
+		axiam.WithOidcClientSecret(os.Getenv("AXIAM_SERVICE_CLIENT_SECRET")))
+	if err != nil {
+		log.Fatalf("failed to construct client: %v", err)
+	}
+	if err := serviceaccount.SignIn(ctx, decisions, tenantID, nil); err != nil {
+		log.Fatalf("service account sign-in: %v", err)
 	}
 
 	verifier, err := axiam.NewJWKSVerifier(ctx, baseURL, nil)
@@ -62,11 +82,14 @@ func main() {
 	// a user token, and not this client's ambient session — the SDK will not
 	// substitute either, and the Protection API would refuse them anyway.
 	session, err := client.LoginClientCredentials(ctx, axiam.LoginClientCredentialsParams{
-		Scope: axiam.UmaProtectionScope,
+		Scope:    axiam.UmaProtectionScope,
+		TenantID: tenantID,
 	})
 	if err != nil {
 		log.Fatalf("failed to mint a PAT: %v", err)
 	}
+	// A long-running service mints a new PAT before this one expires; until
+	// then a denial is still a 403, without a ticket.
 	pat := session.AccessToken
 
 	// ---- 2. Registration ----
@@ -109,11 +132,18 @@ func main() {
 	// ordinary §11 guard and a denial is a bare 403; with it, the denial
 	// carries a ticket and the caller can act on it.
 	mux.Handle("/invoices/{invoiceID}", middleware.RequireAccess(
-		client, "invoices:read", middleware.ResourceFromPath("invoiceID"),
+		decisions, "invoices:read", middleware.ResourceFromPath("invoiceID"),
 		middleware.WithUmaChallenge(challenger),
 	)(http.HandlerFunc(invoiceHandler)))
 
-	guarded := middleware.Middleware(verifier, tenantSlug)(mux)
+	// The RPT a caller comes back with carries aud "axiam:user", and is refused
+	// unless the guard opts in (§10.1 rule 14): this service is a UMA resource
+	// server. RequireAccess then holds it to the permissions it names; a route
+	// behind the guard alone would have to read User.Permissions itself.
+	guarded := middleware.Middleware(verifier, tenantID,
+		middleware.WithExpectedAudience("axiam:user"),
+		middleware.WithAcceptPermissionTokens(),
+	)(mux)
 
 	fmt.Printf("registered invoice-7 as %s\n", registered.ID)
 	fmt.Printf("try:  curl -i http://%s/invoices/%s\n", listenAddr, registered.ID)

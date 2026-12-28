@@ -112,9 +112,9 @@ func WithOidcClientID(clientID string) Option {
 
 // WithOidcClientSecret configures a confidential client's client_secret
 // (CONTRACT.md §12.1), held behind Sensitive (§12.5). Omit for a public
-// client: LoginClientCredentials, Introspect and Revoke then return an
-// *AuthError client-side, without a wire call (§12.1 note 4 — a public
-// client cannot call them).
+// client: LoginClientCredentials and Introspect then return an *AuthError
+// client-side, without a wire call (§12.1 note 4 — a public client cannot
+// call them). Revoke works for a public client.
 func WithOidcClientSecret(clientSecret string) Option {
 	return func(c *clientConfig) { c.oidcClientSecret = Sensitive(clientSecret) }
 }
@@ -237,6 +237,7 @@ type oidcState struct {
 
 	adoptedMu    sync.Mutex
 	adoptedToken Sensitive
+	adoptedGrant bearerGrant
 }
 
 // ---------------------------------------------------------------------------
@@ -471,6 +472,11 @@ func (c *Client) OidcExchange(ctx context.Context, params OidcExchangeParams) (O
 		return OidcTokenSet{}, err
 	}
 
+	// This exchange asked for openid: an answer without an id_token would skip
+	// the signature, audience and nonce checks (§12.4), so none of it is used.
+	if wire.IDToken == nil || *wire.IDToken == "" {
+		return OidcTokenSet{}, idTokenAuthError(ReasonIDTokenMissing, "the code exchange returned no id_token")
+	}
 	return c.toTokenSet(ctx, wire, configuration, idTokenExpectations{
 		issuer:       configuration.Issuer,
 		clientID:     c.session.oidc.clientID,
@@ -657,6 +663,7 @@ func (c *Client) doOidcRefresh(ctx context.Context, params OidcRefreshParams) (O
 // not constructed with WithOidcClientSecret — this grant cannot be
 // performed by a public client.
 func (c *Client) LoginClientCredentials(ctx context.Context, params LoginClientCredentialsParams) (OidcTokenSet, error) {
+	signingIn := c.beginSignIn()
 	configuration, err := c.resolveOidcConfiguration(ctx, params.Configuration)
 	if err != nil {
 		return OidcTokenSet{}, err
@@ -698,9 +705,9 @@ func (c *Client) LoginClientCredentials(ctx context.Context, params LoginClientC
 		// must not survive it) and replaces any adopted §6.1 device
 		// credential (N4.4's "client-credentials adoption" is one of the
 		// session-establishing calls that does).
-		c.resetScopeUnknown()
-		c.replaceDeviceCredential()
-		c.adoptOidcCredential(tokenSet.AccessToken)
+		if err := c.adoptBearer(signingIn, func() { c.adoptAsBearer(tokenSet.AccessToken, sessionlessGrant) }); err != nil {
+			return OidcTokenSet{}, err
+		}
 	}
 	return tokenSet, nil
 }
@@ -771,22 +778,19 @@ func (c *Client) Introspect(ctx context.Context, params IntrospectParams) (Intro
 // *NetworkError (revoke returning void does not make a server error
 // "success").
 //
-// Returns *AuthError, client-side with no wire call, when the Client was
-// not constructed with WithOidcClientSecret.
+// A public client (no WithOidcClientSecret) sends its client_id alone.
 func (c *Client) Revoke(ctx context.Context, params RevokeParams) error {
 	configuration, err := c.resolveOidcConfiguration(ctx, params.Configuration)
 	if err != nil {
 		return err
 	}
-	secret, err := c.requireOidcClientSecret("Revoke")
-	if err != nil {
-		return err
-	}
-
 	form := url.Values{}
 	form.Set("token", params.Token.expose())
 	form.Set("client_id", c.session.oidc.clientID)
-	form.Set("client_secret", secret)
+	// A public client authenticates with its client_id alone (RFC 7009 §2.1).
+	if secret := c.session.oidc.clientSecret; secret != "" {
+		form.Set("client_secret", secret.expose())
+	}
 	if params.TokenTypeHint != "" {
 		form.Set("token_type_hint", params.TokenTypeHint)
 	}
@@ -1124,6 +1128,8 @@ func (c *Client) completeFederationSession(
 	body map[string]string,
 	operation string,
 ) (SsoCompleteResult, error) {
+	signingIn := c.beginSignIn()
+
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return SsoCompleteResult{}, &NetworkError{Message: fmt.Sprintf("failed to encode %s request: %v", operation, err)}
@@ -1134,14 +1140,14 @@ func (c *Client) completeFederationSession(
 		return SsoCompleteResult{}, err
 	}
 
-	resp, err := c.doRequest(req)
+	resp, err := c.signInSend(signingIn, req)
 	if err != nil {
 		return SsoCompleteResult{}, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return SsoCompleteResult{}, mapErrorResponse(resp)
+		return SsoCompleteResult{}, mapFederationSignInError(resp)
 	}
 
 	var wire ssoLoginSuccessResponseWire
@@ -1149,16 +1155,9 @@ func (c *Client) completeFederationSession(
 		return SsoCompleteResult{}, deserErr(err)
 	}
 
-	if err := c.absorbSessionCookies(); err != nil {
+	if err := c.adoptCookieSession(signingIn, nil); err != nil {
 		return SsoCompleteResult{}, err
 	}
-	// A completed federation sign-in is a new session, possibly as a
-	// different principal, and its response carries no LoginUserInfo:
-	// forget the previous principal's decisions (§17) and its §5.2 reach,
-	// so ActingTenant does not gate on a stale report (§5.2 rule 1).
-	c.onCredentialChange()
-	c.resetScopeUnknown()
-	c.replaceDeviceCredential()
 
 	return SsoCompleteResult{
 		UserID:      wire.UserID,

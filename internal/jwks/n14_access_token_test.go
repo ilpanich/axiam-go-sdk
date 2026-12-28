@@ -72,7 +72,7 @@ func TestVerifyAccessToken_N14_RulesTenToTwelve(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewVerifier: %v", err)
 	}
-	opts := ValidationOptions{Tenant: n14Tenant} // no expected audience
+	opts := ValidationOptions{Tenant: n14Tenant, AcceptAnyTenantAudience: true} // no expected audience
 
 	refused := []struct {
 		name string

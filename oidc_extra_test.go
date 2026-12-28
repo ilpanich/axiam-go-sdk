@@ -35,7 +35,8 @@ func TestWithOidcClockSkew_Clamped(t *testing.T) {
 func TestOidcExchange_UsesPreFetchedConfiguration(t *testing.T) {
 	srv := newOidcTestServer(t)
 	srv.TokenHandler = func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(t, w, map[string]any{"access_token": "tok", "token_type": "Bearer", "expires_in": 900})
+		writeJSON(t, w, map[string]any{"access_token": "tok", "token_type": "Bearer", "expires_in": 900,
+			"id_token": signIDTokenEdDSA(t, srv.Priv, srv.Kid, validIDTokenClaims(srv.Server, testClientID, "n"))})
 	}
 	client, err := NewClient(srv.URL, "acme", WithOidcClientID(testClientID))
 	if err != nil {

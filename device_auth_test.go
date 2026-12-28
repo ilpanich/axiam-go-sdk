@@ -15,6 +15,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -516,23 +517,27 @@ func TestLogout_ClearsTheDeviceCredential(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	// A cookie session must exist for Logout to proceed (it reads the jti
-	// off the axiam_access cookie), so establish one before adopting the
-	// device credential on top of it — the mixed-mode scenario rule 4
-	// describes.
+	// A cookie session first, then the device credential on top of it: the
+	// mixed-mode scenario rule 4 describes.
 	if _, err := client.Login(context.Background(), randomPassword(t), randomPassword(t)); err != nil {
 		t.Fatalf("Login: %v", err)
 	}
 	if _, err := client.AuthenticateDevice(context.Background()); err != nil {
 		t.Fatalf("AuthenticateDevice: %v", err)
 	}
+	// Adopting the device credential was a login: the cookie session held
+	// before is gone, and a device token names no session, so Logout discards
+	// it and succeeds.
 	if err := client.Logout(context.Background()); err != nil {
 		t.Fatalf("Logout: %v", err)
 	}
-	if _, err := client.Resources().List(context.Background(), PageRequest{}); err != nil {
-		t.Fatalf("List: %v", err)
+	// §9 rule 8: after a logout an authenticated call fails without being
+	// sent, so no credential can travel with it.
+	var authErr *AuthError
+	if _, err := client.Resources().List(context.Background(), PageRequest{}); !errors.As(err, &authErr) {
+		t.Fatalf("List after logout: want *AuthError, got %v", err)
 	}
-	if sawAuth == "Bearer device-tok-postlogout" {
-		t.Fatal("Logout() must clear the §6.1 device credential — a later management call still carried it")
+	if sawAuth != "" {
+		t.Fatalf("a management call reached the server after Logout: %q", sawAuth)
 	}
 }

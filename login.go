@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ilpanich/axiam-go-sdk/internal/refreshguard"
+	"github.com/ilpanich/axiam-go-sdk/internal/sendmark"
 )
 
 const (
@@ -24,6 +26,7 @@ const (
 	logoutPath    = "/api/v1/auth/logout"
 	accessCookie  = "axiam_access"
 	refreshCookie = "axiam_refresh"
+	csrfCookie    = "axiam_csrf"
 )
 
 // ---------------------------------------------------------------------------
@@ -285,33 +288,6 @@ func splitJWT(token string) []string {
 // Shared post-success handling: extract cookies, decode claims, cache state
 // ---------------------------------------------------------------------------
 
-// absorbSessionCookies reads the access/refresh tokens the server just set
-// via Set-Cookie (already captured by the SDK's cookie jar), decodes the
-// access token's org_id claim (RESEARCH.md Pitfall 3) and caches it, and
-// seeds the refresh guard so a subsequent 401 has the correct observed
-// baseline.
-func (c *Client) absorbSessionCookies() error {
-	access := c.cookieValue(accessCookie)
-	if access == "" {
-		return &AuthError{Message: "server response did not set the axiam_access cookie"}
-	}
-	refresh := c.cookieValue(refreshCookie)
-
-	claims, err := decodeUnverifiedClaims(access)
-	if err != nil {
-		return &AuthError{Message: fmt.Sprintf("failed to decode access token claims: %v", err)}
-	}
-
-	if claims.OrgID != "" {
-		if orgUUID, err := uuid.Parse(claims.OrgID); err == nil {
-			c.setResolvedOrgID(orgUUID)
-		}
-	}
-
-	c.session.guard.Load().Seed(refreshguard.Sensitive(access), refreshguard.Sensitive(refresh), claims.Exp)
-	return nil
-}
-
 // cookieValue reads a named cookie's value out of the SDK's cookie jar for
 // the client's configured base URL.
 func (c *Client) cookieValue(name string) string {
@@ -336,9 +312,11 @@ func (c *Client) Login(ctx context.Context, email, password string) (LoginResult
 	if err := c.ensureOpen(); err != nil {
 		return LoginResult{}, err
 	}
-	c.onCredentialChange()
-	c.resetScopeUnknown()
-	c.replaceDeviceCredential()
+	return c.login(ctx, c.beginSignIn(), email, password)
+}
+
+// login is Login under a sign-in already begun.
+func (c *Client) login(ctx context.Context, signingIn *signIn, email, password string) (LoginResult, error) {
 
 	body := c.buildLoginBody(email, password)
 	payload, err := json.Marshal(body)
@@ -351,7 +329,7 @@ func (c *Client) Login(ctx context.Context, email, password string) (LoginResult
 		return LoginResult{}, err
 	}
 
-	resp, err := c.doRequest(req)
+	resp, err := c.signInSend(signingIn, req)
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -359,11 +337,14 @@ func (c *Client) Login(ctx context.Context, email, password string) (LoginResult
 
 	switch resp.StatusCode {
 	case http.StatusOK:
-		return c.completeLogin(resp.Body)
+		return c.completeLogin(signingIn, resp.Body)
 	case http.StatusAccepted:
 		var wire mfaRequiredResponseWire
 		if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
 			return LoginResult{}, deserErr(err)
+		}
+		if err := c.requireWanted(signingIn); err != nil {
+			return LoginResult{}, err
 		}
 		return LoginResult{
 			MFARequired:      true,
@@ -371,29 +352,35 @@ func (c *Client) Login(ctx context.Context, email, password string) (LoginResult
 			AvailableMethods: wire.AvailableMethods,
 		}, nil
 	case http.StatusForbidden:
-		// CONTRACT.md §25.2 rule 1: a 403 carrying mfa_setup_required is an
-		// OUTCOME, not a refusal.
-		//
-		// Matched on the body's own discriminant rather than the status alone:
-		// a genuine authorization refusal is also a 403, and only one of the
-		// two carries a setup_token. The body is read into a buffer first so a
-		// non-matching 403 still reaches mapErrorResponse with its message
-		// intact.
-		body, readErr := io.ReadAll(resp.Body)
-		if readErr == nil {
-			var wire mfaSetupRequiredResponseWire
-			if json.Unmarshal(body, &wire) == nil && wire.MfaSetupRequired && wire.SetupToken != "" {
-				return LoginResult{
-					MFASetupRequired: true,
-					SetupToken:       Sensitive(wire.SetupToken),
-				}, nil
-			}
-		}
-		resp.Body = io.NopCloser(bytes.NewReader(body))
-		return LoginResult{}, mapErrorResponse(resp)
+		return c.mfaSetupOutcome(signingIn, resp)
 	default:
 		return LoginResult{}, mapErrorResponse(resp)
 	}
+}
+
+// mfaSetupOutcome reads the 403 of a login, plain or OPAQUE.
+//
+// CONTRACT.md §25.2 rule 1: a 403 carrying mfa_setup_required is an OUTCOME,
+// not a refusal. It is matched on the body's own discriminant rather than the
+// status alone: a genuine authorization refusal is also a 403, and only one of
+// the two carries a setup_token. The body is read into a buffer first so a
+// non-matching 403 still reaches mapErrorResponse with its message intact.
+func (c *Client) mfaSetupOutcome(signingIn *signIn, resp *http.Response) (LoginResult, error) {
+	body, readErr := io.ReadAll(resp.Body)
+	if readErr == nil {
+		var wire mfaSetupRequiredResponseWire
+		if json.Unmarshal(body, &wire) == nil && wire.MfaSetupRequired && wire.SetupToken != "" {
+			if err := c.requireWanted(signingIn); err != nil {
+				return LoginResult{}, err
+			}
+			return LoginResult{
+				MFASetupRequired: true,
+				SetupToken:       Sensitive(wire.SetupToken),
+			}, nil
+		}
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return LoginResult{}, mapErrorResponse(resp)
 }
 
 // VerifyMfa performs POST /api/v1/auth/mfa/verify (CONTRACT.md §1),
@@ -403,9 +390,7 @@ func (c *Client) VerifyMfa(ctx context.Context, mfaToken Sensitive, code string)
 	if err := c.ensureOpen(); err != nil {
 		return LoginResult{}, err
 	}
-	c.onCredentialChange()
-	c.resetScopeUnknown()
-	c.replaceDeviceCredential()
+	signingIn := c.beginSignIn()
 
 	body := mfaVerifyRequestBody{
 		ChallengeToken: mfaToken.expose(),
@@ -421,7 +406,7 @@ func (c *Client) VerifyMfa(ctx context.Context, mfaToken Sensitive, code string)
 		return LoginResult{}, err
 	}
 
-	resp, err := c.doRequest(req)
+	resp, err := c.signInSend(signingIn, req)
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -431,7 +416,7 @@ func (c *Client) VerifyMfa(ctx context.Context, mfaToken Sensitive, code string)
 		return LoginResult{}, mapErrorResponse(resp)
 	}
 
-	return c.completeLogin(resp.Body)
+	return c.completeLogin(signingIn, resp.Body)
 }
 
 // completeLogin turns a 200 login-success body into a LoginResult and leaves
@@ -439,13 +424,10 @@ func (c *Client) VerifyMfa(ctx context.Context, mfaToken Sensitive, code string)
 // cookies, and records the principal's tenant and reachable scope. Shared by
 // every endpoint that ends a sign-in with the same body (Login, VerifyMfa,
 // MfaSetupConfirm, the OPAQUE and WebAuthn completions).
-func (c *Client) completeLogin(body io.Reader) (LoginResult, error) {
+func (c *Client) completeLogin(signingIn *signIn, body io.Reader) (LoginResult, error) {
 	var wire loginSuccessResponseWire
 	if err := json.NewDecoder(body).Decode(&wire); err != nil {
 		return LoginResult{}, deserErr(err)
-	}
-	if err := c.absorbSessionCookies(); err != nil {
-		return LoginResult{}, err
 	}
 	result := LoginResult{
 		SessionID:         wire.SessionID.String(),
@@ -453,11 +435,12 @@ func (c *Client) completeLogin(body io.Reader) (LoginResult, error) {
 		OrganizationLevel: wire.User.OrganizationLevel,
 	}
 	principalScope(wire.User, &result)
-	// §5.2.2: remember where this principal lives, so a later
-	// OpaqueEnrollmentForSelf seals against the account's own tenant
-	// without a second round trip.
-	c.setPrincipalTenantID(result.PrincipalTenantID)
-	c.setScope(result.OrganizationLevel, result.ReachableTenantIDs)
+	if err := c.adoptCookieSession(signingIn, func() {
+		c.setPrincipalTenantID(result.PrincipalTenantID)
+		c.setScope(result.OrganizationLevel, result.ReachableTenantIDs)
+	}); err != nil {
+		return LoginResult{}, err
+	}
 	return result, nil
 }
 
@@ -469,11 +452,58 @@ func (c *Client) Refresh(ctx context.Context) error {
 	if err := c.ensureOpen(); err != nil {
 		return err
 	}
+	// §17.1 rule 9: the memo is keyed by subject, and a refresh can change
+	// what that subject resolves to.
 	c.onCredentialChange()
 
-	observedAccess := c.cookieValue(accessCookie)
-	if observedAccess == "" {
+	// A refresh made for a request already sent belongs to that request's
+	// session (§9 rule 8).
+	if mark, ok := sendmark.From(ctx); ok {
+		if err := c.boundToSender(mark); err != nil {
+			return err
+		}
+		// The token was renewed after that request went out: it is repeated
+		// with the new one, without a second refresh.
+		if c.renewedSince(mark.SentAt) {
+			return nil
+		}
+	}
+	return c.refresh(ctx, nil, "")
+}
+
+// refreshTarget is the guard of the session, read together with its
+// generation; false after a logout or close.
+func (c *Client) refreshTarget() (*refreshguard.Guard, uint64, bool) {
+	c.session.credMu.Lock()
+	defer c.session.credMu.Unlock()
+	return c.session.guard.Load(), c.session.credEpoch, !c.session.signedOut
+}
+
+// refresh refreshes the session's tokens. expected, when set, is the session
+// the caller's request belongs to; observed is the access token a refused
+// request found current ("" for an explicit refresh), so that a refresh which
+// has already replaced it is not repeated (§9 rule 6(d)).
+func (c *Client) refresh(ctx context.Context, expected *uint64, observed string) error {
+	guard, epoch, ok := c.refreshTarget()
+	if !ok {
+		return &AuthError{Message: "no session to refresh: the client is logged out"}
+	}
+	if expected != nil && *expected != epoch {
+		return errSessionChanged()
+	}
+
+	// The jar drops an expired access cookie, which is when a refresh is
+	// needed: the identifiers kept at sign-in are enough to go on.
+	cookie := c.cookieValue(accessCookie)
+	if _, kept := c.keptTenantID(); cookie == "" && !kept {
 		return &AuthError{Message: "no access token to refresh — call Login() first"}
+	}
+	if observed == "" {
+		if cached, has := guard.CachedAccessToken(); has {
+			observed = string(cached)
+		} else {
+			observed = cookie
+		}
 	}
 
 	tenantID, ok := c.resolvedOrgTenantID()
@@ -485,43 +515,69 @@ func (c *Client) Refresh(ctx context.Context) error {
 		return &AuthError{Message: "org_id could not be resolved; Login() must succeed before Refresh() — supply WithOrgID/WithOrgSlug or call Login() first"}
 	}
 
-	_, err := c.session.guard.Load().RefreshIfNeeded(ctx, observedAccess, func(ctx context.Context) (refreshguard.RefreshedTokens, error) {
-		body := refreshRequestBody{TenantID: tenantID, OrgID: orgID}
-		payload, err := json.Marshal(body)
+	_, err := guard.RefreshIfNeeded(ctx, observed, func(ctx context.Context) (tokens refreshguard.RefreshedTokens, err error) {
+		flight := &refreshFlight{done: make(chan struct{})}
+		defer func() {
+			flight.err = err
+			c.session.credMu.Lock()
+			if c.session.inflight == flight {
+				c.session.inflight = nil
+			}
+			c.session.credMu.Unlock()
+			close(flight.done)
+		}()
+
+		payload, err := json.Marshal(refreshRequestBody{TenantID: tenantID, OrgID: orgID})
 		if err != nil {
-			return refreshguard.RefreshedTokens{}, &NetworkError{Message: fmt.Sprintf("failed to encode refresh request: %v", err)}
+			return tokens, &NetworkError{Message: fmt.Sprintf("failed to encode refresh request: %v", err)}
 		}
 
 		req, err := c.newRequest(ctx, http.MethodPost, refreshPath, bytes.NewReader(payload))
 		if err != nil {
-			return refreshguard.RefreshedTokens{}, err
+			return tokens, err
 		}
 
-		resp, err := c.doRequest(req)
+		if hook := c.session.beforeRefreshSend; hook != nil {
+			c.session.beforeRefreshSend = nil
+			hook()
+		}
+
+		// The session is checked together with reading its cookies, as the
+		// last step before the request goes out (§9 rule 10).
+		resp, sent, err := c.send(req, sendOptions{
+			only:  &epoch,
+			hold:  true,
+			bound: true,
+			sent:  func() { c.session.inflight = flight },
+		})
 		if err != nil {
-			return refreshguard.RefreshedTokens{}, err
+			return tokens, err
 		}
 		defer resp.Body.Close()
+		flight.status, flight.held, flight.csrf = resp.StatusCode, sent.held, sent.csrf
+		if !c.commit(sent) {
+			return tokens, errSessionChanged()
+		}
 
 		if resp.StatusCode != http.StatusOK {
-			// §9.3: 401 (or any non-200) on the refresh call itself is
-			// propagated as-is — no retry loop.
-			return refreshguard.RefreshedTokens{}, mapErrorResponse(resp)
+			return tokens, mapErrorResponse(resp)
 		}
 
 		var wire refreshSuccessResponseWire
 		if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
-			return refreshguard.RefreshedTokens{}, deserErr(err)
+			return tokens, deserErr(err)
 		}
+		c.session.memo.clear()
+		c.noteRenewal()
 
 		newAccess := c.cookieValue(accessCookie)
 		if newAccess == "" {
-			return refreshguard.RefreshedTokens{}, &AuthError{Message: "refresh response did not set axiam_access"}
+			return tokens, &AuthError{Message: "refresh response did not set axiam_access"}
 		}
 		newRefresh := c.cookieValue(refreshCookie)
 		claims, err := decodeUnverifiedClaims(newAccess)
 		if err != nil {
-			return refreshguard.RefreshedTokens{}, &AuthError{Message: fmt.Sprintf("failed to decode refreshed access token claims: %v", err)}
+			return tokens, &AuthError{Message: fmt.Sprintf("failed to decode refreshed access token claims: %v", err)}
 		}
 		return refreshguard.RefreshedTokens{
 			Access:  refreshguard.Sensitive(newAccess),
@@ -530,55 +586,17 @@ func (c *Client) Refresh(ctx context.Context) error {
 		}, nil
 	})
 
+	// Whatever the shared call returned, a session change since this caller
+	// began makes it moot for this caller (§9 rule 8).
+	if changed := c.ensureSameSession(epoch); changed != nil {
+		return changed
+	}
+	// A caller that stopped waiting is a transport failure (§2), with the
+	// context's error as its cause. The shared refresh goes on.
+	if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+		return newNetworkError(fmt.Sprintf("refresh abandoned by its caller: %v", ctxErr), nil, ctxErr)
+	}
 	return err
-}
-
-// Logout performs POST /api/v1/auth/logout (CONTRACT.md §1) and clears
-// in-memory token state.
-func (c *Client) Logout(ctx context.Context) error {
-	if err := c.ensureOpen(); err != nil {
-		return err
-	}
-	c.onCredentialChange()
-	c.resetScopeUnknown()
-	c.replaceDeviceCredential()
-
-	access := c.cookieValue(accessCookie)
-	if access == "" {
-		return &AuthError{Message: "no active session to log out"}
-	}
-	claims, err := decodeUnverifiedClaims(access)
-	if err != nil {
-		return &AuthError{Message: fmt.Sprintf("failed to decode access token claims: %v", err)}
-	}
-	sessionID, err := uuid.Parse(claims.Jti)
-	if err != nil {
-		return &AuthError{Message: "access token has no session id (jti) to log out"}
-	}
-
-	body := logoutRequestBody{SessionID: sessionID}
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return &NetworkError{Message: fmt.Sprintf("failed to encode logout request: %v", err)}
-	}
-
-	req, err := c.newRequest(ctx, http.MethodPost, logoutPath, bytes.NewReader(payload))
-	if err != nil {
-		return err
-	}
-
-	resp, err := c.doRequest(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 300 {
-		return mapErrorResponse(resp)
-	}
-
-	c.session.guard.Store(&refreshguard.Guard{})
-	return nil
 }
 
 func (c *Client) buildLoginBody(email, password string) loginRequestBody {
@@ -605,11 +623,23 @@ func (c *Client) buildWorkspaceBody() workspaceBody {
 	return body
 }
 
-// resolvedOrgTenantID returns the tenant UUID to send in the Refresh body.
-// The server's RefreshRequest requires a UUID (not a slug) — resolved from
-// the access token's tenant_id claim after login, since the client may
-// have been constructed with a tenant SLUG.
+// uuidOrNil parses a claim that names a UUID, or returns nil.
+func uuidOrNil(claim string) *uuid.UUID {
+	id, err := uuid.Parse(claim)
+	if err != nil {
+		return nil
+	}
+	return &id
+}
+
+// resolvedOrgTenantID returns the session's tenant UUID. The server's
+// RefreshRequest requires a UUID (not a slug) — resolved from the access
+// token's tenant_id claim at sign-in and kept with the session, since the
+// client may have been constructed with a tenant SLUG.
 func (c *Client) resolvedOrgTenantID() (uuid.UUID, bool) {
+	if id, ok := c.keptTenantID(); ok {
+		return id, true
+	}
 	access := c.cookieValue(accessCookie)
 	if access == "" {
 		return uuid.UUID{}, false
@@ -649,6 +679,22 @@ func mapErrorResponse(resp *http.Response) error {
 	}
 	if netErr, ok := err.(*NetworkError); ok {
 		netErr.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
+	}
+	return err
+}
+
+// mapFederationSignInError is mapErrorResponse for a federation sign-in: a
+// refusal also carries the server's `error`, `reason_code`, `message` and, on a
+// 409 whose address already has an account, the `link_offer` (contract 1.75).
+func mapFederationSignInError(resp *http.Response) error {
+	_, body := readBodyForError(resp.Body)
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	err := mapErrorResponse(resp)
+	var authzErr *AuthzError
+	if errors.As(err, &authzErr) {
+		parsed := parseLinkError(body)
+		authzErr.ErrorCode, authzErr.ReasonCode = parsed.Error, parsed.ReasonCode
+		authzErr.ServerMessage, authzErr.LinkOffer = parsed.Message, Sensitive(parsed.LinkOffer)
 	}
 	return err
 }

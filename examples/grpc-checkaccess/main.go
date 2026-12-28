@@ -8,8 +8,9 @@
 // (RESEARCH.md Pitfall 5). This example builds its own
 // grpc.UnaryClientInterceptor (the grpc package's own interceptor
 // constructor is unexported) that injects the bearer token and tenant ID
-// metadata on every outgoing call, backed by a REST login to obtain the
-// initial access token.
+// metadata on every outgoing call, with the token of a service account that
+// signs in over REST. Set AXIAM_TENANT_ID (UUID), AXIAM_SERVICE_CLIENT_ID and
+// AXIAM_SERVICE_CLIENT_SECRET.
 //
 // This example is illustrative/compilable — it reads connection details
 // from environment variables and does not require a live AXIAM server to
@@ -30,6 +31,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	axiam "github.com/ilpanich/axiam-go-sdk"
+	"github.com/ilpanich/axiam-go-sdk/examples/internal/serviceaccount"
 	axiamgrpc "github.com/ilpanich/axiam-go-sdk/grpc"
 )
 
@@ -37,38 +39,16 @@ func main() {
 	baseURL := getenv("AXIAM_BASE_URL", "https://localhost:8443")
 	grpcTarget := getenv("AXIAM_GRPC_TARGET", "dns:///localhost:9443")
 	tenantSlug := getenv("AXIAM_TENANT_SLUG", "acme")
-	orgSlug := getenv("AXIAM_ORG_SLUG", "acme")
-	email := getenv("AXIAM_EMAIL", "user@example.com")
-	password := getenv("AXIAM_PASSWORD", "changeme")
+	// The token endpoint and the x-tenant-id metadata take the tenant UUID.
+	tenantID := os.Getenv("AXIAM_TENANT_ID")
 	resourceID := getenv("AXIAM_RESOURCE_ID", "00000000-0000-0000-0000-000000000000")
 	subjectID := getenv("AXIAM_SUBJECT_ID", "00000000-0000-0000-0000-000000000000")
 
-	// A REST login populates the initial access token/tenant_id shared with
-	// the gRPC transport below (§9 — the same single-flight refresh guard
-	// backs both transports in a full integration; this example keeps the
-	// token cache minimal and thread-safe on its own).
-	// §5.1: the REST login requires organization context in addition to the
-	// tenant slug, so construct the client with WithOrgSlug.
-	restClient, err := axiam.NewClient(baseURL, tenantSlug, axiam.WithOrgSlug(orgSlug))
-	if err != nil {
-		log.Fatalf("failed to construct REST client: %v", err)
-	}
-
 	ctx := context.Background()
-	loginResult, err := restClient.Login(ctx, email, password)
-	if err != nil {
-		log.Fatalf("login failed: %v", err)
-	}
-	if loginResult.MFARequired {
-		fmt.Println("MFA is required for this account — see examples/login-mfa first.")
-		return
-	}
-
 	tokenCache := newTokenCache()
-	// The access token itself is Sensitive and never printed; this example
-	// only demonstrates wiring, so a placeholder marks that a real
-	// integration would seed the cache from the REST client's session here.
-	tokenCache.set(os.Getenv("AXIAM_ACCESS_TOKEN"))
+	if err := signIn(ctx, baseURL, tenantSlug, tenantID, tokenCache); err != nil {
+		log.Fatalf("service account sign-in: %v", err)
+	}
 
 	// §6: strict TLS is always on; no custom CA in this example (production
 	// callers with a private CA would pass its PEM bytes as the first arg).
@@ -80,7 +60,6 @@ func main() {
 		log.Fatalf("failed to build TLS credentials: %v", err)
 	}
 
-	tenantID := getenv("AXIAM_TENANT_ID", "00000000-0000-0000-0000-000000000000")
 	interceptor := authInterceptor(tokenCache, tenantID)
 
 	conn, err := axiamgrpc.NewGRPCClient(grpcTarget, creds, interceptor)
@@ -115,6 +94,22 @@ func main() {
 	for i, r := range results {
 		fmt.Printf("gRPC BatchCheck[%d] -> allowed: %v\n", i, r.Allowed)
 	}
+}
+
+// signIn signs in as a service account and keeps cache filled with its token.
+// The checks in main ask about another subject, so the account's role must
+// grant authz:check_as. This SDK does not hand a Client's session to the gRPC
+// transport, hence the cache the interceptor reads.
+func signIn(ctx context.Context, baseURL, tenantSlug, tenantID string, cache *tokenCache) error {
+	client, err := axiam.NewClient(baseURL, tenantSlug,
+		axiam.WithOidcClientID(os.Getenv("AXIAM_SERVICE_CLIENT_ID")),
+		axiam.WithOidcClientSecret(os.Getenv("AXIAM_SERVICE_CLIENT_SECRET")))
+	if err != nil {
+		return err
+	}
+	return serviceaccount.SignIn(ctx, client, tenantID, func(token axiam.Sensitive) {
+		cache.set(token.Expose())
+	})
 }
 
 // tokenCache is a minimal thread-safe holder for the current access token,

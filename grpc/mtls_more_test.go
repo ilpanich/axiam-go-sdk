@@ -135,7 +135,7 @@ func startMTLSServer(t *testing.T, pki grpcMTLSPKI) string {
 // from a rejected one).
 func probeCheckAccess(t *testing.T, target string, creds credentials.TransportCredentials) codes.Code {
 	t.Helper()
-	conn, err := NewGRPCClient(target, creds, authUnaryInterceptor(func() (string, bool) { return "", false }, "tenant"))
+	conn, err := NewGRPCClient(target, creds, authUnaryInterceptor(func() (string, bool) { return "probe-token", true }, "tenant"))
 	if err != nil {
 		t.Fatalf("NewGRPCClient: %v", err)
 	}

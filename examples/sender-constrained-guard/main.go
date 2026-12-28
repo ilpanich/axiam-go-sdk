@@ -77,7 +77,12 @@ func main() {
 		// Returns nil for rule 9 immediately when the token is unbound, so
 		// adopting it does not break an existing bearer-only deployment.
 		claims, err := verifier.VerifyAccessTokenWithProofs(r.Context(), []byte(token),
-			axiam.TokenValidationOptions{Tenant: os.Getenv("AXIAM_TENANT_ID")}, proofs)
+			axiam.TokenValidationOptions{
+				Tenant: os.Getenv("AXIAM_TENANT_ID"),
+				// REQUIRED (§10.1 rule 6); "axiam:m2m" for a service that
+				// serves machines.
+				ExpectedAudience: "axiam:user",
+			}, proofs)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusUnauthorized)
 			return

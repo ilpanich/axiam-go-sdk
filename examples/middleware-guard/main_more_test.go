@@ -77,6 +77,7 @@ func TestProtectedHandler_ServesAuthenticatedUser(t *testing.T) {
 		"sub":       "user-123",
 		"tenant_id": tenant,
 		"org_id":    "org-xyz",
+		"aud":       "axiam:user",
 		"exp":       time.Now().Add(time.Hour).Unix(),
 		"scope":     "admin reader",
 	})
@@ -85,7 +86,7 @@ func TestProtectedHandler_ServesAuthenticatedUser(t *testing.T) {
 		t.Fatalf("jws.Sign: %v", err)
 	}
 
-	guarded := middleware.Middleware(verifier, tenant)(http.HandlerFunc(protectedHandler))
+	guarded := middleware.Middleware(verifier, tenant, middleware.WithExpectedAudience("axiam:user"))(http.HandlerFunc(protectedHandler))
 
 	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	req.Header.Set("Authorization", "Bearer "+string(token))
@@ -153,6 +154,7 @@ func TestDocsRoute_RequireAccess(t *testing.T) {
 		"sub":       "user-123",
 		"tenant_id": tenant,
 		"org_id":    "org-xyz",
+		"aud":       "axiam:user",
 		"exp":       time.Now().Add(time.Hour).Unix(),
 	})
 	token, err := jws.Sign(payload, jws.WithKey(jwa.EdDSA(), pk))
@@ -183,7 +185,7 @@ func TestDocsRoute_RequireAccess(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.Handle("/docs/{id}", middleware.RequireAccess(client, "documents:read", middleware.ResourceFromPath("id"))(http.HandlerFunc(docHandler)))
-	guarded := middleware.Middleware(verifier, tenant)(mux)
+	guarded := middleware.Middleware(verifier, tenant, middleware.WithExpectedAudience("axiam:user"))(mux)
 
 	t.Run("allowed", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/docs/doc-1", nil)

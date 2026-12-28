@@ -154,7 +154,11 @@ func (c *Client) BatchCheck(ctx context.Context, reqs []AccessCheck) ([]AccessRe
 	body := batchCheckRequestBody{Checks: reqs}
 
 	var wire batchCheckResponseWire
+	generation := c.SessionGeneration()
 	err := c.retryReadOnly(ctx, "BatchCheck", func(ctx context.Context, attempt int) error {
+		if err := c.ensureSameSession(generation); err != nil {
+			return err
+		}
 		w, err := c.sendAuthzPost(ctx, batchCheckPath, body, "BatchCheck", attempt)
 		if err != nil {
 			return err
@@ -181,7 +185,11 @@ func (c *Client) checkAccessWithRetry(ctx context.Context, req AccessCheck) (Acc
 	}
 
 	var result AccessResult
+	generation := c.SessionGeneration()
 	err := c.retryReadOnly(ctx, "CheckAccess", func(ctx context.Context, attempt int) error {
+		if err := c.ensureSameSession(generation); err != nil {
+			return err
+		}
 		resp, err := c.sendAuthzPostSingle(ctx, checkPath, req, "CheckAccess", attempt)
 		if err != nil {
 			return err
@@ -196,7 +204,14 @@ func (c *Client) checkAccessWithRetry(ctx context.Context, req AccessCheck) (Acc
 	// Only a decision the server actually returned is memoized: reaching here
 	// means success, so §17.1 rule 7's ban on caching a failure is structural
 	// rather than a check that could be forgotten.
-	c.session.memo.set(key, result)
+	// A decision made for an earlier session is not kept for this one.
+	// Checked and written in one step: a decision of an earlier session must
+	// not enter the memo of a later one (§17.1).
+	c.session.credMu.Lock()
+	if c.session.credEpoch == generation {
+		c.session.memo.set(key, result)
+	}
+	c.session.credMu.Unlock()
 	return result, nil
 }
 
@@ -228,6 +243,9 @@ func (c *Client) sendAuthzPostInto(ctx context.Context, path string, body any, o
 		return &NetworkError{Message: fmt.Sprintf("failed to encode authz request: %v", err)}
 	}
 
+	if err := c.ensureSignedIn(); err != nil {
+		return err
+	}
 	req, err := c.newRequest(ctx, http.MethodPost, path, bytes.NewReader(payload))
 	if err != nil {
 		return err
@@ -237,7 +255,7 @@ func (c *Client) sendAuthzPostInto(ctx context.Context, path string, body any, o
 	// substituted URL — a metric label carrying a UUID is a cardinality bomb.
 	sp := c.telemetry.startRequest(operation, http.MethodPost, path, attempt)
 
-	resp, err := c.doRequest(req)
+	resp, err := c.doAuthed(req)
 	if err != nil {
 		sp.end(0, OutcomeFailure)
 		return err

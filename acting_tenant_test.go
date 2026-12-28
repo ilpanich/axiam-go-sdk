@@ -334,7 +334,7 @@ func TestActingTenant_ResetOnLogout(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"user":{"id":"11111111-1111-1111-1111-111111111111","username":"root","email":"root@example.test","organization_level":true},"session_id":"33333333-3333-3333-3333-333333333333","expires_in":900}`))
 		default:
-			w.WriteHeader(http.StatusOK)
+			w.WriteHeader(http.StatusNoContent)
 		}
 	}))
 	defer server.Close()

@@ -3,7 +3,14 @@
 // process, wrapping their handlers — not the AXIAM server.
 package middleware
 
-import "context"
+import (
+	"context"
+	"slices"
+
+	"github.com/google/uuid"
+
+	axiam "github.com/ilpanich/axiam-go-sdk"
+)
 
 // User is the authenticated identity injected into the request context on a
 // successful verification (CONTRACT.md §10 closing requirement: "at minimum
@@ -25,6 +32,26 @@ type User struct {
 	// Scopes is the token's space-separated "scope" claim, split on spaces.
 	// RequireScope reads it; RequireRole never does.
 	Scopes []string
+	// IsPermissionToken reports an identity built from a UMA permission token
+	// (RPT), which only a guard with WithAcceptPermissionTokens produces. Such
+	// a token stands for its Permissions, not for everything UserID may do.
+	IsPermissionToken bool
+	// Permissions is the RPT's unexpired entries, possibly none; nil for an
+	// ordinary token.
+	Permissions []axiam.RPTPermission
+}
+
+// permits reports whether an RPT entry names action on resourceID, the UUIDs
+// compared as values (CONTRACT.md §11.2 rule 12).
+func (u *User) permits(action, resourceID string) bool {
+	want, err := uuid.Parse(resourceID)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(u.Permissions, func(p axiam.RPTPermission) bool {
+		id, err := uuid.Parse(p.ResourceID)
+		return err == nil && id == want && slices.Contains(p.ResourceScopes, action)
+	})
 }
 
 // contextKey is an unexported type so this package's context key can never

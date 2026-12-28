@@ -9,8 +9,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -218,14 +218,37 @@ type clientSession struct {
 	// between Logout's reassignment and concurrent Refresh reads (CR-01).
 	guard atomic.Pointer[refreshguard.Guard]
 
+	// credMu guards the three fields below (session_state.go).
+	credMu    sync.Mutex
+	credEpoch uint64
+	changedAt uint64
+	// ended counts logouts and closes: a sign-in begun before one is refused.
+	ended uint64
+	// started counts sign-ins as they begin; adopted is the start number of
+	// the one adopted last.
+	started, adopted uint64
+	// renewedAt is the clock of the last refresh that succeeded.
+	renewedAt uint64
+	// inflight is the session refresh on the wire, for a logout to take.
+	inflight *refreshFlight
+	// Set by tests only, to reach the instants before a refresh is sent and
+	// before a refused request is replayed.
+	beforeRefreshSend func()
+	beforeReplay      func()
+	signedOut         bool
+
 	// memo is the §17 decision cache; nil-safe and disabled by default.
 	memo *decisionMemo
 	// closed is set once by Close and read on every operation (§18).
-	closed      atomic.Bool
-	csrfMu      sync.Mutex
-	csrfToken   string
-	orgIDMu     sync.Mutex
-	resolvedOrg *uuid.UUID
+	closed    atomic.Bool
+	csrfMu    sync.Mutex
+	csrfToken string
+	// The organization and tenant of the signed-in session, kept here rather
+	// than read from the access cookie: the jar drops that cookie when the
+	// token expires, which is exactly when a refresh needs both.
+	orgIDMu        sync.Mutex
+	resolvedOrg    *uuid.UUID
+	resolvedTenant *uuid.UUID
 
 	// principalTenantMu guards principalTenant — the tenant the signed-in
 	// principal's record LIVES in, as reported by the login response
@@ -429,13 +452,13 @@ func NewClient(baseURL, tenantSlug string, opts ...Option) (*Client, error) {
 		session:      session,
 	}
 
-	// CONTRACT.md §12.1 rule 3 (amended 2026-10-31, C165-13/-14): a POST to an
-	// /oauth2/* endpoint never follows a redirect, because a 307/308 would
-	// re-send the form (an ID token, a client secret) to the target. The
-	// 3xx is returned unfollowed and doRequest surfaces it as a NetworkError.
+	// CONTRACT.md §12.1 rule 3 and §34.2 P11: no redirect is followed for a
+	// request other than GET or HEAD, whatever the host, because a 307/308
+	// would send its body (a password, a client secret, a write) again. The
+	// 3xx is returned unfollowed and send surfaces it as a NetworkError.
 	inner := httpc.CheckRedirect
 	httpc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) > 0 && via[0].Method == http.MethodPost && c.isOAuth2Path(via[0]) {
+		if len(via) > 0 && !readOnly(via[0].Method) {
 			return http.ErrUseLastResponse
 		}
 		return inner(req, via)
@@ -615,11 +638,7 @@ func (c *Client) resetScopeUnknown() {
 // rather than silently reconnecting.
 func (c *Client) Close() error {
 	c.session.closed.Store(true)
-	c.session.memo.clear()
-	// CloseIdleConnections rather than anything more forceful: an in-flight
-	// request on another goroutine is the caller's to finish, and tearing its
-	// connection out from under it would turn a lifecycle bug into a truncated
-	// response.
+	c.signOut()
 	c.httpc.CloseIdleConnections()
 	return nil
 }
@@ -672,6 +691,9 @@ func (c *Client) adoptDeviceCredential(token Sensitive) {
 	c.session.deviceMu.Lock()
 	c.session.deviceToken = token
 	c.session.deviceMu.Unlock()
+	if token != "" {
+		c.signedIn()
+	}
 }
 
 // deviceCredential reads the currently adopted §6.1 device token, if any
@@ -718,7 +740,7 @@ func buildHTTPClient(cfg *clientConfig, kexGroups *pqkex.Recorder) (*http.Client
 		tlsConfig.Certificates = []tls.Certificate{cert}
 	}
 
-	jar, err := cookiejar.New(nil)
+	jar, err := newSessionJar()
 	if err != nil {
 		return nil, &NetworkError{Message: fmt.Sprintf("failed to construct cookie jar: %v", err)}
 	}
@@ -873,82 +895,116 @@ func (c *Client) isOAuth2Path(req *http.Request) bool {
 	return strings.HasPrefix(p, strings.TrimRight(c.baseURL.Path, "/")+"/oauth2/") || strings.HasPrefix(p, "/oauth2/")
 }
 
-// captureCSRFFromResponse stores a freshly observed X-CSRF-Token response
-// header value (§3 non-browser CSRF capture).
-func (c *Client) captureCSRFFromResponse(resp *http.Response) {
-	if token := resp.Header.Get("X-CSRF-Token"); token != "" {
-		c.session.csrfMu.Lock()
-		c.session.csrfToken = token
-		c.session.csrfMu.Unlock()
-	}
-}
-
+// getCSRFToken is the token a state-changing request echoes.
 func (c *Client) getCSRFToken() string {
 	c.session.csrfMu.Lock()
 	defer c.session.csrfMu.Unlock()
 	return c.session.csrfToken
 }
 
-// doRequest decorates req with the tenant + CSRF headers, executes it
-// against the SDK's http.Client (cookie jar + TLS 1.3 transport), and
-// captures any X-CSRF-Token the response carries. This is the single
-// choke point every REST call in login.go/authz.go/oidc*.go routes through.
-//
-// Structural invariant (cross-SDK conformance review F-14; CONTRACT.md
-// §12.3 rule 3): doRequest contains NO 401-to-refresh interceptor of any
-// kind — a response's status code is returned to the caller exactly as
-// received, whatever it is. The single-flight refresh guard
-// (internal/refreshguard.Guard, reached via c.session.guard.Load().RefreshIfNeeded)
-// is invoked from exactly one place in this entire module: Refresh() in
-// login.go. Nothing in authz.go's checkAccessWithRetry/sendAuthzPostInto or
-// any §12 OIDC/SSO operation in oidc*.go (which all route through
-// postOAuth2Form -> doRequest, see oidc_wire.go) ever calls RefreshIfNeeded.
-// So a 401 from ANY endpoint — /oauth2/* included — cannot reach the guard
-// as a side effect of doRequest; only an explicit application call to
-// Refresh() can. This is intentionally fragile to a future change that adds
-// automatic refresh-on-401 at this choke point (or inside sendAuthzPostInto)
-// rather than leaving it to the caller: such a change would have to
-// explicitly exclude /oauth2/* or this invariant — and the regression test
-// at oidc_test.go's TestIntrospectRevoke_401DoesNotEnterRefreshGuard — would
-// silently break.
+// doRequest sends req as a request of the current session: the session's
+// headers and cookies go out with it, and what its response sets is stored only
+// if that session is still the current one (CONTRACT.md §9 rule 10).
 func (c *Client) doRequest(req *http.Request) (*http.Response, error) {
-	c.decorateRequest(req)
+	resp, _, err := c.send(req, sendOptions{})
+	return resp, err
+}
 
-	sender := c.httpc
-	// CONTRACT.md §6.1: once a device token is adopted, every request this
-	// Client makes carries NO Cookie header at all, rather than whatever the
-	// jar has accumulated — the server reads axiam_access before
-	// Authorization, so a cookie left over from an earlier Login() on this
-	// same Client would otherwise silently outrank the device credential.
-	// (Not an EXPLICIT empty Cookie header: noOutboundCookieJar.Cookies
-	// returns nil, and net/http sends no Cookie header at all when a jar's
-	// Cookies call returns none — either form conforms per rule 3, but only
-	// one is what this code actually does.) noOutboundCookieJar still
-	// absorbs any Set-Cookie the response sends (there should not be one on
-	// this credential's routes, but nothing here assumes that), it only
-	// suppresses what goes OUT.
-	// §6.1 rule 11 / §12.1 rule 3 (contract 1.63): the same holds for every
-	// /oauth2/* request, whatever credential this Client holds, so a session
-	// cookie left in the jar by Login() is never sent to the token, device or
-	// introspection endpoints.
-	if c.deviceCredential() != "" || c.isOAuth2Path(req) {
-		clone := *c.httpc
-		clone.Jar = noOutboundCookieJar{real: c.httpc.Jar}
-		sender = &clone
+// readOnly reports whether a redirect of a request with this method may be
+// followed.
+func readOnly(method string) bool {
+	return method == "" || strings.EqualFold(method, http.MethodGet) || strings.EqualFold(method, http.MethodHead)
+}
+
+// sendOptions says how send differs from an ordinary request.
+type sendOptions struct {
+	only   *uint64 // refuse to send under any other session
+	signIn bool    // part of a sign-in: no adopted bearer goes with it
+	bare   bool    // no session credential at all, and no decoration
+	hold   bool    // the caller decides what becomes of the response's cookies
+	bound  bool    // needs a total deadline (sign-in, refresh)
+	// sent runs together with binding the request to its session.
+	sent func()
+}
+
+// send decorates and sends req. It is the one place a request of this Client
+// reads the session, and the response is written back through commit or
+// adoption alone.
+func (c *Client) send(req *http.Request, o sendOptions) (*http.Response, *sending, error) {
+	s := &sending{}
+	jar := &sendingJar{c: c}
+
+	c.session.credMu.Lock()
+	if o.only != nil && *o.only != c.session.credEpoch {
+		c.session.credMu.Unlock()
+		return nil, nil, errSessionChanged()
+	}
+	s.epoch, jar.epoch = c.session.credEpoch, c.session.credEpoch
+	// No session cookie goes to an /oauth2/* request (§12.1 rule 3), nor
+	// beside a device credential.
+	jar.outbound = !o.bare && !c.isOAuth2Path(req) && (o.signIn || c.deviceCredential() == "")
+	if !o.bare {
+		c.decorateRequest(req)
+		// §9 rule 10: a sign-in carries nothing of the session before it.
+		if o.signIn {
+			req.Header.Del("Authorization")
+			req.Header.Del("X-CSRF-Token")
+		}
+	}
+	if jar.outbound {
+		jar.first = req.URL.String()
+		jar.cookies = c.httpc.Jar.Cookies(req.URL)
+		if o.signIn {
+			// The federation binding cookie, and cookies that are not the
+			// session's, are still sent.
+			jar.cookies = slices.DeleteFunc(jar.cookies, func(ck *http.Cookie) bool {
+				return ck.Name == accessCookie || ck.Name == refreshCookie || ck.Name == csrfCookie
+			})
+		}
+		for _, ck := range jar.cookies {
+			if ck.Name == accessCookie {
+				s.access = ck.Value
+			}
+		}
+	}
+	if o.sent != nil {
+		o.sent()
+	}
+	c.session.credMu.Unlock()
+
+	sender := *c.httpc
+	sender.Jar = jar
+	if o.signIn || o.bound {
+		sender.Timeout = totalTimeout(sender.Timeout)
 	}
 
 	resp, err := sender.Do(req)
 	if err != nil {
-		return nil, newNetworkError(fmt.Sprintf("request failed: %v", err), nil, err)
+		return nil, nil, newNetworkError(fmt.Sprintf("request failed: %v", err), nil, err)
 	}
-	if req.Method == http.MethodPost && c.isOAuth2Path(req) && resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		// §12.1 rule 3: no redirect is followed from an /oauth2/* POST. The
-		// Location is deliberately not echoed (it may carry a credential).
+	s.held = jar.held
+	s.csrf = resp.Header.Get("X-CSRF-Token")
+	if !o.hold {
+		c.commit(s)
+	}
+	if !readOnly(req.Method) && resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
-		return nil, newNetworkError(fmt.Sprintf("POST %s answered %d: an /oauth2/* POST is never redirected (CONTRACT.md §12.1 rule 3)", req.URL.Path, resp.StatusCode), nil, nil)
+		return nil, nil, newNetworkError(fmt.Sprintf("%s %s answered %d: no redirect is followed for a request other than GET or HEAD (CONTRACT.md §12.1 rule 3)", req.Method, req.URL.Path, resp.StatusCode), nil, nil)
 	}
-	c.captureCSRFFromResponse(resp)
+	return resp, s, nil
+}
+
+// signInSend sends one request of a sign-in. What a successful response sets is
+// kept with the sign-in, for adoption.
+func (c *Client) signInSend(t *signIn, req *http.Request) (*http.Response, error) {
+	resp, s, err := c.send(req, sendOptions{signIn: true, hold: true})
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusOK {
+		t.keep(s)
+	}
 	return resp, nil
 }
 
@@ -960,6 +1016,24 @@ func (c *Client) setResolvedOrgID(id uuid.UUID) {
 	c.session.orgIDMu.Lock()
 	defer c.session.orgIDMu.Unlock()
 	c.session.resolvedOrg = &id
+}
+
+// keepSessionIdentity replaces the organization and tenant kept for the
+// session; nil forgets one.
+func (c *Client) keepSessionIdentity(org, tenant *uuid.UUID) {
+	c.session.orgIDMu.Lock()
+	defer c.session.orgIDMu.Unlock()
+	c.session.resolvedOrg, c.session.resolvedTenant = org, tenant
+}
+
+// keptTenantID returns the tenant kept for the session, if any.
+func (c *Client) keptTenantID() (uuid.UUID, bool) {
+	c.session.orgIDMu.Lock()
+	defer c.session.orgIDMu.Unlock()
+	if c.session.resolvedTenant == nil {
+		return uuid.UUID{}, false
+	}
+	return *c.session.resolvedTenant, true
 }
 
 // resolvedOrgID returns the organization UUID to use in a request body:

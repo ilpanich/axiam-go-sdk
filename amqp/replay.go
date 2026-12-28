@@ -83,11 +83,22 @@ func (g *replayGuard) check(meta replayMeta) error {
 	if _, replay := g.seen[meta.Nonce]; replay {
 		return &gateError{discardReplay, "nonce has already been used (replay)"}
 	}
-	// TTL = 2×skew (freshness window width): a nonce outside this age could
-	// never have passed the freshness check above anyway, so this alone
+	// Kept for the width of the freshness window and a little past it, which also
 	// keeps the map bounded without a background pruning goroutine.
-	g.seen[meta.Nonce] = now.Add(2 * g.skew)
+	g.seen[meta.Nonce] = now.Add(g.retention())
 	return nil
+}
+
+// retention is how long a nonce is held: the ±skew window is closed at both ends, so
+// 2×skew alone forgets it at the last instant its message is still accepted.
+func (g *replayGuard) retention() time.Duration { return 2*g.skew + time.Second }
+
+// forget releases a nonce check recorded, for a delivery that is going back to
+// the broker unprocessed.
+func (g *replayGuard) forget(nonce string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.seen, nonce)
 }
 
 // gateError is a replay-protection refusal: reason is its rule 4 discard

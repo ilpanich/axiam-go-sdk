@@ -15,7 +15,7 @@ func TestMiddleware_XTenantHeaderMismatchRejected(t *testing.T) {
 	jwksSrv := newTestJWKSServer(t, pubJWK)
 	verifier := newTestVerifier(t, jwksSrv)
 
-	mw := Middleware(verifier, testConfiguredTenant)
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())
 	rec := &recordingHandler{}
 	h := mw(rec.handler())
 
@@ -43,7 +43,7 @@ func TestMiddleware_XTenantHeaderMatchingAllowed(t *testing.T) {
 	jwksSrv := newTestJWKSServer(t, pubJWK)
 	verifier := newTestVerifier(t, jwksSrv)
 
-	mw := Middleware(verifier, testConfiguredTenant)
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())
 	rec := &recordingHandler{}
 	h := mw(rec.handler())
 

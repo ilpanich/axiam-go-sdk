@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/ilpanich/axiam-go-sdk/internal/numericdate"
 	"net/url"
 	"time"
 )
@@ -29,11 +30,9 @@ const (
 type logoutTokenClaims struct {
 	Iss    string                     `json:"iss"`
 	Aud    string                     `json:"aud"`
-	Iat    int64                      `json:"iat"`
-	Exp    int64                      `json:"exp"`
 	JTI    string                     `json:"jti"`
-	SID    string                     `json:"sid"`
-	Sub    string                     `json:"sub"`
+	SID    json.RawMessage            `json:"sid"`
+	Sub    json.RawMessage            `json:"sub"`
 	Events map[string]json.RawMessage `json:"events"`
 	// Nonce must never legitimately be present — see VerifyLogoutToken.
 	// A pointer so "absent" and "present but empty" stay distinguishable:
@@ -145,19 +144,33 @@ func (c *Client) VerifyLogoutToken(ctx context.Context, token string, configurat
 		return VerifiedLogoutToken{}, &AuthError{Message: "logout token carries a nonce, which Back-Channel Logout 1.0 §2.4 forbids: this is an ID token being replayed as a logout token"}
 	}
 
-	if claims.SID == "" && claims.Sub == "" {
+	if claims.SID == nil && claims.Sub == nil {
 		return VerifiedLogoutToken{}, &AuthError{Message: "logout token names neither sid nor sub, so it identifies no session"}
+	}
+	// §12.7.3 rule 5: each one present is a non-empty string.
+	sid, sidOK := presentText(claims.SID)
+	sub, subOK := presentText(claims.Sub)
+	if !sidOK || !subOK {
+		return VerifiedLogoutToken{}, &AuthError{Message: "logout token carries a sid or sub that is not a non-empty string"}
+	}
+
+	times, err := numericdate.Read(payload)
+	if err != nil {
+		return VerifiedLogoutToken{}, expiredLogoutToken(err.Error())
 	}
 
 	now := time.Now()
 	skew := time.Duration(c.session.oidc.clockSkewSec) * time.Second
-	if claims.Exp == 0 || time.Unix(claims.Exp, 0).Add(skew).Before(now) {
-		return VerifiedLogoutToken{}, &AuthError{Message: "logout token has expired"}
+	if times.Exp == nil || time.Unix(*times.Exp, 0).Add(skew).Before(now) {
+		return VerifiedLogoutToken{}, expiredLogoutToken("logout token has expired")
 	}
-	if claims.Iat == 0 || time.Unix(claims.Iat, 0).Add(-skew).After(now) {
-		return VerifiedLogoutToken{}, &AuthError{Message: "logout token was issued in the future"}
+	if times.Nbf != nil && time.Unix(*times.Nbf, 0).Add(-skew).After(now) {
+		return VerifiedLogoutToken{}, expiredLogoutToken("logout token is not yet valid")
 	}
-	if now.Sub(time.Unix(claims.Iat, 0)) > maxLogoutTokenAge+skew {
+	if times.Iat == nil || time.Unix(*times.Iat, 0).Add(-skew).After(now) {
+		return VerifiedLogoutToken{}, expiredLogoutToken("logout token was issued in the future")
+	}
+	if now.Sub(time.Unix(*times.Iat, 0)) > maxLogoutTokenAge+skew {
 		return VerifiedLogoutToken{}, &AuthError{Message: "logout token is too old to be a live delivery"}
 	}
 
@@ -165,7 +178,20 @@ func (c *Client) VerifyLogoutToken(ctx context.Context, token string, configurat
 		return VerifiedLogoutToken{}, &AuthError{Message: "logout token carries no jti, so the RP cannot dedup redeliveries"}
 	}
 
-	return VerifiedLogoutToken{SID: claims.SID, Sub: claims.Sub, JTI: claims.JTI}, nil
+	return VerifiedLogoutToken{SID: sid, Sub: sub, JTI: claims.JTI}, nil
+}
+
+// presentText reads a claim that, when present, must be a non-empty string.
+func presentText(raw json.RawMessage) (string, bool) {
+	if raw == nil {
+		return "", true
+	}
+	var text string
+	return text, json.Unmarshal(raw, &text) == nil && text != ""
+}
+
+func expiredLogoutToken(message string) error {
+	return &AuthError{Message: message, Reason: string(ReasonTokenExpired)}
 }
 
 // hasBackchannelLogoutEvent reports whether events carries the back-channel

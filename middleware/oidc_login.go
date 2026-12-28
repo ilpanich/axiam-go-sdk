@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
 	axiam "github.com/ilpanich/axiam-go-sdk"
 )
 
@@ -56,6 +57,11 @@ type OidcLoginOptions struct {
 	// the callback route — replayed verbatim on the token exchange (the
 	// server compares the two).
 	RedirectURI string
+	// TenantID is the tenant UUID the callback states on the code exchange
+	// (the token endpoint requires tenant_id). A relying party that never
+	// signed in itself must set it; when empty, the Client's tenant from its
+	// own sign-in is used. With neither, both handlers answer 500.
+	TenantID string
 	// Scope is the requested scope. "openid" is added automatically when
 	// absent (CONTRACT.md §12.1 rule 4).
 	Scope string
@@ -108,6 +114,11 @@ type OidcLoginOptions struct {
 // does not hammer the discovery endpoint.
 func OidcLoginHandler(opts OidcLoginOptions) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Before the browser is sent away to a sign-in that could not finish.
+		if refusedForTenant(w, opts) {
+			return
+		}
+
 		configuration, err := opts.Client.OidcDiscover(r.Context())
 		if err != nil {
 			logOidcDebug(opts.Logger, "oidc discovery failed", "reason", err.Error())
@@ -178,6 +189,10 @@ func OidcCallbackHandler(opts OidcLoginOptions) http.Handler {
 		// §12.8 rule 1d: every callback response clears the binding cookie.
 		clearBindingCookie(w, opts.RedirectURI)
 
+		if refusedForTenant(w, opts) {
+			return
+		}
+
 		if idpErr := query.Get("error"); idpErr != "" {
 			message := idpErr
 			if desc := query.Get("error_description"); desc != "" {
@@ -220,6 +235,7 @@ func OidcCallbackHandler(opts OidcLoginOptions) http.Handler {
 			CodeVerifier: entry.CodeVerifier,
 			RedirectURI:  entry.RedirectURI,
 			Nonce:        entry.Nonce,
+			TenantID:     opts.TenantID,
 		})
 		if err != nil {
 			var netErr *axiam.NetworkError
@@ -259,6 +275,24 @@ func OidcCallbackHandler(opts OidcLoginOptions) http.Handler {
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(body)
 	})
+}
+
+// refusedForTenant answers 500 when the code exchange has no tenant UUID to
+// state: opts.TenantID is not one, or it is empty and the client is one that
+// reports it has resolved none. Another OidcLoginClient answers for itself.
+func refusedForTenant(w http.ResponseWriter, opts OidcLoginOptions) bool {
+	if opts.TenantID != "" {
+		if _, err := uuid.Parse(opts.TenantID); err == nil {
+			return false
+		}
+	} else if client, ok := opts.Client.(interface{ ResolvedTenantID() (uuid.UUID, bool) }); !ok {
+		return false
+	} else if _, resolved := client.ResolvedTenantID(); resolved {
+		return false
+	}
+	writeOidcError(w, opts.Logger, http.StatusInternalServerError, "server_error",
+		"sign-in is not configured: set OidcLoginOptions.TenantID to the tenant UUID")
+	return true
 }
 
 // errOidcStateRefused is the one message of the uniform 401 for an unknown,

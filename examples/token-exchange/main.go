@@ -65,6 +65,9 @@ func main() {
 		Scopes:           []string{"orders:read"},
 		Audience:         "orders-service",
 		TenantID:         tenantID,
+		// The end user's address as this backend saw it, recorded as
+		// unverified. Leave it empty when you do not have it (§15.2 rule 11).
+		ClientIP: os.Getenv("AXIAM_END_USER_IP"),
 	})
 	if err != nil {
 		// Each names something an operator must fix rather than something to

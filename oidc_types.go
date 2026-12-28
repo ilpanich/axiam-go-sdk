@@ -734,6 +734,15 @@ type TokenExchangeParams struct {
 	TenantID string
 	// Configuration is a pre-fetched discovery document.
 	Configuration *OidcConfiguration
+	// ClientIP is the end user's address as your backend saw it: one IPv4 or
+	// IPv6 address, no port and no list (§15.2 rule 11). Sent as
+	// `axiam_client_ip`; empty sends nothing.
+	//
+	// It is your statement, not evidence: the server records it as
+	// `client_ip_unverified` and decides nothing from it. The SDK sends it as
+	// given, never fills it from a request header and does not log it. A
+	// server older than contract 1.75 ignores it.
+	ClientIP string
 }
 
 // ExchangedToken is the result of an exchange (wire schema

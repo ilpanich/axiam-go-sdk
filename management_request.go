@@ -48,7 +48,7 @@ type managementCall struct {
 // the device token was never going to have one, by design (§6.1 rule 6:
 // "the server sets no cookie on this route").
 func (c *Client) requireSession(operation string) error {
-	if c.cookieValue(accessCookie) != "" || c.deviceCredential() != "" {
+	if c.cookieValue(accessCookie) != "" || c.deviceCredential() != "" || c.canRefreshAfter401() {
 		return nil
 	}
 	return &AuthError{Message: fmt.Sprintf(
@@ -66,12 +66,19 @@ func sendManagement[T any](ctx context.Context, c *Client, call managementCall) 
 	if err := c.ensureOpen(); err != nil {
 		return zero, err
 	}
+	if err := c.checkPin(ctx); err != nil {
+		return zero, err
+	}
 	if err := c.requireSession(call.operation); err != nil {
 		return zero, err
 	}
 
 	var decoded T
+	generation := c.SessionGeneration()
 	attempt := func(ctx context.Context, n int) error {
+		if err := c.ensureSameSession(generation); err != nil {
+			return err
+		}
 		raw, err := c.sendManagementOnce(ctx, call, n)
 		if err != nil {
 			return err
@@ -104,10 +111,17 @@ func sendManagementNoContent(ctx context.Context, c *Client, call managementCall
 	if err := c.ensureOpen(); err != nil {
 		return err
 	}
+	if err := c.checkPin(ctx); err != nil {
+		return err
+	}
 	if err := c.requireSession(call.operation); err != nil {
 		return err
 	}
+	generation := c.SessionGeneration()
 	attempt := func(ctx context.Context, n int) error {
+		if err := c.ensureSameSession(generation); err != nil {
+			return err
+		}
 		_, err := c.sendManagementOnce(ctx, call, n)
 		return err
 	}
@@ -129,6 +143,9 @@ func (c *Client) sendManagementOnce(ctx context.Context, call managementCall, at
 		payload = bytes.NewReader(encoded)
 	}
 
+	if err := c.ensureSignedIn(); err != nil {
+		return nil, err
+	}
 	req, err := c.newRequest(ctx, call.method, call.path, payload)
 	if err != nil {
 		return nil, err
@@ -145,7 +162,7 @@ func (c *Client) sendManagementOnce(ctx context.Context, call managementCall, at
 	// disclosure at once.
 	sp := c.telemetry.startRequest(call.operation, call.method, call.pathTemplate, attempt)
 
-	resp, err := c.doRequest(req)
+	resp, err := c.doAuthed(req)
 	if err != nil {
 		sp.end(0, OutcomeFailure)
 		return nil, err
@@ -183,6 +200,7 @@ func managementError(operation string, resp *http.Response, body []byte) error {
 	case http.StatusNotFound:
 		return &NotFoundError{
 			Operation: operation,
+			Code:      parseErrorCode(body),
 			Message: fmt.Sprintf(
 				"%s: not found (or not visible to this tenant)%s", operation, detail),
 		}
@@ -204,8 +222,13 @@ func managementError(operation string, resp *http.Response, body []byte) error {
 	// §2's SDK-Q02 members: a 403 names the permission that was missing in
 	// `action` and the node it was checked on in `resource_id` (CONTRACT §36.3
 	// rule 1, §36.4), and the SDK surfaces both without parsing `message`.
-	if authzErr, ok := err.(*AuthzError); ok {
-		authzErr.Action, authzErr.ResourceID = parseAuthzFields(body)
+	switch typed := err.(type) {
+	case *AuthzError:
+		typed.Action, typed.ResourceID = parseAuthzFields(body)
+		parsed := parseLinkError(body)
+		typed.ErrorCode, typed.ReasonCode, typed.ServerMessage = parsed.Error, parsed.ReasonCode, parsed.Message
+	case *AuthError:
+		typed.ReasonCode = parseReasonCode(body)
 	}
 	return err
 }

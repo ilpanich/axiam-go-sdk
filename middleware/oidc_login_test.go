@@ -28,6 +28,8 @@ type fakeOidcLoginClient struct {
 
 	beginParams   axiam.OidcBeginParams
 	exchangeCalls int
+
+	exchangeParams axiam.OidcExchangeParams
 }
 
 func (f *fakeOidcLoginClient) OidcDiscover(ctx context.Context) (axiam.OidcConfiguration, error) {
@@ -52,6 +54,7 @@ func (f *fakeOidcLoginClient) OidcBegin(configuration axiam.OidcConfiguration, p
 
 func (f *fakeOidcLoginClient) OidcExchange(ctx context.Context, params axiam.OidcExchangeParams) (axiam.OidcTokenSet, error) {
 	f.exchangeCalls++
+	f.exchangeParams = params
 	if f.exchangeErr != nil {
 		return axiam.OidcTokenSet{}, f.exchangeErr
 	}

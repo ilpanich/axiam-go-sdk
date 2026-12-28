@@ -76,7 +76,7 @@ func TestMiddleware_N15_IdentityKeepsRolesAndScopesApart(t *testing.T) {
 	priv, pubJWK := generateTestKey(t, "kid-1")
 	verifier := newTestVerifier(t, newTestJWKSServer(t, pubJWK))
 	var got *User
-	h := Middleware(verifier, testConfiguredTenant)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	h := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		got, _ = UserFromContext(r.Context())
 	}))
 	for _, tc := range []struct {
@@ -137,7 +137,7 @@ func TestMiddleware_N14_RefusesPurposeAndMistypedTokens(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := &recordingHandler{}
-			h := Middleware(verifier, testConfiguredTenant)(rec.handler())
+			h := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())(rec.handler())
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer "+tc.token)
 			w := httptest.NewRecorder()

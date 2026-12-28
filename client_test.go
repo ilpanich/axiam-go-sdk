@@ -3,7 +3,6 @@ package axiam
 import (
 	"crypto/tls"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
 	"reflect"
 	"strings"
@@ -99,8 +98,8 @@ func TestClientOwnsCookieJarAndTLS_OverrideSafe(t *testing.T) {
 	if hc.Jar == nil {
 		t.Fatalf("expected the SDK to re-apply its own cookie jar over a supplied client with a nil Jar")
 	}
-	if _, ok := hc.Jar.(*cookiejar.Jar); !ok {
-		t.Fatalf("expected a *cookiejar.Jar, got %T", hc.Jar)
+	if _, ok := hc.Jar.(*sessionJar); !ok {
+		t.Fatalf("expected the SDK's own *sessionJar, got %T", hc.Jar)
 	}
 
 	transport, ok := hc.Transport.(*http.Transport)
@@ -242,7 +241,7 @@ func TestDecorateRequest_SkipsForeignHost(t *testing.T) {
 	}
 	h := http.Header{}
 	h.Set("X-CSRF-Token", "csrf-secret")
-	client.captureCSRFFromResponse(&http.Response{Header: h})
+	client.commit(&sending{csrf: h.Get("X-CSRF-Token")})
 
 	req := newTestRequest(t, http.MethodPost, "https://evil.example/steal", nil)
 	client.decorateRequest(req)
@@ -270,7 +269,7 @@ func TestDecorateRequest_EmitsTenantHeaderForForeignHostOauth2Path(t *testing.T)
 	}
 	h := http.Header{}
 	h.Set("X-CSRF-Token", "csrf-secret")
-	client.captureCSRFFromResponse(&http.Response{Header: h})
+	client.commit(&sending{csrf: h.Get("X-CSRF-Token")})
 
 	req := newTestRequest(t, http.MethodPost, "https://proxy.axiam.test/oauth2/token", nil)
 	client.decorateRequest(req)
@@ -327,9 +326,12 @@ func TestRedirect_DoesNotLeakTenantOrCSRFCrossHost(t *testing.T) {
 	}
 	h := http.Header{}
 	h.Set("X-CSRF-Token", "csrf-secret")
-	client.captureCSRFFromResponse(&http.Response{Header: h})
+	client.commit(&sending{csrf: h.Get("X-CSRF-Token")})
 
-	if _, err := client.doRequest(newTestRequest(t, http.MethodPost, origin.URL+"/", nil)); err != nil {
+	// A GET: no redirect of a write is followed at all.
+	req := newTestRequest(t, http.MethodGet, origin.URL+"/", nil)
+	req.Header.Set("X-CSRF-Token", "csrf-secret")
+	if _, err := client.doRequest(req); err != nil {
 		t.Fatalf("request failed: %v", err)
 	}
 

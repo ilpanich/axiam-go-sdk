@@ -28,18 +28,30 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ilpanich/axiam-go-sdk/internal/jwks"
+	"github.com/ilpanich/axiam-go-sdk/internal/numericdate"
 )
 
 // MinSsfReplayWindow is the replay window's floor and default: seven days, the
 // transmitter's buffer retention (§32.6). A shorter window would forget a jti
 // the transmitter can still re-send.
 const MinSsfReplayWindow = 7 * 24 * time.Hour
+
+// SsfIatFutureSkew is how far ahead of this receiver's clock a SET's iat may
+// be (§32.7 step 8).
+const SsfIatFutureSkew = 300 * time.Second
+
+// ssfReplayMargin is added to the replay window when a jti is recorded, so it
+// is still held at the last moment step 8 would accept the SET again.
+const ssfReplayMargin = 2 * SsfIatFutureSkew
 
 // The two SSF stream event types (§32.6), beside the six AXIAM transmits
 // (SsfEventTypeSessionRevoked … SsfEventTypeAccountPurged). Event types are
@@ -155,7 +167,8 @@ func NewSetErr(reason SetFailureReason) SetErr {
 // (SsfPollResult.Unjudged): not recorded, not returned, not refused, so the
 // transmitter offers it again.
 type SsfReplayStore interface {
-	// CheckAndRecord records jti for window and returns (true, nil), or
+	// CheckAndRecord records jti for window (the configured replay window
+	// plus ten minutes) and returns (true, nil), or
 	// returns (false, nil) without recording when it is already held. It MUST
 	// be atomic: two concurrent calls with one jti must not both see true.
 	// When the store cannot answer it returns a non-nil error and records
@@ -164,7 +177,10 @@ type SsfReplayStore interface {
 }
 
 // MemorySsfReplayStore is the in-memory SsfReplayStore: one process, lost on
-// restart. The zero value is ready to use. It is bounded in time — an entry
+// restart and not shared between instances. A restarted receiver accepts again
+// any SET it had seen that is still within the replay window, and each replica
+// accepts it once: production receivers should plug in a persistent, shared
+// SsfReplayStore. The zero value is ready to use. It is bounded in time — an entry
 // is dropped once its window has passed — but unbounded in count (§34.2 P4).
 type MemorySsfReplayStore struct {
 	mu   sync.Mutex
@@ -218,8 +234,12 @@ type SsfReceiverConfig struct {
 	// AccessTokenProvider is the bearer for Poll; nil for a push-only
 	// receiver.
 	AccessTokenProvider SsfAccessTokenProvider
-	// ReplayWindow is how long a jti is remembered. Zero means
-	// MinSsfReplayWindow; anything below it is refused at construction.
+	// ReplayWindow is the oldest a SET may be, by its iat. Zero means
+	// MinSsfReplayWindow; anything below it is refused at construction. A jti
+	// is remembered for this long and ten minutes more.
+	//
+	// The receiver compares iat with its own wall clock: keep it synchronised
+	// (NTP).
 	ReplayWindow time.Duration
 	// ReplayStore keeps the accepted jtis; nil uses a MemorySsfReplayStore.
 	ReplayStore SsfReplayStore
@@ -289,7 +309,7 @@ type SsfPollResult struct {
 }
 
 type ssfKey struct {
-	public ed25519.PublicKey // nil: present in the JWKS, but not an Ed25519 key
+	public ed25519.PublicKey // nil: present in the JWKS, but not an EdDSA signing key
 }
 
 // SsfReceiver is the §32.7 receiver helper. Build one with NewSsfReceiver; it
@@ -434,29 +454,35 @@ func (r *SsfReceiver) fetchKeys(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Entries are decoded one by one: a member of the wrong type in one must
+	// not stop the others from loading (§12.4 rule 1).
 	var set struct {
-		Keys []struct {
-			Kty string `json:"kty"`
-			Crv string `json:"crv"`
-			X   string `json:"x"`
-			Kid string `json:"kid"`
-		} `json:"keys"`
+		Keys []json.RawMessage `json:"keys"`
 	}
 	if err := r.getJSON(ctx, "JWKS", jwksURI, &set); err != nil {
 		return err
 	}
 	keys := make(map[string]ssfKey, len(set.Keys))
-	for _, k := range set.Keys {
-		if k.Kid == "" {
+	for _, raw := range set.Keys {
+		var k struct {
+			X   json.RawMessage `json:"x"`
+			Kid json.RawMessage `json:"kid"`
+		}
+		if json.Unmarshal(raw, &k) != nil {
+			continue
+		}
+		kid, _ := rawString(k.Kid)
+		if kid == "" {
 			continue
 		}
 		entry := ssfKey{}
-		if k.Kty == "OKP" && k.Crv == "Ed25519" {
-			if raw, err := base64.RawURLEncoding.DecodeString(k.X); err == nil && len(raw) == ed25519.PublicKeySize {
-				entry.public = ed25519.PublicKey(raw)
+		if jwks.IsEdDSASigningKey(raw) {
+			x, _ := rawString(k.X)
+			if public, err := base64.RawURLEncoding.DecodeString(x); err == nil && len(public) == ed25519.PublicKeySize {
+				entry.public = ed25519.PublicKey(public)
 			}
 		}
-		keys[k.Kid] = entry
+		keys[kid] = entry
 	}
 	r.keys = keys
 	r.fetchedAt = r.now()
@@ -558,7 +584,9 @@ func (r *SsfReceiver) VerifySet(ctx context.Context, set string) (SecurityEvent,
 
 // record is step 9: the jti is recorded only once steps 1–8 passed.
 func (r *SsfReceiver) record(event SecurityEvent) (SecurityEvent, error) {
-	fresh, err := r.store.CheckAndRecord(event.Jti, r.window)
+	// min, so an enormous configured window cannot overflow.
+	retain := min(r.window, math.MaxInt64-ssfReplayMargin) + ssfReplayMargin
+	fresh, err := r.store.CheckAndRecord(event.Jti, retain)
 	if err != nil {
 		return SecurityEvent{}, errReplayStoreUnavailable(err)
 	}
@@ -630,7 +658,7 @@ func (r *SsfReceiver) judge(ctx context.Context, set string, expectedJti *string
 		return SecurityEvent{}, refuseSet(SetFailureInvalidKey, "no key for the kid in the JWKS")
 	}
 	if key.public == nil {
-		return SecurityEvent{}, refuseSet(SetFailureInvalidKey, "the JWKS key for the kid is not an Ed25519 key")
+		return SecurityEvent{}, refuseSet(SetFailureInvalidKey, "the JWKS key for the kid is not an EdDSA signing key")
 	}
 	// 5.
 	if !ed25519.Verify(key.public, []byte(parts[0]+"."+parts[1]), signature) {
@@ -656,9 +684,26 @@ func (r *SsfReceiver) judge(ctx context.Context, set string, expectedJti *string
 	if !ok || jti == "" {
 		return SecurityEvent{}, refuseSet(SetFailureInvalidRequest, "no jti")
 	}
-	var iat int64
-	if raw := claims["iat"]; raw == nil || json.Unmarshal(raw, &iat) != nil {
+	// §10.1 "Time claims": also an nbf, though a SET has none of its own.
+	if raw, has := claims["nbf"]; has {
+		nbf, err := numericdate.Parse(raw)
+		if err != nil {
+			return SecurityEvent{}, refuseSet(SetFailureInvalidRequest, "nbf is not a valid time")
+		}
+		if nbf > float64(r.now().Unix()+int64(SsfIatFutureSkew/time.Second)) {
+			return SecurityEvent{}, refuseSet(SetFailureInvalidRequest, "nbf is in the future")
+		}
+	}
+	iat, err := numericdate.Parse(claims["iat"])
+	if err != nil {
 		return SecurityEvent{}, refuseSet(SetFailureInvalidRequest, "no numeric iat")
+	}
+	// Both ends inclusive, compared before any conversion to an integer.
+	now := r.now().Unix()
+	oldest := now - int64(r.window/time.Second)
+	newest := now + int64(SsfIatFutureSkew/time.Second)
+	if !(iat >= float64(oldest) && iat <= float64(newest)) {
+		return SecurityEvent{}, refuseSet(SetFailureInvalidRequest, "iat is older than the replay window or too far in the future")
 	}
 	subID := claims["sub_id"]
 	if !isJSONObject(subID) {
@@ -679,7 +724,7 @@ func (r *SsfReceiver) judge(ctx context.Context, set string, expectedJti *string
 	txn, _ := rawString(claims["txn"])
 	return SecurityEvent{
 		Jti:       jti,
-		Iat:       iat,
+		Iat:       int64(math.Ceil(iat)),
 		Iss:       iss,
 		Aud:       claims["aud"],
 		Txn:       txn,

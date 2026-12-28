@@ -7,6 +7,308 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: a sign-in sends nothing of the previous session (CONTRACT §9 rule 10)
+
+- A sign-in request, the start of an OPAQUE login included, no longer carries the previous session's
+  access or refresh cookie, CSRF cookie or header, or an adopted bearer. The federation binding
+  cookie is still sent.
+- An MFA challenge or pending MFA setup answered after a logout, a close or a later sign-in is now
+  an `*AuthError`.
+
+### Fixed: `LoginOpaque` surfaces the pending MFA setup (§23.2)
+
+- **Upgrade note:** a `403 mfa_setup_required` from the OPAQUE login is now the same
+  `MFASetupRequired` result `Login` returns, with no error. Check that field before treating a
+  result as signed in, as for `Login`.
+
+### Fixed: an empty tenant scope is refused, not dropped (CONTRACT §5.2.3)
+
+- **Upgrade note:** `Roles().AssignToUser`, `AssignToGroup` and `AssignToServiceAccount` with a
+  non-nil empty `TenantScope` now return a `*ValidationError` and send nothing. Before, the field
+  was left out, which assigns the role for every tenant it reaches. Leave `TenantScope` nil for
+  that. A nil slice, also one that a filter left nil, still means no restriction.
+
+### Fixed: an empty list that means something is sent (§27.4 rule 5)
+
+- `TokenExchangeTrustRequest.AllowedClientIDs: []string{}` was left out of the request, so the server
+  kept the stored restriction. It is now sent as `[]`, which lifts it.
+- `WebauthnAttestationPolicy.AllowedAaguids: []uuid.UUID{}` was left out, which the server reads as
+  "every authenticator". It is now sent as `[]`, which admits none.
+- **Upgrade note:** code that passed an empty, non-nil slice for one of these two now changes what
+  the server stores. Pass `nil` to leave the member out.
+
+### Added: the rest of contract 1.75
+
+- `TokenExchangeParams.ClientIP`: the end user's address as your backend saw it, sent as
+  `axiam_client_ip` (§15.2 rule 11). It is a statement, not evidence.
+- `client.OAuth2Clients().RevokeRegistrationToken` ends an initial access token that was not used
+  (`*ConflictError` for a used one), and `RegistrationTokenResponse.RevokedAt`.
+- `AccountLockReport.PreviousStatus`. After an unlock, do not assume the account is `Active`.
+- `ManagesAccounts` on federation configurations and `AllowedClientIDs` and `SingleUse` in the token
+  exchange block; a server up to 1.7.1 does not send them and they read as `false`, `[]`, `false`.
+- Vendored `CONTRACT.md`, `openapi.json` and `management-registry.json` are the final 1.75
+  (207 operations).
+
+### Added: `MyProviderLinks.Managed` (CONTRACT §38 rule 19, contract 1.75)
+
+- `true` when a provider manages the account's links; `false` when the server does not send it.
+
+### Changed: the webhook signature header is read as the contract says (CONTRACT §13.3, contract 1.75)
+
+- An element without `=` is a key with an empty value, so a bare `t` or `v2` counts; spaces and tabs
+  around keys and values are removed. The 40 shared vectors pass.
+- The README deduplication example answers `503` for a delivery still in progress and `2xx` for a
+  done one.
+
+### Changed: only a confirmed logout is success (CONTRACT §9 rule 9, contract 1.75)
+
+- **Upgrade note:** `Logout` now returns an error when the refresh it needs is refused with `401`
+  (before: `nil`), and for any answer of the logout other than `204`. The client is cleared either way.
+  After an error, do not tell the person that they are signed out.
+- A refresh already running that fails, a `401` included, no longer ends the call: the logout is sent
+  once with the access token held.
+
+### Added: provider linking, step-up and link offers (CONTRACT §38, contract 1.75)
+
+- `StartProviderLinkStepUp`, `CompleteProviderLinkStepUp` (`ProviderLinkStepUp`),
+  `StartProviderLinkWithProof` (`StartProviderLinkWithProofInput`), `UnlinkProviderWithProof`,
+  `LinkProof` with `LinkProofPassword` and `LinkProofStepUpToken`.
+- `GetProviderLinkOffer` (`ProviderLinkOffer`), `DeclineProviderLinkOffer`,
+  `AcceptProviderLinkOffer`.
+- `MyProviderLinks.StepUp` and `.FirstPassword`, `LinkedProvider.CanStepUp`;
+  `AuthzError.ErrorCode`, `.ReasonCode`, `.ServerMessage`, `.LinkOffer`; `AuthError.ReasonCode`.
+  Code that builds these structs with unkeyed fields must name them.
+- Each new operation is sent once; a `401` starts no refresh.
+
+### Fixed: a sign-in keeps the federation browser binding
+
+- A sign-in replaced the whole cookie jar, the `axiam_fed_bind` binding cookie included, so a link
+  offer could never be accepted after the sign-in it requires. That cookie now survives a sign-in;
+  logout and `Close` still clear it.
+
+### Fixed: a manifest `Apply` treats a `404` on an unassign as removed
+
+- AXIAM 1.8.0 or later answers `404` when a role is unassigned on a scope the subject does not hold it on.
+  `Manifest().Apply` counts that as removed, for a `Remove` and for the first half of an `Update`,
+  and goes on; other errors are reported as before. A direct `Roles().UnassignFrom*` call still
+  returns `*NotFoundError`.
+- Only AXIAM's own `404` counts: the body must be a JSON object whose `error` is `not_found`. A
+  proxy's or ingress's `404` (HTML or empty) fails the step, as before the change.
+  `NotFoundError.Code` carries the body's `error` member (additive; code that builds the struct with
+  unkeyed fields must name them).
+- When an `Update` finds the old assignment already gone and the new assignment then fails, the
+  failure says that the subject holds no such binding.
+
+### Security: webhook signature v2 (CONTRACT §13, contract 1.75)
+
+- `webhook.Verify` checks the `v2` signature, which covers the delivery id and the event type, when
+  `webhook.WithDelivery(id, eventType)` is given. With a `v2` present, a wrong `v2` is refused
+  whatever `v1` says.
+- New: `WithDelivery`, `WithRequireV2` (off by default), `Event.DeliveryID`,
+  `Event.SignatureVersion`, type `SignatureVersion` with `SignatureV1`/`SignatureV2`. A header with
+  only `v2` is accepted.
+- **Behaviour changes:** `t` must be digits only, and a stale delivery is now reported as stale
+  before its signature is checked. Code that builds `Event` with unkeyed fields must name them.
+- Deduplicate on webhook plus `DeliveryID` from a `v2` result only.
+- Upgrade order: the server, then the SDK, pass the two headers, then switch `WithRequireV2` on.
+- After a `v1` result the event type is the body's `event` member, and AXIAM's user events have
+  none, so `Event.Type` is `""`. Do not read the unsigned `X-Axiam-Event` header in its place;
+  upgrade the server first.
+- Deduplication advice: claim the key atomically with a short lease, extend it to 24 hours after
+  success, release it on failure.
+
+### Fixed: `Revoke` for a public client
+
+- `Revoke` sends `client_id` alone when no client secret is configured (it returned `*AuthError`
+  without a request). `Introspect` still requires the secret.
+
+### Fixed: a password or single-use proof is sent once
+
+- **A request with `current_password`, a TOTP code, a WebAuthn `state_token` or a provider-link
+  `state`, and the provider-link start, complete and unlink calls, are not replayed after a `401`**
+  and start no refresh. A wrong password used to be sent, and counted by the account lockout, twice.
+  With an access token the client knows to be gone, it refreshes before sending.
+  Upgrade note: a `401` from these calls now reaches the caller.
+
+### Fixed: redirects
+
+- **No redirect is followed for any request other than `GET` or `HEAD`**, whatever the host: the
+  call fails with `*NetworkError`. A `307`/`308` used to send the request, body included, again.
+  Upgrade note: give the client the final base URL.
+
+### Fixed: logout with an adopted credential
+
+- **`Logout` ends the session of an adopted native sign-in token.** With a client-credentials,
+  device-certificate, device-grant or CIBA token it discards the credential, sends nothing and
+  succeeds (it returned `*AuthError`).
+
+### Changed: a gRPC call without an access token is not sent
+
+- **A channel built by `grpc.NewGRPCClient` refuses a call for which the interceptor attached no
+  `authorization: Bearer` metadata** with `*AuthError`, before anything is sent and without a
+  refresh. The server refuses every such call, with or without a client certificate. A call given its
+  own per-RPC credentials is left alone. A channel built with `grpclib.NewClient` is not affected.
+- **A gRPC `UNAUTHENTICATED` that arrives after the token was renewed is answered by one replay, with
+  no second refresh**, when the `RefreshFunc` is `Client.Refresh`.
+
+### Fixed: adopting a bearer credential, and the order of sign-ins
+
+- **Adopting a bearer credential is a login** (client credentials, device grant, CIBA, native
+  sign-in, device login): the cookies, CSRF token and remembered identifiers of a session held before
+  are cleared in the same step. They used to be sent beside the adopted token.
+  Upgrade note: the earlier cookie session is no longer usable or logged out through this client; log
+  it out first, or keep it on a client of its own.
+- **Sign-ins are ordered by when they started.** One that completes after a later-started sign-in was
+  adopted returns `*AuthError`. A later-started sign-in that fails blocks nothing.
+- **A logout after a second login ends that login's session**, also while a refresh of the first is
+  unanswered.
+
+### Changed: a code exchange without an ID token is refused
+
+- `OidcExchange` returns `*AuthError` with reason `id_token_missing`
+  (`ReasonIDTokenMissing`) and drops the other tokens when the answer has no `id_token`.
+
+### Fixed: two manifest entries for one resource
+
+- Two `resources` entries with one name and one parent are refused by `Plan` and `Apply` before any
+  request.
+
+### Fixed: manifest resources with a duplicate name under one parent
+
+- **`Manifest().Plan` and `Apply` refuse with `*NetworkError`, before any write, when the server
+  holds two resources with a declared name under the declared parent** (CONTRACT §27.6 rule 2); the
+  first one listed used to be taken. Upgrade note: such a tenant must rename or delete a duplicate
+  before its manifest plans.
+
+### Fixed: replay stores
+
+- **AMQP and reactor nonces and DPoP `jti`s are kept one second longer**, so none is forgotten at
+  the last instant its message is still accepted. A caller's `JtiStore` is handed the later time.
+
+### Fixed: guard and token checks
+
+- **A security event token with an `nbf` more than 300 s ahead is refused.**
+- **`RequireAccess` refuses a user with an empty id without a check call.**
+
+### Fixed: sessions (CONTRACT.md §9 rules 8 and 9)
+
+- **`Refresh` works after the access cookie has expired.** The server gives `axiam_access` the
+  token's lifetime, so the jar drops it while the refresh cookie lives on; `Refresh`,
+  `ResolvedTenantID` and the tenant default of §27 and `/oauth2` calls read the tenant from that
+  cookie and failed. The tenant and organization are now kept with the session, and forgotten by
+  `Logout`, `Close` and a device sign-in.
+- **A refresh that a login, logout or `Close` overtakes is discarded.** Its cookies and CSRF token are
+  not stored and its callers get `*AuthError`. A `Refresh` asked for after a logout fails with
+  `*AuthError` without a call.
+- **One refresh, shared and detached.** Callers that join a refresh receive its outcome, a failure
+  included, and cancelling one caller's context no longer aborts it for the others.
+- **A request is not repeated under another session.** The gRPC clients' retry after
+  `UNAUTHENTICATED` (with `Client.Refresh`, or a function that passes it the `ctx`) and the §16
+  retries end with `*AuthError` instead. New: `Client.SessionGeneration`.
+- **`Logout` and `Close` empty the client's cookies, CSRF token and adopted credentials**, whatever
+  the server answers. An authorization or management call after `Logout` is `*AuthError` without a
+  request.
+- **A REST `401` is refreshed and the request replayed once** (§9 rules 1 and 2), for
+  authorization checks, management, account and passkey-enrolment calls, and when the access cookie
+  has expired. Before, only the gRPC clients did this: a REST call failed until `Refresh` was called.
+- **A response takes effect only in the session it was sent under.** A late answer of an earlier
+  session stores no cookie and no CSRF token. A sign-in is adopted in one step, or not at all: one
+  that cannot be read, or that answers an MFA challenge or no access cookie, leaves the previous
+  session whole, and one still in flight at a `Logout` or `Close` fails and signs nobody in.
+- **`Logout` clears first and then sends**, so it cannot end a session signed in meanwhile.
+- **`Logout` ends the session at the server once the access token has expired** (or is answered
+  `401`): one refresh, then one logout. It waits for a refresh already in flight and uses its result.
+- **A login does not discard a refresh by starting**, only by succeeding.
+- **`ListAll`, manifest `Plan`/`Apply` and the device and CIBA polls stop** with `*AuthError` before
+  their next request when the session changes.
+- **Sign-in, refresh and logout always have a total deadline** covering the response body (30 s when
+  `WithTimeout(0)` was given).
+- **The decision memo is cleared when a sign-in completes and after a successful refresh** (§17.1).
+
+### Upgrade notes
+
+- **A call answered `401` is now sent twice**, around one refresh. Code that called `Refresh` itself
+  after an `*AuthError` can drop that step.
+- **A successful sign-in replaces everything held**, an adopted OAuth2 bearer included.
+- **A device or CIBA poll on a `Client` that signs in or out while it waits now fails.** Poll on a
+  `Client` of its own if the two are unrelated.
+- **`Logout` of an expired session makes a request** (the refresh) where it returned
+  "no active session".
+
+### Added
+
+- `middleware.OidcLoginOptions.TenantID`: the tenant UUID the callback sends on the code
+  exchange.
+- Documented and tested: `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` are offered after
+  `X25519MLKEM768` on REST, gRPC and AMQP by every supported Go version (§6.2 rule 7, PQ-1).
+  No `prefer_strongest_kex` option: `crypto/tls` ignores the order of a configured list.
+- A manifest may bind one role to a subject on several resources, and tenant-wide as well
+  (§27.6.1, RS-1). New: `ChangeRemove`, `StatusRemoved`.
+
+### Changed
+
+- **BREAKING:** for each subject and role a manifest names, the scopes listed are the complete
+  list: `Apply` **removes** every other direct assignment of that role from that subject, including
+  ones made outside the manifest. **Upgrade note:** run `Plan` and read the `Remove` entries first.
+  Exhaustive switches on `Change` or `Status` need the new values. A move is now a `Create` then a
+  `Remove` (it was an `Update`: unassign, then assign), and needs AXIAM
+  1.8.0 or later; do not upgrade against an older one if your manifest moves roles. `Plan` fails
+  when a new assignment would have to choose between different `tenant_scope` values.
+
+### Security
+
+- **A manifest with two roles, groups, users or service accounts of one natural name** is refused
+  before any request, naming both keys.
+- **An ID token needs a non-empty `sub`** (reason `invalid_signature`), and a logout token's
+  `sid` and `sub`, where present, are non-empty strings.
+- **Time claims are range-checked on every path** (access, ID and logout tokens, SETs, DPoP
+  proofs, permission entries): `exp`, `nbf` and `iat` are finite JSON numbers from 0 to
+  253402300799. A fraction is now accepted and rounded so that the token never lives longer (it
+  failed the decode of ID tokens, permission entries and DPoP proofs before). A logout token that
+  is not yet valid (`nbf`) is refused.
+- **BREAKING:** `middleware.Middleware` panics unless an expected audience
+  (`WithExpectedAudience`) or the new `WithAcceptAnyTenantAudience` opt-out is given, and also with
+  both; `VerifyAccessToken`/`VerifyAccessTokenWithProofs` return the new `ErrGuardConfiguration`
+  for the same (CONTRACT §10.1, H-059). `WithExpectedAudience` now takes several values.
+  **Upgrade note:** every guard built without an audience stops at start-up. Add
+  `WithExpectedAudience("axiam:user")` (people) or `("axiam:m2m")` (machines), or, only if any
+  audience of the tenant really is welcome, `WithAcceptAnyTenantAudience()`. Direct verifiers set
+  `ExpectedAudience(s)` or `AcceptAnyTenantAudience`.
+- **BREAKING:** UMA permission tokens (RPTs) are refused by the guard and by `VerifyAccessToken*`
+  (`ErrPermissionToken`), where they were accepted as sign-ins (§10.1 rule 14).
+  **Upgrade note:** a UMA resource server adds `WithAcceptPermissionTokens()`
+  (`AcceptPermissionTokens`) and reads `User.Permissions`, or uses `RequireAccess`; without it,
+  requests carrying an RPT answer 401. New: `User.IsPermissionToken`, `User.Permissions`,
+  `RPTPermission`, `Claims.IsPermissionToken`, `Claims.Permissions`.
+- With a permission-token identity, `RequireAccess` answers 403 without a check call unless an
+  entry names the resource and action; `RequireRole` and `RequireScope` answer 403 (§11.2 rule 12).
+- A JWK's own `alg` now decides whether it is used, on every path including SSF (§12.4 rule 1,
+  CA-07): only an Ed25519 key whose `alg` is `EdDSA` or absent. A key without `alg`, which never
+  verified an access token, now does; a key declaring another, empty or `null` `alg`, which
+  verified ID, logout and security event tokens, no longer does. One unusable entry no longer
+  stops the SSF receiver from loading the set.
+- **BREAKING:** the SSF receiver refuses (`invalid_request`) a SET whose `iat` is older than the
+  replay window or more than 300 s ahead (§32.7 step 8, H-116): a captured SET used to be accepted
+  again once its `jti` had been forgotten. A pluggable `SsfReplayStore` is now asked to hold a
+  `jti` for the window plus ten minutes (the interface is unchanged). New: `SsfIatFutureSkew`.
+  **Upgrade note:** synchronise the receiver's clock; SETs older than `ReplayWindow` are refused.
+- `amqp.Consume` refuses an empty signing key before touching the channel (§8). **Upgrade note:**
+  a consumer started without its key now fails at start instead of accepting forgeries.
+- A time claim outside ±2^53 is refused. An enormous `nbf` used to wrap to the distant past and
+  pass.
+- `webhook.Verify` refuses an empty secret (`ReasonSignatureMismatch`). A MAC under an empty key can
+  be computed by anybody. **Upgrade note:** a receiver configured with no secret now rejects every
+  delivery.
+- The route guards and `VerifyAccessToken` refuse a token whose `sub` is missing or empty.
+- The AMQP event consumer releases a delivery's nonce when the handler's error requeues it, so the
+  redelivery is processed instead of being discarded as a replay.
+
+### Fixed
+
+- **Sign-in through `middleware.OidcCallbackHandler` failed for an application that never signed
+  in**, because no tenant was sent. Set `OidcLoginOptions.TenantID`. With no tenant at all, both
+  login handlers now answer 500 naming the option.
+
 ## [1.7.1] - 2026-12-22
 
 ### Changed

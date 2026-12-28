@@ -490,6 +490,6 @@ func (g *replayGuard) claimReactorNonce(nonce string, now time.Time) bool {
 	if _, replayed := g.seen[nonce]; replayed {
 		return false
 	}
-	g.seen[nonce] = now.Add(2 * g.skew)
+	g.seen[nonce] = now.Add(g.retention())
 	return true
 }

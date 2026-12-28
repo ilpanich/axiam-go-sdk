@@ -31,6 +31,8 @@
 // a reachable AXIAM server with an OIDC client registered for
 // AXIAM_OIDC_CLIENT_ID/AXIAM_OIDC_CLIENT_SECRET and AXIAM_OIDC_REDIRECT_URI.
 //
+// Set AXIAM_TENANT_ID to the tenant UUID.
+//
 // Run: go run ./examples/oidc-login
 package main
 
@@ -79,7 +81,10 @@ func main() {
 		Client:      client,
 		Store:       store,
 		RedirectURI: redirectURI,
-		Scope:       "openid profile email",
+		// The tenant UUID: this relying party never signs in itself, so the
+		// code exchange has no other source for it.
+		TenantID: os.Getenv("AXIAM_TENANT_ID"),
+		Scope:    "openid profile email",
 		// GET /login?return_to=/dashboard is followed after sign-in; only a
 		// same-origin path is (CONTRACT.md §12.8 rule 3). To admit another
 		// origin, set ReturnToAllowed:

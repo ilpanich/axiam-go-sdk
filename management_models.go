@@ -62,6 +62,8 @@ type AccountLockReport struct {
 	// the account then kept `current_email`, which the lock marked
 	// unverified.
 	PreviousAddressRestored bool `json:"previous_address_restored"`
+	// PreviousStatus carries the server's previous_status field.
+	PreviousStatus *UserStatus `json:"previous_status,omitempty"`
 	// ReportedAt When the report was filed (the link was used).
 	ReportedAt string `json:"reported_at"`
 	// ResolutionNote The reviewer's note.
@@ -609,13 +611,13 @@ const (
 // constants above, so a settings row written by hand cannot lift them.
 type CimdPolicy struct {
 	// AllowHTTP Permit an `http://` `client_id` and an `http://` fetch. **Development
-	// only, and it does more than its name says.** AXIAM's shared SSRF guard
-	// couples the scheme rule to the address rule — the same seam that lets
-	// an integration test point a fetch at a loopback mock server — so a
-	// tenant that allows `http` also allows the first hop to resolve to a
-	// private address. Redirect hops are validated strictly whatever this
-	// says, and a public deployment that sets it has removed the control that
-	// makes `169.254.169.254` unreachable.
+	// only**, and without effect unless the server also sets
+	// `AXIAM__OAUTH2__CIMD_ALLOW_HTTP=true` (off by default). Where both are
+	// on it does more than its name says. AXIAM's shared SSRF guard couples
+	// the scheme rule to the address rule, so the first hop may also resolve
+	// to a private or loopback address. Cloud metadata endpoints
+	// (`169.254.169.254` among them) stay refused, and redirect hops are
+	// validated strictly whatever this says.
 	AllowHTTP *bool `json:"allow_http,omitempty"`
 	// ConfidentialOnly Refuse a document whose `token_endpoint_auth_method` is `none`. Off by
 	// default, because `none` is what every MCP desktop client is. A tenant
@@ -884,6 +886,13 @@ type CreateFederationConfigRequest struct {
 	// IdpSigningCertPEM PEM-encoded X.509 certificate for verifying SAML assertions or OIDC
 	// signatures (CQ-B40/REQ-14 AC-5). Required for SAML configs.
 	IdpSigningCertPEM *string `json:"idp_signing_cert_pem,omitempty"`
+	// ManagesAccounts The provider manages its accounts: a person whose account is linked to
+	// it adds and removes no provider link themselves (`403`, `reason_code`
+	// `managed_by_provider`), and gets no first password by reset mail.
+	// Default `false`. For an organization's own provider. Holds while the
+	// provider is disabled; a change is audited
+	// (`federation.manages_accounts_changed`).
+	ManagesAccounts *bool `json:"manages_accounts,omitempty"`
 	// MetadataURL OIDC discovery URL or SAML metadata URL.
 	MetadataURL *string `json:"metadata_url,omitempty"`
 	// NativeLogin carries the server's native_login field.
@@ -933,6 +942,7 @@ type createFederationConfigRequestWire struct {
 	ClientSecret              string                     `json:"client_secret"`
 	IdpMetadataSigningCertPEM *string                    `json:"idp_metadata_signing_cert_pem,omitempty"`
 	IdpSigningCertPEM         *string                    `json:"idp_signing_cert_pem,omitempty"`
+	ManagesAccounts           *bool                      `json:"manages_accounts,omitempty"`
 	MetadataURL               *string                    `json:"metadata_url,omitempty"`
 	NativeLogin               *NativeLoginTrustRequest   `json:"native_login,omitempty"`
 	Protocol                  string                     `json:"protocol"`
@@ -965,6 +975,7 @@ func (v CreateFederationConfigRequest) toWire() createFederationConfigRequestWir
 		ClientSecret:              v.ClientSecret.expose(),
 		IdpMetadataSigningCertPEM: v.IdpMetadataSigningCertPEM,
 		IdpSigningCertPEM:         v.IdpSigningCertPEM,
+		ManagesAccounts:           v.ManagesAccounts,
 		MetadataURL:               v.MetadataURL,
 		NativeLogin:               v.NativeLogin,
 		Protocol:                  v.Protocol,
@@ -1405,7 +1416,8 @@ type CreateWebhookRequest struct {
 	Events []string `json:"events"`
 	// RetryPolicy carries the server's retry_policy field.
 	RetryPolicy *RetryPolicy `json:"retry_policy,omitempty"`
-	// Secret HMAC-SHA256 shared secret for signing payloads.
+	// Secret Shared secret deliveries are signed with (HMAC-SHA256 for `v1`,
+	// HMAC-SHA-512 for `v2`).
 	//
 	// Secret. Redacted from every fmt verb, log line and JSON rendering; the
 	// raw value never leaves this package except on the wire.
@@ -1686,6 +1698,9 @@ type FederationConfigResponse struct {
 	// IdpMetadataSigningCertPEM SAML only: the certificate the IdP's metadata must be signed with
 	// (#530); `null` when the metadata is not signature-checked.
 	IdpMetadataSigningCertPEM *string `json:"idp_metadata_signing_cert_pem,omitempty"`
+	// ManagesAccounts Whether the provider manages its accounts: the people linked to it
+	// change none of their provider links themselves (default `false`).
+	ManagesAccounts bool `json:"manages_accounts"`
 	// MetadataURL carries the server's metadata_url field.
 	MetadataURL *string `json:"metadata_url,omitempty"`
 	// MintsClientSecret Whether AXIAM mints this provider's client secret itself, per exchange,
@@ -2044,7 +2059,8 @@ type ImportCACertificateRequest struct {
 	// Secret. Redacted from every fmt verb, log line and JSON rendering; the
 	// raw value never leaves this package except on the wire.
 	PrivateKeyPEM *Sensitive `json:"private_key_pem,omitempty"`
-	// PublicCertPEM PEM-encoded CA certificate.
+	// PublicCertPEM PEM-encoded CA certificate: exactly one. A second PEM block is refused,
+	// and AXIAM stores the certificate alone, without any text around it.
 	PublicCertPEM string `json:"public_cert_pem"`
 }
 
@@ -2245,13 +2261,15 @@ type MTLSTrustAnchorResponse struct {
 	// MTLSTrustAnchor The flag as now stored.
 	MTLSTrustAnchor bool `json:"mtls_trust_anchor"`
 	// RestartRequired Whether the change still needs a restart to take effect. `false` when
-	// the live listener accepted the new anchor set — the ordinary case on
-	// a TLS deployment. `true` only when there was no listener to reload into
-	// (plaintext, or `client_auth = off`), where the flag is stored and
-	// applies at the next start.
+	// the live listeners were reloaded — the ordinary case on a TLS
+	// deployment. `true` when there was no listener to reload into
+	// (plaintext), where the flag is stored and applies at the next start, or
+	// when the reload of a listener, HTTPS or gRPC, failed, which the server
+	// tries again by itself.
 	RestartRequired bool `json:"restart_required"`
-	// TrustedAnchors How many CAs the listener now trusts for client authentication, when it
-	// was reloaded. `None` when nothing was reloaded.
+	// TrustedAnchors How many CAs the HTTPS listener (without one, the gRPC listener) now
+	// trusts for client authentication, when it was reloaded: those of the
+	// operator's own bundle where it reads one. `None` when it was not.
 	TrustedAnchors *int `json:"trusted_anchors,omitempty"`
 }
 
@@ -2637,6 +2655,7 @@ type OIDCAuthorizeRequest struct {
 	// server generates the `state`, writes it into the authorization URL and
 	// returns it in the response. A caller-chosen value would let whoever
 	// chose it plant a link attempt another session completes.
+	// **Deprecated**: do not send it.
 	State *string `json:"state,omitempty"`
 }
 
@@ -3274,6 +3293,10 @@ type RegistrationTokenResponse struct {
 	ID uuid.UUID `json:"id"`
 	// Name The operator-facing label.
 	Name string `json:"name"`
+	// RevokedAt When it was revoked before it was used; `null` if it was not. Its
+	// `expires_at` is the same moment then, so the next cleanup run removes
+	// it from the list, as it does an expired token.
+	RevokedAt *string `json:"revoked_at,omitempty"`
 	// TenantID The tenant a registration on this token lands in.
 	TenantID uuid.UUID `json:"tenant_id"`
 	// UsedAt When it was spent, if it was.
@@ -5001,6 +5024,15 @@ type TokenExchangeTrustRequest struct {
 	// AcceptedAudiences Audiences an incoming subject token may name. Required (non-empty) when
 	// `enabled`; there is deliberately no accept-all value.
 	AcceptedAudiences []string `json:"accepted_audiences,omitempty"`
+	// AllowedClientIDs The OAuth2 clients (`client_id`) that may exchange this provider's
+	// tokens. Empty means any client registered for the exchange grant. At
+	// most 64 entries, none blank, each a client of this tenant. **Omitted on
+	// an update, the stored list is kept**, unlike the other members; send
+	// `[]` to clear it.
+	//
+	// A nil slice is absent from the request; a non-nil empty one ([]T{}) is
+	// sent as [] (§27.4 rule 5).
+	AllowedClientIDs []string `json:"allowed_client_ids,omitzero"`
 	// Enabled Off unless explicitly enabled. Configuring a provider for *login* is
 	// not agreement to accept its tokens as API credentials.
 	Enabled *bool `json:"enabled,omitempty"`
@@ -5011,6 +5043,9 @@ type TokenExchangeTrustRequest struct {
 	// ScopeMap External asserted value -> AXIAM scopes. Deny-by-default: an external
 	// value with no entry contributes nothing.
 	ScopeMap map[string]any `json:"scope_map,omitempty"`
+	// SingleUse Accept each token of this provider for one exchange only. `false` by
+	// default. **Omitted on an update, the stored value is kept.**
+	SingleUse *bool `json:"single_use,omitempty"`
 	// SubjectMapping `linked_only` (default) or `jit_provision`.
 	SubjectMapping *string `json:"subject_mapping,omitempty"`
 }
@@ -5020,6 +5055,8 @@ type TokenExchangeTrustRequest struct {
 type TokenExchangeTrustResponse struct {
 	// AcceptedAudiences carries the server's accepted_audiences field.
 	AcceptedAudiences []string `json:"accepted_audiences"`
+	// AllowedClientIDs Empty: any client registered for the exchange grant.
+	AllowedClientIDs []string `json:"allowed_client_ids"`
 	// Enabled carries the server's enabled field.
 	Enabled bool `json:"enabled"`
 	// MaxLifetimeSecs carries the server's max_lifetime_secs field.
@@ -5028,6 +5065,8 @@ type TokenExchangeTrustResponse struct {
 	MaxTokenAgeSecs int64 `json:"max_token_age_secs"`
 	// ScopeMap carries the server's scope_map field.
 	ScopeMap map[string]any `json:"scope_map"`
+	// SingleUse carries the server's single_use field.
+	SingleUse bool `json:"single_use"`
 	// SubjectMapping carries the server's subject_mapping field.
 	SubjectMapping string `json:"subject_mapping"`
 }
@@ -5082,12 +5121,15 @@ type UnlockRequest struct {
 
 // UnlockResponse What the unlock did.
 type UnlockResponse struct {
-	// AccountStatus The account's status after the unlock (`Active` unless it was in a
-	// state other than `Locked`, which the unlock leaves alone).
+	// AccountStatus The account's status after the unlock: `Active`, unless the account was
+	// `Inactive` or `Locked` before the report, or has been given a status
+	// other than `Locked` since, which the unlock leaves alone. `Inactive`
+	// while an erasure of the account is pending.
 	AccountStatus UserStatus `json:"account_status"`
 	// PasswordResetSent Whether a password-reset mail was enqueued to the address `outcome`
 	// chose. `false` for an account whose password is not AXIAM's (directory
-	// or federated) and when the daily reset limit refused it.
+	// or federated), for one the unlock leaves disabled (`account_status` is
+	// `Inactive`), and when the daily reset limit refused it.
 	PasswordResetSent bool `json:"password_reset_sent"`
 	// Report The resolved report.
 	Report AccountLockReport `json:"report"`
@@ -5295,6 +5337,9 @@ type UpdateFederationConfigRequest struct {
 	// stored value unchanged while null clears it; on a response, null is
 	// what the server sent and absent means it sent nothing (§27.4 rule 5).
 	IdpSigningCertPEM Nullable[string] `json:"idp_signing_cert_pem,omitzero"`
+	// ManagesAccounts The provider manages its accounts; see the create request. Omitted
+	// leaves it.
+	ManagesAccounts *bool `json:"manages_accounts,omitempty"`
 	// MetadataURL OIDC discovery or SAML metadata URL. Explicit `null` clears it; omitted
 	// leaves it.
 	//
@@ -5361,6 +5406,7 @@ type updateFederationConfigRequestWire struct {
 	Enabled                   *bool                      `json:"enabled,omitempty"`
 	IdpMetadataSigningCertPEM Nullable[string]           `json:"idp_metadata_signing_cert_pem,omitzero"`
 	IdpSigningCertPEM         Nullable[string]           `json:"idp_signing_cert_pem,omitzero"`
+	ManagesAccounts           *bool                      `json:"manages_accounts,omitempty"`
 	MetadataURL               Nullable[string]           `json:"metadata_url,omitzero"`
 	NativeLogin               *NativeLoginTrustRequest   `json:"native_login,omitempty"`
 	Provider                  *string                    `json:"provider,omitempty"`
@@ -5392,6 +5438,7 @@ func (v UpdateFederationConfigRequest) toWire() updateFederationConfigRequestWir
 		Enabled:                   v.Enabled,
 		IdpMetadataSigningCertPEM: v.IdpMetadataSigningCertPEM,
 		IdpSigningCertPEM:         v.IdpSigningCertPEM,
+		ManagesAccounts:           v.ManagesAccounts,
 		MetadataURL:               v.MetadataURL,
 		NativeLogin:               v.NativeLogin,
 		Provider:                  v.Provider,
@@ -5726,13 +5773,21 @@ type UpdateWebhookRequest struct {
 	Events []string `json:"events,omitzero"`
 	// RetryPolicy carries the server's retry_policy field.
 	RetryPolicy *RetryPolicy `json:"retry_policy,omitempty"`
-	// Secret New HMAC-SHA256 shared secret (D-02 secret rotation). Encrypted
-	// server-side with AES-256-GCM before storage; omit to leave the existing
-	// secret untouched.
+	// Secret New shared secret (D-02 secret rotation). Encrypted server-side with
+	// AES-256-GCM before storage; omit to leave the existing secret
+	// untouched. The replaced secret keeps signing beside the new one for
+	// `secret_grace_secs`. Sending the current secret again changes nothing,
+	// except that with a `secret_grace_secs` of `0` it ends an open window.
 	//
 	// Secret. Redacted from every fmt verb, log line and JSON rendering; the
 	// raw value never leaves this package except on the wire.
 	Secret *Sensitive `json:"secret,omitempty"`
+	// SecretGraceSecs How long the replaced secret keeps signing, in seconds: 0 to 604800
+	// (seven days), 86400 (a day) when left out. `0` ends it at once, for a
+	// receiver that is no longer trusted; with the current secret, `0` ends
+	// the window an earlier change opened, and changes no secret. Only
+	// together with `secret`.
+	SecretGraceSecs *int `json:"secret_grace_secs,omitempty"`
 	// URL carries the server's url field.
 	URL *string `json:"url,omitempty"`
 }
@@ -5743,11 +5798,12 @@ type UpdateWebhookRequest struct {
 // It exists because Sensitive.MarshalJSON emits "[SENSITIVE]" — marshalling
 // the public type directly would send the placeholder to the server.
 type updateWebhookRequestWire struct {
-	Enabled     *bool        `json:"enabled,omitempty"`
-	Events      []string     `json:"events,omitzero"`
-	RetryPolicy *RetryPolicy `json:"retry_policy,omitempty"`
-	Secret      *string      `json:"secret,omitempty"`
-	URL         *string      `json:"url,omitempty"`
+	Enabled         *bool        `json:"enabled,omitempty"`
+	Events          []string     `json:"events,omitzero"`
+	RetryPolicy     *RetryPolicy `json:"retry_policy,omitempty"`
+	Secret          *string      `json:"secret,omitempty"`
+	SecretGraceSecs *int         `json:"secret_grace_secs,omitempty"`
+	URL             *string      `json:"url,omitempty"`
 }
 
 // toWire unwraps the secret fields of a UpdateWebhookRequest for the socket.
@@ -5756,15 +5812,20 @@ type updateWebhookRequestWire struct {
 // wire" stays a greppable call rather than fourteen (§7 rule 4).
 func (v UpdateWebhookRequest) toWire() updateWebhookRequestWire {
 	return updateWebhookRequestWire{
-		Enabled:     v.Enabled,
-		Events:      v.Events,
-		RetryPolicy: v.RetryPolicy,
-		Secret:      exposeOptional(v.Secret),
-		URL:         v.URL,
+		Enabled:         v.Enabled,
+		Events:          v.Events,
+		RetryPolicy:     v.RetryPolicy,
+		Secret:          exposeOptional(v.Secret),
+		SecretGraceSecs: v.SecretGraceSecs,
+		URL:             v.URL,
 	}
 }
 
 // UserAttributeMap Which directory attribute feeds each AXIAM user field.
+//
+// ExternalID binds an account to its directory entry, so the attribute it
+// names must be one users cannot write on their own entry (CONTRACT §30.3
+// rule 11).
 type UserAttributeMap struct {
 	// DisplayName The attribute holding the human-readable name.
 	DisplayName string `json:"display_name"`
@@ -5896,7 +5957,10 @@ type WebauthnAttestationPolicy struct {
 	// is safe — a client that sends `[]` when it meant `null` gets a
 	// locked-down tenant, which is visible immediately, rather than an open
 	// one, which is not.
-	AllowedAaguids []uuid.UUID `json:"allowed_aaguids,omitempty"`
+	//
+	// A nil slice is absent from the request; a non-nil empty one ([]T{}) is
+	// sent as [] (§27.4 rule 5).
+	AllowedAaguids []uuid.UUID `json:"allowed_aaguids,omitzero"`
 	// BlockRevokedStatus Deny registration if the MDS entry has ever reported `REVOKED` or any
 	// `*_COMPROMISE` status (sticky — D8 step 7).
 	BlockRevokedStatus bool `json:"block_revoked_status"`
@@ -5954,6 +6018,9 @@ type WebhookResponse struct {
 	Events []string `json:"events"`
 	// ID carries the server's id field.
 	ID uuid.UUID `json:"id"`
+	// PreviousSecretExpiresAt Until when the secret that was replaced last keeps signing deliveries
+	// beside the current one; `null` when none does.
+	PreviousSecretExpiresAt *string `json:"previous_secret_expires_at,omitempty"`
 	// RetryPolicy carries the server's retry_policy field.
 	RetryPolicy RetryPolicy `json:"retry_policy"`
 	// TenantID carries the server's tenant_id field.

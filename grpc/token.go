@@ -9,6 +9,7 @@ import (
 
 	axiam "github.com/ilpanich/axiam-go-sdk"
 	axiamv1 "github.com/ilpanich/axiam-go-sdk/internal/gen/axiam/v1"
+	"github.com/ilpanich/axiam-go-sdk/internal/sendmark"
 )
 
 // TokenGrpcClient is a typed wrapper over the committed axiam.v1
@@ -209,10 +210,11 @@ func (c *TokenGrpcClient) ValidateToken(ctx context.Context, accessToken axiam.S
 
 	req := &axiamv1.ValidateTokenRequest{AccessToken: accessToken.Expose()}
 
+	ctx, mark := sendmark.With(ctx)
 	resp, err := c.inner.ValidateToken(ctx, req)
 	if err != nil {
 		if c.refresh != nil && status.Code(err) == codes.Unauthenticated {
-			if refreshErr := c.refresh(ctx); refreshErr != nil {
+			if refreshErr := refreshForReplay(ctx, mark, c.refresh); refreshErr != nil {
 				return TokenValidation{}, refreshErr
 			}
 			resp, err = c.inner.ValidateToken(ctx, req)
@@ -235,10 +237,11 @@ func (c *TokenGrpcClient) IntrospectToken(ctx context.Context, accessToken axiam
 
 	req := &axiamv1.IntrospectTokenRequest{AccessToken: accessToken.Expose()}
 
+	ctx, mark := sendmark.With(ctx)
 	resp, err := c.inner.IntrospectToken(ctx, req)
 	if err != nil {
 		if c.refresh != nil && status.Code(err) == codes.Unauthenticated {
-			if refreshErr := c.refresh(ctx); refreshErr != nil {
+			if refreshErr := refreshForReplay(ctx, mark, c.refresh); refreshErr != nil {
 				return TokenIntrospection{}, refreshErr
 			}
 			resp, err = c.inner.IntrospectToken(ctx, req)

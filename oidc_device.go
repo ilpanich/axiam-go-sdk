@@ -250,7 +250,12 @@ func (c *Client) devicePoll(ctx context.Context, params DevicePollParams, bound 
 		wire     tokenResponseWire
 		decisive error
 	)
+	ctx = pinSession(ctx)
 	retryErr := c.retryReadOnlyUntil(ctx, "device_poll", bound, func(ctx context.Context, _ int) error {
+		if err := c.checkPin(ctx); err != nil {
+			decisive = err
+			return errStopRetry
+		}
 		req, err := c.newAbsoluteRequest(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 		if err != nil {
 			decisive = err
@@ -284,6 +289,9 @@ func (c *Client) devicePoll(ctx context.Context, params DevicePollParams, bound 
 		}
 		return nil
 	})
+	if err := c.checkPin(ctx); err != nil {
+		return OidcTokenSet{}, err
+	}
 	if decisive != nil {
 		return OidcTokenSet{}, decisive
 	}
@@ -339,6 +347,11 @@ func errDeviceExpired() error {
 // ctx cancellation is honoured between polls: a device powering down should
 // not have to wait out the interval.
 func (c *Client) DeviceLogin(ctx context.Context, params DeviceLoginParams) (OidcTokenSet, error) {
+	ctx = pinSession(ctx)
+	if err := c.checkPin(ctx); err != nil {
+		return OidcTokenSet{}, err
+	}
+	signingIn := c.beginSignIn()
 	if params.OnUserCode == nil {
 		return OidcTokenSet{}, &AuthError{Message: "DeviceLogin requires OnUserCode: the user cannot approve a code no one displayed (CONTRACT.md §14.3 rule 2)"}
 	}
@@ -388,6 +401,9 @@ func (c *Client) DeviceLogin(ctx context.Context, params DeviceLoginParams) (Oid
 		if err := c.waitPoll(ctx, schedule.step); err != nil {
 			return OidcTokenSet{}, err
 		}
+		if err := c.checkPin(ctx); err != nil {
+			return OidcTokenSet{}, err
+		}
 
 		tokenSet, err := c.devicePoll(ctx, DevicePollParams{
 			DeviceCode:    authorization.DeviceCode,
@@ -400,9 +416,9 @@ func (c *Client) DeviceLogin(ctx context.Context, params DeviceLoginParams) (Oid
 				// comment in oidc.go's LoginClientCredentials — this is the
 				// same adoption shape, over the §14 device grant rather
 				// than client_credentials.
-				c.resetScopeUnknown()
-				c.replaceDeviceCredential()
-				c.adoptOidcCredential(tokenSet.AccessToken)
+				if err := c.adoptBearer(signingIn, func() { c.adoptAsBearer(tokenSet.AccessToken, sessionlessGrant) }); err != nil {
+					return OidcTokenSet{}, err
+				}
 			}
 			return tokenSet, nil
 		}

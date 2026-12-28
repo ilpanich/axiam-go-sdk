@@ -17,6 +17,7 @@ import (
 	grpclib "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
@@ -37,7 +38,10 @@ func startPQGRPCServer(t *testing.T, pki pqkextest.PKI, group tls.CurveID) strin
 	return ln.Addr().String()
 }
 
+// passThrough stands for an application interceptor that attaches a token: a
+// call without one is never sent.
 func passThrough(ctx context.Context, method string, req, reply any, cc *grpclib.ClientConn, invoker grpclib.UnaryInvoker, opts ...grpclib.CallOption) error {
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer probe-token")
 	return invoker(ctx, method, req, reply, cc, opts...)
 }
 
@@ -123,5 +127,18 @@ func TestPostQuantumKex_GRPC_CallerCredentials(t *testing.T) {
 	}
 	if PostQuantumKexAvailable(nil) {
 		t.Fatal("nil credentials reported true")
+	}
+}
+
+// Required test 4 (contract 1.75): a server accepting only SecP256r1MLKEM768.
+func TestPostQuantumKex_GRPC_FurtherHybridOnlyServer(t *testing.T) {
+	pki := pqkextest.NewPKI(t)
+	addr := startPQGRPCServer(t, pki, tls.SecP256r1MLKEM768)
+	creds, err := NewTLSCredentials(pki.CAPEM, nil, nil)
+	if err != nil {
+		t.Fatalf("NewTLSCredentials: %v", err)
+	}
+	if handshook, group := pqInvoke(t, addr, creds); !handshook || group != "SecP256r1MLKEM768" {
+		t.Fatalf("handshook %v, group %q", handshook, group)
 	}
 }

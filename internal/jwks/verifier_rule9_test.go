@@ -44,7 +44,7 @@ func TestVerifyAccessToken_RefusesACertificateBoundTokenWithNoEvidence(t *testin
 	// The default, no-evidence entry point: this call has nothing to check
 	// the confirmation against, so a bound token MUST be refused — rule 9's
 	// "a different certificate, or none" row.
-	if _, err := v.VerifyAccessToken(context.Background(), token, ValidationOptions{Tenant: testTenant}); err == nil {
+	if _, err := v.VerifyAccessToken(context.Background(), token, ValidationOptions{Tenant: testTenant, AcceptAnyTenantAudience: true}); err == nil {
 		t.Fatal("SECURITY: VerifyAccessToken accepted a certificate-bound token with no possession evidence")
 	}
 }
@@ -65,13 +65,13 @@ func TestVerifyAccessToken_UnboundTokenIsUnaffectedByTheRule9Fix(t *testing.T) {
 		Subject: "user-1", TenantID: testTenant, Exp: at(time.Now().Add(time.Hour)),
 	})
 
-	if _, err := v.VerifyAccessToken(context.Background(), token, ValidationOptions{Tenant: testTenant}); err != nil {
+	if _, err := v.VerifyAccessToken(context.Background(), token, ValidationOptions{Tenant: testTenant, AcceptAnyTenantAudience: true}); err != nil {
 		t.Fatalf("an unbound token must still verify through VerifyAccessToken, got %v", err)
 	}
-	if _, err := v.VerifyAccessTokenWithProofs(context.Background(), token, ValidationOptions{Tenant: testTenant}, PresentedProofs{}); err != nil {
+	if _, err := v.VerifyAccessTokenWithProofs(context.Background(), token, ValidationOptions{Tenant: testTenant, AcceptAnyTenantAudience: true}, PresentedProofs{}); err != nil {
 		t.Fatalf("an unbound token must still verify through VerifyAccessTokenWithProofs with no proofs, got %v", err)
 	}
-	if _, err := v.VerifyAccessTokenWithProofs(context.Background(), token, ValidationOptions{Tenant: testTenant}, PresentedProofs{CertificateThumbprint: "anything"}); err != nil {
+	if _, err := v.VerifyAccessTokenWithProofs(context.Background(), token, ValidationOptions{Tenant: testTenant, AcceptAnyTenantAudience: true}, PresentedProofs{CertificateThumbprint: "anything"}); err != nil {
 		t.Fatalf("an unbound token must still verify through VerifyAccessTokenWithProofs even WITH a certificate present, got %v", err)
 	}
 }
@@ -88,7 +88,7 @@ func TestVerifyAccessTokenWithProofs_AcceptsTheMatchingCertificateAndRejectsAnyO
 		Subject: "device-1", TenantID: testTenant, Exp: at(time.Now().Add(time.Hour)),
 		Confirmation: &Confirmation{X5tS256: "own-thumbprint"},
 	})
-	opts := ValidationOptions{Tenant: testTenant}
+	opts := ValidationOptions{Tenant: testTenant, AcceptAnyTenantAudience: true}
 
 	t.Run("own certificate: accepted", func(t *testing.T) {
 		if _, err := v.VerifyAccessTokenWithProofs(context.Background(), token, opts, PresentedProofs{CertificateThumbprint: "own-thumbprint"}); err != nil {
@@ -126,7 +126,7 @@ func TestVerifyAccessTokenWithProofs_JktBoundTokenIsRefused(t *testing.T) {
 		Confirmation: &Confirmation{Jkt: "some-dpop-thumbprint"},
 	})
 
-	_, err = v.VerifyAccessTokenWithProofs(context.Background(), token, ValidationOptions{Tenant: testTenant}, PresentedProofs{})
+	_, err = v.VerifyAccessTokenWithProofs(context.Background(), token, ValidationOptions{Tenant: testTenant, AcceptAnyTenantAudience: true}, PresentedProofs{})
 	if err == nil {
 		t.Fatal("expected a jkt-bound token to be refused with no DPoP proof verified")
 	}
@@ -151,7 +151,7 @@ func TestVerifyAccessTokenWithProofs_EmptyConfirmationIsRefusedNotUnbound(t *tes
 		Confirmation: &Confirmation{},
 	})
 
-	_, err = v.VerifyAccessTokenWithProofs(context.Background(), token, ValidationOptions{Tenant: testTenant}, PresentedProofs{CertificateThumbprint: "anything", DPoPThumbprint: "anything"})
+	_, err = v.VerifyAccessTokenWithProofs(context.Background(), token, ValidationOptions{Tenant: testTenant, AcceptAnyTenantAudience: true}, PresentedProofs{CertificateThumbprint: "anything", DPoPThumbprint: "anything"})
 	if err == nil {
 		t.Fatal("an empty cnf object must be refused even with proofs presented — it is unverifiable, not unbound")
 	}

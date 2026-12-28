@@ -66,6 +66,8 @@ func begin(ctx context.Context, client *axiam.Client) (axiam.PushedAuthorization
 		RedirectURI:   redirectURI,
 		Scope:         scope,
 		Configuration: &configuration,
+		// The PAR endpoint takes the tenant UUID; this client never signs in.
+		TenantID: envOr("AXIAM_TENANT_ID", "11111111-1111-1111-1111-111111111111"),
 	})
 	if err != nil {
 		return axiam.PushedAuthorizationRequest{}, err

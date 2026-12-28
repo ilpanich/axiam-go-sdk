@@ -86,7 +86,7 @@ func TestMiddleware_Rule9_OwnCertificateAccepted(t *testing.T) {
 	token := signTestTokenRaw(t, priv, "kid-1", payload)
 
 	h := &recordingHandler{}
-	mw := Middleware(verifier, testConfiguredTenant)(h.handler())
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())(h.handler())
 
 	rec := httptest.NewRecorder()
 	mw.ServeHTTP(rec, requestWithPeerCertificate(token, cert))
@@ -119,7 +119,7 @@ func TestMiddleware_Rule9_DifferentCertificateRejected(t *testing.T) {
 	token := signTestTokenRaw(t, priv, "kid-1", payload)
 
 	h := &recordingHandler{}
-	mw := Middleware(verifier, testConfiguredTenant)(h.handler())
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())(h.handler())
 
 	rec := httptest.NewRecorder()
 	mw.ServeHTTP(rec, requestWithPeerCertificate(token, other))
@@ -151,7 +151,7 @@ func TestMiddleware_Rule9_NoCertificateRejectedForABoundToken(t *testing.T) {
 	token := signTestTokenRaw(t, priv, "kid-1", payload)
 
 	h := &recordingHandler{}
-	mw := Middleware(verifier, testConfiguredTenant)(h.handler())
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())(h.handler())
 
 	rec := httptest.NewRecorder()
 	// No r.TLS at all — the "behind a terminator that forwards nothing"
@@ -176,7 +176,7 @@ func TestMiddleware_Rule9_UnboundTokenAcceptedWithOrWithoutACertificate(t *testi
 
 	t.Run("no certificate on the connection", func(t *testing.T) {
 		h := &recordingHandler{}
-		mw := Middleware(verifier, testConfiguredTenant)(h.handler())
+		mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())(h.handler())
 		rec := httptest.NewRecorder()
 		mw.ServeHTTP(rec, requestWithPeerCertificate(token, nil))
 		if rec.Code != http.StatusOK {
@@ -186,7 +186,7 @@ func TestMiddleware_Rule9_UnboundTokenAcceptedWithOrWithoutACertificate(t *testi
 
 	t.Run("an UNRELATED certificate is present on the connection", func(t *testing.T) {
 		h := &recordingHandler{}
-		mw := Middleware(verifier, testConfiguredTenant)(h.handler())
+		mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())(h.handler())
 		rec := httptest.NewRecorder()
 		mw.ServeHTTP(rec, requestWithPeerCertificate(token, cert))
 		if rec.Code != http.StatusOK {
@@ -213,7 +213,7 @@ func TestMiddleware_Rule9_JktBoundTokenRejected(t *testing.T) {
 	token := signTestTokenRaw(t, priv, "kid-1", payload)
 
 	h := &recordingHandler{}
-	mw := Middleware(verifier, testConfiguredTenant)(h.handler())
+	mw := Middleware(verifier, testConfiguredTenant, WithAcceptAnyTenantAudience())(h.handler())
 
 	rec := httptest.NewRecorder()
 	mw.ServeHTTP(rec, requestWithPeerCertificate(token, nil))

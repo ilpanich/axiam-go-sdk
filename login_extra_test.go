@@ -100,7 +100,7 @@ func TestLogout_ClearsSessionState(t *testing.T) {
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
 		_ = json.NewDecoder(r.Body).Decode(&logoutBody)
-		w.WriteHeader(http.StatusOK)
+		w.WriteHeader(http.StatusNoContent)
 	})
 
 	// The session id logged out is the access token's jti claim.

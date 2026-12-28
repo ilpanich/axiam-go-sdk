@@ -31,11 +31,23 @@ type JWKSVerifier = jwks.Verifier
 // JWKSVerifier.VerifyAccessToken.
 //
 // Tenant is required — an empty Tenant fails closed rather than accepting an
-// arbitrary tenant's token (§10.1 rule 4). ExpectedIssuer and
-// ExpectedAudience are optional and default to unset: an empty value means
-// "no expectation configured, so no check" (§10.1 rules 5/6), never "expect
-// the empty string". This SDK hardcodes no issuer or audience anywhere.
+// arbitrary tenant's token (§10.1 rule 4). An audience is required too
+// (rule 6): ExpectedAudience/ExpectedAudiences or AcceptAnyTenantAudience,
+// else VerifyAccessToken returns ErrGuardConfiguration. ExpectedIssuer is
+// optional. This SDK hardcodes no issuer or audience anywhere.
 type TokenValidationOptions = jwks.ValidationOptions
+
+// RPTPermission is one entry of a UMA permission token's "permissions" claim.
+type RPTPermission = jwks.RPTPermission
+
+var (
+	// ErrGuardConfiguration reports a verification with no audience policy, or a
+	// contradictory one (CONTRACT.md §10.1). It is not an authentication failure.
+	ErrGuardConfiguration = jwks.ErrGuardConfiguration
+	// ErrPermissionToken reports a UMA permission token that was not accepted
+	// (§10.1 rule 14).
+	ErrPermissionToken = jwks.ErrPermissionToken
+)
 
 // ClockSkewLeeway is the named, bounded clock-skew allowance this SDK applies
 // to the exp and nbf checks (CONTRACT.md §10.1 rule 7). It is a constant and
