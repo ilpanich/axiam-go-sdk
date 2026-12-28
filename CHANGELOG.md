@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-28
+
 ### Fixed: a sign-in sends nothing of the previous session (CONTRACT §9 rule 10)
 
 - A sign-in request, the start of an OPAQUE login included, no longer carries the previous session's
@@ -245,6 +247,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A manifest may bind one role to a subject on several resources, and tenant-wide as well
   (§27.6.1, RS-1). New: `ChangeRemove`, `StatusRemoved`.
 
+- Vendor the final contract 1.75; client_ip and registration-token revocation
+
+- MyProviderLinks.Managed; document what a person can do next (contract 1.75)
+
+- step-up, proof choice and link offers (contract 1.75)
+
+- Verify the v2 signature (H-131, CA-08)
+
+- One role on several scopes (RS-1)
+
+- Record and test the two further hybrid groups (PQ-1)
+
 ### Changed
 
 - **BREAKING:** for each subject and role a manifest names, the scopes listed are the complete
@@ -254,6 +268,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Remove` (it was an `Update`: unassign, then assign), and needs AXIAM
   1.8.0 or later; do not upgrade against an older one if your manifest moves roles. `Plan` fails
   when a new assignment would have to choose between different `tenant_scope` values.
+
+- re-vendor CONTRACT.md (1.75, §5.2.3 rule 1 clarified)
+
+- Name the server version as AXIAM 1.8.0 or later
+
+- Say what a change of inherit risks between its two calls
+
+- The session test matrix, rows 1 to 18
+
+- Make every example work against the new rules
 
 ### Security
 
@@ -308,6 +332,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Sign-in through `middleware.OidcCallbackHandler` failed for an application that never signed
   in**, because no tenant was sent. Set `OidcLoginOptions.TenantID`. With no tenant at all, both
   login handlers now answer 500 naming the option.
+
+- LoginOpaque surfaces the pending MFA setup
+
+- A sign-in sends nothing of the previous session; refuse an empty tenant scope
+
+- Send an empty list that means something; contract 1.75 review points
+
+- Read the signature header by the contract's rules; 40 vectors (contract 1.75)
+
+- Only a 204 is success; a refused refresh is an error (contract 1.75)
+
+- Count only AXIAM's own 404 as removed; review fixes
+
+- Treat a 404 on unassign as removed (S2-R6)
+
+- Let a public client revoke with its client_id alone
+
+- End a native sign-in's session at logout, discard the other adopted tokens
+
+- Follow no redirect for a request other than GET or HEAD
+
+- Send a password or single-use proof once
+
+- Send no gRPC call without a token, and refresh once for a late refusal
+
+- Refuse two manifest entries for one resource
+
+- Refuse a code exchange answered without an id_token
+
+- Adopt a bearer credential as a login, and order sign-ins by start
+
+- Refuse a manifest resource that two server resources answer to
+
+- Take responses into the session only they belong to
+
+- Stop multi-request operations when the session changes
+
+- Keep the session's tenant and organization past the access cookie
+
+- Keep replay entries through the whole acceptance window
+
+- Refuse a future nbf in a SET and a guard user with no id
+
+- Keep a session's refresh and requests to that session
+
+- Let the OIDC callback handler state the tenant
+
+- Refuse two manifest specs with one natural name (RS-1)
+
+- Require a non-empty string subject in ID and logout tokens
+
+- range-check signed time claims on every path
+
+- Refuse an empty AMQP signing key at start (H-046)
+
+- Bound a SET's age so a captured one cannot be replayed (H-116)
+
+- Let the JWK decide the signature algorithm (CA-07)
+
+- Require a stated audience and refuse RPTs in the guards (H-059)
+
+- Do not drop a requeued event as a replay (H-058)
+
+- Refuse a token with no subject in the route guards (H-045)
+
+- Refuse an empty webhook secret (H-046)
 
 ## [1.7.1] - 2026-12-22
 
