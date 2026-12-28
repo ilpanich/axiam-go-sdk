@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Re-vendored `openapi.json` and `management-registry.json`. The spec gains the browser-only
   `POST /oauth2/authorize/logout`, AXIAM's own sign-out confirmation, which no SDK operation calls.
   The SDK's API and `CONTRACT.md` (1.75) are unchanged.
+### Fixed
+
+- A role rebind whose context is cancelled or expires between the unassign and the assign no longer
+  leaves the subject without the role (CONTRACT §27.6.1). The restore of the previous assignment
+  runs on a context of its own, bounded by the client's request timeout (30 seconds when that is
+  off). The apply report still names the cancellation. That includes a cancellation while the
+  unassign is in flight.
 
 ## [1.8.0] - 2026-12-28
 

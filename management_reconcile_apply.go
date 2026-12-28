@@ -291,30 +291,43 @@ func unassignFoundNothing(err error) bool {
 func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingChange, res *resolved) error {
 	roles := a.c.Roles()
 	roleID := res.roles[bc.roleKey]
-	var assign func(bindingRequest) error
+	var assign func(context.Context, bindingRequest) error
 	var unassign func(resourceParam string) error
 	switch kind {
 	case stepBindRoleToUser:
 		id := res.users[bc.subjectKey]
-		assign = func(r bindingRequest) error {
+		assign = func(ctx context.Context, r bindingRequest) error {
 			return roles.AssignToUser(ctx, roleID, AssignRoleToUserRequest{
 				UserID: id, ResourceID: r.resourceID, Inherit: r.inherit, TenantScope: r.tenantScope})
 		}
 		unassign = func(p string) error { return roles.UnassignFromUser(ctx, roleID, id, p) }
 	case stepBindRoleToGroup:
 		id := res.groups[bc.subjectKey]
-		assign = func(r bindingRequest) error {
+		assign = func(ctx context.Context, r bindingRequest) error {
 			return roles.AssignToGroup(ctx, roleID, AssignRoleToGroupRequest{
 				GroupID: id, ResourceID: r.resourceID, Inherit: r.inherit, TenantScope: r.tenantScope})
 		}
 		unassign = func(p string) error { return roles.UnassignFromGroup(ctx, roleID, id, p) }
 	default:
 		id := res.serviceAccounts[bc.subjectKey]
-		assign = func(r bindingRequest) error {
+		assign = func(ctx context.Context, r bindingRequest) error {
 			return roles.AssignToServiceAccount(ctx, roleID, AssignRoleToServiceAccountRequest{
 				ServiceAccountID: id, ResourceID: r.resourceID, Inherit: r.inherit, TenantScope: r.tenantScope})
 		}
 		unassign = func(p string) error { return roles.UnassignFromServiceAccount(ctx, roleID, id, p) }
+	}
+
+	// restore puts the previous binding back. The caller's cancellation cannot
+	// stop it (§27.6.1); the client's request timeout bounds it, so a server
+	// that never answers does not hold the caller.
+	restore := func() error {
+		limit := a.c.httpc.Timeout
+		if limit <= 0 {
+			limit = defaultConnectRequestTimeout
+		}
+		own, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+		defer cancel()
+		return assign(own, restoreRequestFor(bc))
 	}
 
 	removed := false
@@ -330,13 +343,19 @@ func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingC
 			if bc.remove {
 				return fmt.Errorf("the assignment of role %q %s remains: %w", bc.roleKey, bc.where, err)
 			}
+			// A cancelled caller never heard the answer, so the server may
+			// have carried the unassign out. A refused restore here means it
+			// had not.
+			if ctx.Err() != nil {
+				_ = restore()
+			}
 			return err // nothing changed yet: an ordinary failure, not a rebindFailure.
 		}
 	}
 	if bc.remove {
 		return nil
 	}
-	err := assign(bindingRequestFor(bc, res))
+	err := assign(ctx, bindingRequestFor(bc, res))
 	if err == nil {
 		return nil
 	}
@@ -354,5 +373,5 @@ func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingC
 		// subject now holds neither binding.
 		return fmt.Errorf("%w (the previous assignment was already gone; the subject holds no such binding)", err)
 	}
-	return &rebindFailure{assignErr: err, restoreErr: assign(restoreRequestFor(bc))}
+	return &rebindFailure{assignErr: err, restoreErr: restore()}
 }
