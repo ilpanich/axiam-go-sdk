@@ -212,6 +212,11 @@ func WithLogger(logger *slog.Logger) Option {
 // shared — sharing it would cost a pointer indirection for no benefit, since
 // nothing ever writes it again.
 type clientSession struct {
+	// manifestGate lets one Plan or Apply of this client run at a time
+	// (§27.6.1); one token of capacity, made on first use.
+	manifestGate     chan struct{}
+	manifestGateOnce sync.Once
+
 	// guard is swapped atomically: Logout() replaces it with a fresh Guard
 	// while Login/VerifyMfa/Refresh Load() it concurrently. Using an
 	// atomic.Pointer (rather than a plain field) prevents the data race

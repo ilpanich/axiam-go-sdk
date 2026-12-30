@@ -2639,6 +2639,8 @@ shape, err := axiam.NewManifest().
   A listed scope not held is a `Create`; a changed `NoInherit` on a held one is
   an `Update` (unassign, then assign; a failed assign restores the previous one
   and the report says whether that worked. If the process ends between the two calls, the subject holds neither until the next `apply`; losing a role that carries a `deny` grant widens access meanwhile.
+  `Plan` and `Apply` of one `*axiam.Client` wait for each other, until the
+  context ends; another client or process is not held back.
   After a rebind whose assign and restore both failed, run `Plan` and look before
   running `Apply` again. A restore refused as `409` does not say whether the subject
   holds the role: it is not known, and `Plan` shows what is there.

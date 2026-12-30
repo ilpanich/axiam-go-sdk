@@ -23,6 +23,21 @@ type ManifestAPI struct {
 	c *Client
 }
 
+// enter waits until no other Plan or Apply of this client is running, or until
+// ctx ends. A second run would otherwise read the gap of the first one's rebind
+// and widen the role (§27.6.1). The caller calls the returned func when done.
+func (a *ManifestAPI) enter(ctx context.Context) (func(), error) {
+	s := a.c.session
+	s.manifestGateOnce.Do(func() { s.manifestGate = make(chan struct{}, 1) })
+	select {
+	case s.manifestGate <- struct{}{}:
+		return func() { <-s.manifestGate }, nil
+	case <-ctx.Done():
+		return nil, newNetworkError(
+			"manifest: gave up waiting for another plan or apply of this client", nil, ctx.Err())
+	}
+}
+
 // Manifest returns the §27.6 declarative-management handle.
 //
 // Acquiring it performs no I/O, exactly as the namespace handles do not.
@@ -174,6 +189,11 @@ func (a *ManifestAPI) Plan(ctx context.Context, m ManagementManifest) (Managemen
 	if err := validateManifest(m); err != nil {
 		return ManagementPlan{}, err
 	}
+	leave, err := a.enter(ctx)
+	if err != nil {
+		return ManagementPlan{}, err
+	}
+	defer leave()
 	snap, err := a.read(ctx, m)
 	if err != nil {
 		return ManagementPlan{}, err
@@ -202,11 +222,19 @@ func (a *ManifestAPI) Plan(ctx context.Context, m ManagementManifest) (Managemen
 // one, has ended. Close, a logout and a new sign-in do end that pair, and what
 // is left of it is refused locally: an application that wants to close or sign
 // out waits for Apply first (§27.6.1).
+//
+// Plan and Apply of one Client wait for each other, until ctx ends. Another
+// Client or process is not held back.
 func (a *ManifestAPI) Apply(ctx context.Context, m ManagementManifest) (ApplyReport, error) {
 	ctx = pinSession(ctx) // §9 rule 10: one session for the whole run
 	if err := validateManifest(m); err != nil {
 		return ApplyReport{}, err
 	}
+	leave, err := a.enter(ctx)
+	if err != nil {
+		return ApplyReport{}, err
+	}
+	defer leave()
 	snap, err := a.read(ctx, m)
 	if err != nil {
 		return ApplyReport{}, err

@@ -27,6 +27,8 @@ Contract 1.76, the client side of AXIAM 1.9.0.
 - The OIDC callback repeats nothing of an `error` link but a code of RFC 6749 §4.1.2.1 or §5.2;
   other values and every `error_description` are replaced by a fixed text (CONTRACT §12.8 rule 6).
 - The middleware logs a debug line with the kind of check that refused a token.
+- Two overlapping runs on one client could widen a role: the second read the gap of the first's
+  rebind and planned a `Create` without `tenant_scope`. `Plan` and `Apply` now wait for each other.
 - A restore refused as `409` is reported as "not known", not as a lost role.
 - `RequireAccess`'s `400` no longer carries the text of the application's resolver error; it is
   logged at debug.
