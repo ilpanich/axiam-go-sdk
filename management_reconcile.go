@@ -196,6 +196,12 @@ func (a *ManifestAPI) Plan(ctx context.Context, m ManagementManifest) (Managemen
 //
 // Re-running after fixing the cause is the recovery path, and is safe: applying
 // twice converges (§27.6 rule 6).
+//
+// Cancelling ctx during a change of a binding's inherit flag does not lose the
+// role: Apply returns only after the assignment, or the restore of the previous
+// one, has ended. Close, a logout and a new sign-in do end that pair, and what
+// is left of it is refused locally: an application that wants to close or sign
+// out waits for Apply first (§27.6.1).
 func (a *ManifestAPI) Apply(ctx context.Context, m ManagementManifest) (ApplyReport, error) {
 	ctx = pinSession(ctx) // §9 rule 10: one session for the whole run
 	if err := validateManifest(m); err != nil {

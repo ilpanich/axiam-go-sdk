@@ -178,7 +178,7 @@ func (c *Client) sendManagementOnce(ctx context.Context, call managementCall, at
 	body, readErr := io.ReadAll(resp.Body)
 	if readErr != nil {
 		sp.end(resp.StatusCode, OutcomeFailure)
-		return nil, &NetworkError{Message: fmt.Sprintf(
+		return nil, &NetworkError{status: resp.StatusCode, Message: fmt.Sprintf(
 			"%s: could not read the server's response: %v", call.operation, readErr)}
 	}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/google/uuid"
 )
@@ -287,6 +288,18 @@ func unassignFoundNothing(err error) bool {
 	return errors.As(err, &notFound) && notFound.Code == "not_found"
 }
 
+// outcomeUnknown reports whether the server may have carried out a write that
+// failed with err: no answer arrived, or it was a 408 or a 5xx. Everything else
+// is a definite refusal, by the server or by this SDK.
+func outcomeUnknown(err error) bool {
+	var network *NetworkError
+	if !errors.As(err, &network) {
+		return false
+	}
+	return network.status == 0 || network.status == http.StatusRequestTimeout ||
+		network.status >= http.StatusInternalServerError
+}
+
 // runBinding carries out one role-assignment step for any subject kind.
 func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingChange, res *resolved) error {
 	roles := a.c.Roles()
@@ -332,6 +345,11 @@ func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingC
 
 	removed := false
 	if bc.previous != nil {
+		// Nothing has been sent yet: a caller that has stopped waiting stops
+		// here.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		// AXIAM's own 404 says the subject no longer holds what the plan wanted
 		// gone (contract 1.75, S2-R6), so it counts as done. A 404 without its
 		// "not_found" body — a proxy's or an ingress's — removed nothing. AXIAM's
@@ -343,11 +361,17 @@ func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingC
 			if bc.remove {
 				return fmt.Errorf("the assignment of role %q %s remains: %w", bc.roleKey, bc.where, err)
 			}
-			// A cancelled caller never heard the answer, so the server may
-			// have carried the unassign out. A refused restore here means it
-			// had not.
-			if ctx.Err() != nil {
-				_ = restore()
+			// A cancelled caller that never heard the answer cannot know
+			// whether the server carried the unassign out, so the previous
+			// binding is assigned again. "Already assigned" says it was never
+			// removed (§27.6.1). After a definite refusal nothing is restored:
+			// that could grant again what somebody else has just taken away.
+			if ctx.Err() != nil && outcomeUnknown(err) {
+				restoreErr := restore()
+				var conflict *ConflictError
+				if restoreErr != nil && !errors.As(restoreErr, &conflict) {
+					return &rebindFailure{assignErr: err, restoreErr: restoreErr}
+				}
 			}
 			return err // nothing changed yet: an ordinary failure, not a rebindFailure.
 		}
