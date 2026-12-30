@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
 	axiam "github.com/ilpanich/axiam-go-sdk"
 )
@@ -55,7 +56,9 @@ func main() {
 	// clear this client's own session. Whether your local session ends is your
 	// decision — a backend holding a service-account session must not lose it
 	// because a USER logged out.
-	fmt.Printf("Redirect the user agent to:\n  %s\n", url)
+	// The query holds the ID token: redirect to the URL, do not log it.
+	endpoint, _, _ := strings.Cut(url, "?")
+	fmt.Printf("Redirect the user agent to:\n  %s?… (query withheld)\n", endpoint)
 
 	// The redirect URI is honoured only if it exactly matches your client's
 	// registered post_logout_redirect_uris — a separate list from
