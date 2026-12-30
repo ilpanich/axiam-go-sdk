@@ -54,7 +54,8 @@ func main() {
 
 	conn, err := amqp091.Dial(amqpURL)
 	if err != nil {
-		log.Fatalf("failed to connect to AMQP broker: %v", err)
+		// Not err: a dial error can quote the URL, password included.
+		log.Fatal("failed to connect to AMQP broker")
 	}
 	defer conn.Close()
 

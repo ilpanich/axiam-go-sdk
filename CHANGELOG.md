@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Contract 1.76, the client side of AXIAM 1.9.0.
 
+### Breaking
+
+- `client.Privacy().DownloadExport` and `client.Tenants().ExportAudit` return `([]byte, error)`:
+  the export, exactly as received (CONTRACT §27.8, "Raw bodies"). They returned only an error and
+  threw the content away. `DownloadExport` is never retried.
+
+### Security
+
+- An error of `amqp.AMQPSDialer` no longer quotes the broker URL, its host or its credentials.
+  The underlying dial error is no longer in the chain.
+
 ### Added
 
 - `client.EmailTemplates()`, eight operations, and `client.Privacy().GetOIDCConsentClient`
