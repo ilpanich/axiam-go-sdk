@@ -24,6 +24,10 @@ Contract 1.76, the client side of AXIAM 1.9.0.
   The spec also gains the browser-only `POST /oauth2/authorize/logout`, which no SDK operation
   calls.
 - The OIDC callback's `401` no longer carries the text of the exchange error; it is logged.
+- The OIDC callback repeats nothing of an `error` link but a code of RFC 6749 §4.1.2.1 or §5.2;
+  other values and every `error_description` are replaced by a fixed text (CONTRACT §12.8 rule 6).
+- The middleware logs a debug line with the kind of check that refused a token.
+- A restore refused as `409` is reported as "not known", not as a lost role.
 - `RequireAccess`'s `400` no longer carries the text of the application's resolver error; it is
   logged at debug.
 - The middleware logs a warning of its own when it cannot fetch the signing keys.
