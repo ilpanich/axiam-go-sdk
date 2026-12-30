@@ -20,7 +20,18 @@ Official Go client SDK for [AXIAM](https://github.com/ilpanich/axiam) — Access
 
 ## Contract conformance
 
-This SDK conforms to **contract 1.75** (§34.19), which adds to 1.74 the rules described in the changelog: only a `204` is a
+This SDK conforms to **contract 1.76** (§34.20), the client side of AXIAM 1.9.0:
+
+- **Needs AXIAM 1.9.0 or later:** `client.EmailTemplates()` (eight operations) and
+  `client.Privacy().GetOIDCConsentClient`. The new optional members are empty from an older server.
+- A string path value (a template kind, an export token, a `client_id`) is sent as one segment,
+  encoded once; `""`, `.` and `..` are a `*ValidationError` with nothing sent.
+- Rotating the secret of the account whose token the client holds drops that token (§12.1).
+- Cancelling `Apply` during a rebind does not lose the role (§27.6.1, see
+  [the manifest](#management-api-27)).
+- `AccountLockReport` and `AddressChange` print without their addresses.
+
+It conforms to **contract 1.75** (§34.19), which adds to 1.74 the rules described in the changelog: only a `204` is a
 successful logout, the webhook header rules, `client_ip` on a token exchange, `client.OAuth2Clients().RevokeRegistrationToken`
 and managed provider links. It conforms to **contract 1.74** (1.62's surface, released as 1.1.0, plus the 1.63 clarifications — no session cookie or `X-CSRF-Token` on `/oauth2/*`, and the manifest's refusal of an unknown open-enum value — the 1.64 rule that `DeviceLogin` waits out a `429 rate_limit_exceeded` on a poll, and the 1.65 additions: native sign-in with a provider ID token, §37, and the `idp_hint` input of `OidcBegin` and `OidcPar`, §12.1 and §26.2 rule 8, and the 1.66 rule that a federated sign-in completes through the cookie jar that started it, §12.1 rule 12b, confirmed by test with no API change; the 1.68 rules — §10.1 rules 10–12, §11.2 rule 11 and the §8 signed authorization responses — and the 1.69 rules of §34.13: the logout token is verified by its `kid`, §12.7.3 rule 1, and the AMQP authorization requester offers no unsigned-response opt-out and logs the §8 consumer obligation 4 discard event): CONTRACT.md §1–§13 and §12.7, §14, §15, §17, §19,
 §20, §21, §22, §23, §24, §25, §26, §27, §28, §28.12, §29, §30, §31, §32, §33, §36 and §37, with §32.7
@@ -137,7 +148,7 @@ reports it per transport, and the negotiated group is readable on every transpor
 [Post-quantum key exchange](#post-quantum-key-exchange-62-contract-170). This is a statement
 about §6.2 alone; the conformance level above is unchanged by it.
 
-§27 is the management API — 207 administrative operations across 29 namespaces,
+§27 is the management API — 216 administrative operations across 30 namespaces,
 generated from the vendored [`management-registry.json`](./management-registry.json)
 and re-checked against it in CI. See [Management API (§27)](#management-api-27).
 
@@ -186,7 +197,7 @@ the release's other changes. What changed here:
 
 | Item | Here |
 |---|---|
-| (l) the `network` namespace | `client.Network()`: `ListSegments`/`ListSegmentsAll`, `CreateSegment`, `GetSegment`, `ReplaceSegment`, `DeleteSegment`, `ListProfiles`/`ListProfilesAll`, `CreateProfile`, `GetProfile`, `ReplaceProfile`, `DeleteProfile`, `GetPolicy`, `ReplacePolicy`: twelve operations (207 across 29 namespaces in all today). Every write is conditional on the version you read and is never retried; `DeleteSegment` and `DeleteProfile` take it as an `int64`. A `409` is a `*ConflictError` whose `ReasonCode` says which (`stale_version`, `strands_profile`, `duplicate_vlan`, ...; the vocabulary is open, an unknown value is surfaced verbatim). A `403` is an `*AuthzError` carrying `Action` and `ResourceID`. `POST /api/v1/network/decide` is FreeRADIUS's route and is not in this SDK. |
+| (l) the `network` namespace | `client.Network()`: `ListSegments`/`ListSegmentsAll`, `CreateSegment`, `GetSegment`, `ReplaceSegment`, `DeleteSegment`, `ListProfiles`/`ListProfilesAll`, `CreateProfile`, `GetProfile`, `ReplaceProfile`, `DeleteProfile`, `GetPolicy`, `ReplacePolicy`: twelve operations (216 across 30 namespaces in all today). Every write is conditional on the version you read and is never retried; `DeleteSegment` and `DeleteProfile` take it as an `int64`. A `409` is a `*ConflictError` whose `ReasonCode` says which (`stale_version`, `strands_profile`, `duplicate_vlan`, ...; the vocabulary is open, an unknown value is surfaced verbatim). A `403` is an `*AuthzError` carrying `Action` and `ResourceID`. `POST /api/v1/network/decide` is FreeRADIUS's route and is not in this SDK. |
 | (n), (u), (v), (w) `network` in the manifest | `ManagementManifest.Network`: a segment by site + kind + name (`kind` is the wire spelling, `"access"` or `"quarantine"`), a profile by its segment, the policy a singleton; planned policy, segments, profiles. `filter_ids` compare as a set and a repeat is refused at `Plan` with zero wire calls; every member is judged on the value as the read returns it, so a `SessionTimeoutSecs` above the tenant's cap plans an `Update` whose `Apply` the server refuses with `403`, reported as the step's failure. A `409` fails its step and `StepOutcome.ReasonCode` / `ManifestFailure.ReasonCode` carry the reason. **No pruning**: this SDK's manifest deletes nothing in any namespace, so `network` has none either. |
 | (e) the change-taking form | `SsfStream.ToInputWith(SsfStreamChanges{...})` applies the changes over the read, sends `EventsRequested` and `ExpectedUpdatedAt` as read, and cuts `EventsRequested` to a lowered `EventsAllowed`. `ToInput()` remains; cutting is the caller's duty there. |
 | (f), (g) | Already held: a request member that can be unset is a pointer, an assigned `nil` is omitted and `null` is never sent; `SsfStream.UpdatedAt` and `SCIMTargetResponse.UpdatedAt` are the server's own strings. |
@@ -1398,6 +1409,11 @@ unchanged** (an entry that comes back without it is refused), and a
 multi-instance deployment needs the cookie to reach whichever instance serves
 the callback (it is host-scoped, so any instance behind the same host does).
 
+A refused sign-in answers one fixed `401` text; why it was refused goes to
+`OidcLoginOptions.Logger` at debug level. `Middleware` likewise answers one text
+for every refused token, and with `WithLogger` warns separately when it could
+not fetch the signing keys.
+
 The binding cookie lives 600 s by default; if your `OidcStateStore` expires
 entries sooner, set `OidcLoginOptions.BindingMaxAge` to the same TTL (values
 above 600 s are clamped). The login redirect and every callback response are
@@ -2347,7 +2363,7 @@ it genuinely answers `false` when that artifact is absent.
 
 ## Management API (§27)
 
-207 administrative operations across 29 namespaces, reached as
+216 administrative operations across 30 namespaces, reached as
 `client.<Namespace>().<Operation>(ctx, ...)`. Acquiring a handle performs no I/O,
 so there is nothing to cache and nothing to close:
 
@@ -2374,12 +2390,12 @@ _, err = client.Users().Update(ctx, user.ID, axiam.UpdateUserRequest{
 
 | Rule | What it means here |
 |------|--------------------|
-| §27.2 | Namespaced, not flat. Twenty namespaces have a `List` and fourteen a `Get`; flattening 207 operations onto `*Client` would bury the eight §1 methods most callers want. |
+| §27.2 | Namespaced, not flat. Nineteen namespaces have a `List` and nineteen a `Get`; flattening 216 operations onto `*Client` would bury the eight §1 methods most callers want. |
 | §27.4 rule 1 | No session, no wire call — `Login` first, or an `*AuthError` before anything is sent. |
 | §27.4 rule 3 | `{org_id}` and `{tenant_id}` default from the client. `.InOrg(...)` / `.ForTenant(...)` override them and return a *new* handle. |
 | §27.4 rule 4 | `Page.Total` is the whole set. `ListAll` walks it, and stops on an empty page even if `Total` disagrees. Bare-array reads such as `Scopes().List` return a slice, not a page. `PageRequest.Search` filters **server-side**, before `Offset`/`Limit`, and `ListAll` carries the term across the whole walk. |
 | §27.11 | `Tenant.Kind`, `MtlsTrustAnchorResponse.TrustedAnchors` and `Certificate.BoundServiceAccountID` are optional, and each `nil` means something specific — see below. Enum types are plain `string`, so an unrecognised value decodes rather than failing the response. |
-| §27.4 rule 5 | A sparse update body sends **only** the fields you set — every optional field is a pointer with `omitempty`, and a list is a slice with `omitzero`, so `nil` is absent and a non-nil empty slice is sent as `[]` (how a sparse update clears a list). A replacement body has a `New…` constructor taking every required field. The few members where `null` is not absent (`UpdateDirectoryConfig.GroupBaseDn` / `GroupFilter`, `SAMLIdpInfo.ActiveCredentialID` / `NextCredentialID`, and the ten nullable members of `UpdateFederationConfigRequest`) are `Nullable[T]`: absent, `NullOf[T]()` or `ValueOf(v)`. |
+| §27.4 rule 5 | A sparse update body sends **only** the fields you set — every optional field is a pointer with `omitempty`, and a list is a slice with `omitzero`, so `nil` is absent and a non-nil empty slice is sent as `[]` (how a sparse update clears a list). A replacement body (thirteen operations are replacements) has a `New…` constructor taking every required field. The few members where `null` is not absent (`UpdateDirectoryConfig.GroupBaseDn` / `GroupFilter`, `SAMLIdpInfo.ActiveCredentialID` / `NextCredentialID`, and the ten nullable members of `UpdateFederationConfigRequest`) are `Nullable[T]`: absent, `NullOf[T]()` or `ValueOf(v)`. |
 | §27.4 rule 7 | 404 → `*NotFoundError`, 409 → `*ConflictError` (both match `ErrAuthz`), 400/422 → `*ValidationError` with per-field detail (matches `ErrNetwork`). |
 | §27.4 rule 8 | Only `GET` is retried. No write is replayed, including the ones that look idempotent. |
 | §27.5 | One-time secrets come back as `Sensitive` — redacted from every fmt verb, log line and JSON rendering. |
@@ -2618,7 +2634,11 @@ shape, err := axiam.NewManifest().
 
   A listed scope not held is a `Create`; a changed `NoInherit` on a held one is
   an `Update` (unassign, then assign; a failed assign restores the previous one
-  and the report says whether that worked. If the process ends between the two calls, the subject holds neither until the next `apply`; losing a role that carries a `deny` grant widens access meanwhile.); **a held scope not listed is a
+  and the report says whether that worked. If the process ends between the two calls, the subject holds neither until the next `apply`; losing a role that carries a `deny` grant widens access meanwhile.
+  Cancelling `Apply`'s context does not stop the pair: the previous binding is
+  restored, bounded by the request timeout. `Close`, a logout and a new sign-in
+  **do** end it, and what is left of it is refused locally: an application that
+  wants to close or sign out waits for `Apply` first.); **a held scope not listed is a
   `Remove`** (`ChangeRemove`, `StatusRemoved`). So `Apply` removes assignments a
   manifest does not list for a role it names, including ones made by hand:
   **run `Plan` first**. A role the subject's list does not name is left alone,

@@ -7,13 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Contract 1.76, the client side of AXIAM 1.9.0.
+
+### Added
+
+- `client.EmailTemplates()`, eight operations, and `client.Privacy().GetOIDCConsentClient`
+  (AXIAM 1.9.0 or later). The management surface is 216 operations in 30 namespaces.
+- Optional members: `ServiceAccountResponse.TokensValidAfter`,
+  `AccountLockReport.AddressHistory`, `LinkDeletionGraceDays` on the directory configuration,
+  and `Algorithm` on `MfaMethodResponse`, `ComplianceReportEntry` and `WebauthnCredential`.
+  A composite literal of one of these types without field names no longer compiles.
+
 ### Changed
 
-- Re-vendored `openapi.json` and `management-registry.json`. The spec gains the browser-only
-  `POST /oauth2/authorize/logout`, AXIAM's own sign-out confirmation, which no SDK operation calls.
-  The SDK's API and `CONTRACT.md` (1.75) are unchanged.
+- Re-vendored `CONTRACT.md` (1.76), `openapi.json`, `management-registry.json` and `proto/`.
+  The spec also gains the browser-only `POST /oauth2/authorize/logout`, which no SDK operation
+  calls.
+- The OIDC callback's `401` no longer carries the text of the exchange error; it is logged.
+- The middleware logs a warning of its own when it cannot fetch the signing keys.
+
 ### Fixed
 
+- A string path value was percent-encoded twice, and `""`, `.` and `..` were sent. Affects the
+  management operations that take a string in the path and the UMA `resource_set` routes.
+- `DirectoryConfig.ToInput()` carries `LinkDeletionGraceDays` (new with 1.76), so a
+  read-modify-write does not reset it.
+- `service_accounts.rotate_secret` of the account whose token the client holds drops that token.
+- `AccountLockReport` and `AddressChange` no longer print addresses through `fmt` and `slog`.
+  Their JSON encoding is unchanged.
 - **The AMQP event consumer refuses a body of another tenant** (CONTRACT §8, contract 1.76). A
   correctly signed message whose `tenant_id` is not the tenant `Consume` was configured with,
   compared as UUIDs, is nacked without requeue as `malformed`; the handler does not run and the
@@ -22,7 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   leaves the subject without the role (CONTRACT §27.6.1). The restore of the previous assignment
   runs on a context of its own, bounded by the client's request timeout (30 seconds when that is
   off). The apply report still names the cancellation. That includes a cancellation while the
-  unassign is in flight.
+  unassign is unanswered; after an unassign that was definitely refused (such as a `403`) nothing
+  is restored.
 
 ## [1.8.0] - 2026-12-28
 
