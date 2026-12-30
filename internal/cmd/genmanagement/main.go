@@ -1704,7 +1704,13 @@ func responseType(op operation) string {
 func operationDoc(method, canonical string, op operation) string {
 	text := fmt.Sprintf("issues %s %s.", op.Method, op.Path)
 	if op.Response.Kind == "bytes" {
-		text += "\n\nReturns the body exactly as received. It is personal or audit data: do not log it."
+		text += "\n\nReturns the body exactly as received. It is personal or audit data: do not log it." +
+			"\n\nThe request timeout (30s unless WithTimeout says otherwise) covers the transfer, so " +
+			"a large export can need a longer one."
+	}
+	if canonical == "tenants.export_audit" {
+		text += "\n\nThe whole trail is held in memory. For a very large one, send " + op.Method + " " +
+			op.Path + " yourself and stream the answer."
 	}
 	if canonical == "privacy.download_export" {
 		text += "\n\nThe link works once and the call is never retried: if the answer is lost, " +

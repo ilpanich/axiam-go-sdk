@@ -67,6 +67,9 @@ func (a *PrivacyAPI) callPrivacyDownloadExport(token string) managementCall {
 // Returns the body exactly as received. It is personal or audit data: do
 // not log it.
 //
+// The request timeout (30s unless WithTimeout says otherwise) covers the
+// transfer, so a large export can need a longer one.
+//
 // The link works once and the call is never retried: if the answer is
 // lost, request a new export.
 func (a *PrivacyAPI) DownloadExport(ctx context.Context, token string) ([]byte, error) {

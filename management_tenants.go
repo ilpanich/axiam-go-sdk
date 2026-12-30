@@ -211,6 +211,13 @@ func (a *TenantsAPI) callTenantsExportAudit(tenantID uuid.UUID) (managementCall,
 // Returns the body exactly as received. It is personal or audit data: do
 // not log it.
 //
+// The request timeout (30s unless WithTimeout says otherwise) covers the
+// transfer, so a large export can need a longer one.
+//
+// The whole trail is held in memory. For a very large one, send POST
+// /api/v1/organizations/{org_id}/tenants/{tenant_id}/audit-export yourself
+// and stream the answer.
+//
 // Not retried on failure (§27.4 rule 8): every write on this surface is
 // issued exactly once, including the ones that look idempotent.
 func (a *TenantsAPI) ExportAudit(ctx context.Context, tenantID uuid.UUID) ([]byte, error) {

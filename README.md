@@ -2694,6 +2694,24 @@ toolchain beyond Go itself. Do not edit `management_models.go`,
 `management_api.go`, `management_<namespace>.go` or
 `management_surface_generated_test.go` by hand.
 
+### The two exports
+
+Both return the body exactly as received. It is personal or audit data: store it, do not log it.
+
+```go
+// The link works once and the call is never retried: keep the bytes, and
+// request a new export if the answer was lost.
+personal, err := client.Privacy().DownloadExport(ctx, token)
+
+// The whole trail is held in memory. For a very large one, send
+// POST /api/v1/organizations/{org_id}/tenants/{tenant_id}/audit-export
+// yourself and stream the answer.
+trail, err := client.Tenants().ExportAudit(ctx, tenantID)
+```
+
+The request timeout (30s by default) covers the transfer: a large export can need a longer
+one, set with `axiam.WithTimeout`.
+
 ## MCP resource-server helpers (CONTRACT.md §28)
 
 The resource-server half of the Model Context Protocol authorization

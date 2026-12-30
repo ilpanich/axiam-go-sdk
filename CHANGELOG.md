@@ -19,6 +19,8 @@ Contract 1.76, the client side of AXIAM 1.9.0.
 
 - An error of `amqp.AMQPSDialer` no longer quotes the broker URL, its host or its credentials.
   The underlying dial error is no longer in the chain.
+- No error of a management call holds the request URL, which for `DownloadExport` carries the
+  token of the link. The `*url.Error` is no longer in the chain; its cause is.
 
 ### Added
 

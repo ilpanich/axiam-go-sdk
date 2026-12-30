@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -240,7 +241,7 @@ func (c *Client) sendManagementOnce(ctx context.Context, call managementCall, at
 	resp, err := c.doAuthed(req)
 	if err != nil {
 		sp.end(0, OutcomeFailure)
-		return nil, err
+		return nil, withoutURL(call.operation, err)
 	}
 	defer resp.Body.Close()
 
@@ -261,6 +262,22 @@ func (c *Client) sendManagementOnce(ctx context.Context, call managementCall, at
 		return nil, nil
 	}
 	return body, nil
+}
+
+// withoutURL drops the request URL from a transport failure: net/http quotes
+// it, and a management URL can hold a secret (the personal export link). The
+// cause below it stays, so errors.Is on a deadline and Timeout keep working.
+func withoutURL(operation string, err error) error {
+	var network *NetworkError
+	var quoted *url.Error
+	if !errors.As(err, &network) || !errors.As(network.cause, &quoted) {
+		return err
+	}
+	return &NetworkError{
+		Message: fmt.Sprintf("%s: request failed: %v", operation, quoted.Err),
+		cause:   quoted.Err,
+		status:  network.status,
+	}
 }
 
 // managementError maps a failed management response onto the §2 taxonomy.
