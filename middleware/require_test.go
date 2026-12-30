@@ -170,6 +170,9 @@ func TestRequireAccess_ResolverError(t *testing.T) {
 		t.Fatalf("expected 400, got %d", w.Code)
 	}
 	assertErrorBody(t, w.Body.Bytes(), "invalid_request")
+	if strings.Contains(w.Body.String(), "no resource id in body") {
+		t.Fatal("the resolver's error text reached the caller")
+	}
 	if checker.calls != 0 {
 		t.Fatal("expected the authz check to never be called when the resource is unresolvable")
 	}
