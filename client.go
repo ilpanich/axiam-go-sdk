@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -19,6 +18,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ilpanich/axiam-go-sdk/internal/pqkex"
+	"github.com/ilpanich/axiam-go-sdk/internal/redirect"
 	"github.com/ilpanich/axiam-go-sdk/internal/refreshguard"
 )
 
@@ -772,24 +772,9 @@ func buildHTTPClient(cfg *clientConfig, kexGroups *pqkex.Recorder) (*http.Client
 	transport.TLSClientConfig = tlsConfig
 	httpc.Transport = transport
 
-	// Cross-host redirect hardening (D-09: SDK security config always wins).
-	// net/http forwards custom request headers across redirect hops and only
-	// strips Authorization/Cookie when the host changes — X-Tenant-ID and
-	// X-CSRF-Token would otherwise leak to a redirect target on a different
-	// host. Delete them on any hop that leaves the original origin. The
-	// 10-redirect ceiling reproduces net/http's default (which no longer
-	// applies once CheckRedirect is set).
-	httpc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 10 {
-			return errors.New("stopped after 10 redirects")
-		}
-		if len(via) > 0 && req.URL.Host != via[0].URL.Host {
-			req.Header.Del("X-Tenant-ID")
-			req.Header.Del("X-CSRF-Token")
-			req.Header.Del("X-Axiam-Tenant")
-		}
-		return nil
-	}
+	// §12.1 rule 3 (contract 1.76): a read follows a redirect only within its
+	// origin (D-09: SDK security config always wins).
+	httpc.CheckRedirect = redirect.Check
 
 	if cfg.requestTimeout > 0 {
 		httpc.Timeout = cfg.requestTimeout
@@ -881,7 +866,9 @@ func (c *Client) decorateRequest(req *http.Request) {
 	if adopted == "" {
 		adopted = c.adoptedOidcCredential()
 	}
-	if adopted != "" && req.Header.Get("Authorization") == "" && !c.isOAuth2Path(req) {
+	// Nor to a discovery document, which is public.
+	if adopted != "" && req.Header.Get("Authorization") == "" && !c.isOAuth2Path(req) &&
+		!strings.Contains(req.URL.Path, "/.well-known/") {
 		req.Header.Set("Authorization", "Bearer "+adopted.expose())
 	}
 }

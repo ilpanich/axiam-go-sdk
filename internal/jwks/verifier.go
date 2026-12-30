@@ -19,6 +19,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jws"
 
 	"github.com/ilpanich/axiam-go-sdk/internal/pqkex"
+	"github.com/ilpanich/axiam-go-sdk/internal/redirect"
 	"github.com/ilpanich/axiam-go-sdk/internal/revocation"
 )
 
@@ -157,7 +158,7 @@ func NewVerifierForURL(_ context.Context, jwksURL string, hc *http.Client) (*Ver
 		return nil, fmt.Errorf("jwks: invalid JWKS URL %q", jwksURL)
 	}
 	// CONTRACT.md §6.3: never below TLS 1.3, whichever client was supplied.
-	hc = pqkex.FlooredHTTPClient(hc, defaultFetchTimeout)
+	hc = redirect.Client(pqkex.FlooredHTTPClient(hc, defaultFetchTimeout))
 	return &Verifier{hc: hc, jwksURL: jwksURL, now: time.Now, fetchTimeout: defaultFetchTimeout}, nil
 }
 

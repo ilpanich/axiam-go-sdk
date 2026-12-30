@@ -45,6 +45,7 @@ import (
 	"time"
 
 	"github.com/ilpanich/axiam-go-sdk/internal/pqkex"
+	"github.com/ilpanich/axiam-go-sdk/internal/redirect"
 )
 
 // FeedPath is the published feed's path, appended to a deployment's base URL.
@@ -146,7 +147,7 @@ func NewFeed(hc *http.Client, baseURL string) (*Feed, error) {
 	feed.RawQuery = ""
 	feed.Fragment = ""
 	// CONTRACT.md §6.3: never below TLS 1.3, whichever client was supplied.
-	hc = pqkex.FlooredHTTPClient(hc, 0)
+	hc = redirect.Client(pqkex.FlooredHTTPClient(hc, 0))
 	return &Feed{httpClient: hc, feedURL: feed.String(), pollInterval: DefaultPollInterval}, nil
 }
 
