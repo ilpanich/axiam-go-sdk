@@ -77,3 +77,28 @@ func TestOidcCallbackDoesNotTellTheCallerWhyTheTokenWasRefused(t *testing.T) {
 		t.Fatal("the reason must stay in the application's log")
 	}
 }
+
+func TestGuardTracesTheKindOfARefusal(t *testing.T) {
+	private, public := generateTestKey(t, "k1")
+	keys := newTestJWKSServer(t, public)
+	var logged bytes.Buffer
+	tenant, other := uuid.NewString(), uuid.NewString()
+	subject := uuid.NewString()
+	handler := Middleware(newTestVerifier(t, keys), tenant, WithAcceptAnyTenantAudience(),
+		WithLogger(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))),
+	)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("the handler must not run") }))
+
+	token := signTestToken(t, private, "k1", testClaims{Subject: subject, TenantID: other})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	if !strings.Contains(logged.String(), "kind=tenant") {
+		t.Fatalf("no trace of the kind of refusal: %s", logged.String())
+	}
+	for _, secret := range []string{token, strings.Split(token, ".")[1], subject, other} {
+		if strings.Contains(logged.String(), secret) {
+			t.Fatal("the log holds token content")
+		}
+	}
+}

@@ -229,6 +229,7 @@ func Middleware(verifier jwksVerifier, configuredTenant string, opts ...Option) 
 					cfg.logger.Warn("axiam middleware could not verify a token: signing keys unavailable",
 						slog.String("error", err.Error()))
 				}
+				logRefusal(cfg, refusalKind(err))
 				setMCPChallenge401(w, mcp, true)
 				writeError(w, cfg, http.StatusUnauthorized, "authentication_failed", "invalid or expired token")
 				return
@@ -240,6 +241,7 @@ func Middleware(verifier jwksVerifier, configuredTenant string, opts ...Option) 
 			// substitute for or override the claim (WR-04). Absent the header,
 			// the claim check above is sufficient.
 			if h := r.Header.Get("X-Tenant-ID"); h != "" && h != claims.TenantID {
+				logRefusal(cfg, "tenant header")
 				setMCPChallenge401(w, mcp, true)
 				writeError(w, cfg, http.StatusUnauthorized, "authentication_failed", "X-Tenant-ID header does not match token tenant_id")
 				return
@@ -311,6 +313,48 @@ var errMissingCredentials = missingCredentialsError{}
 type missingCredentialsError struct{}
 
 func (missingCredentialsError) Error() string { return "missing authentication credentials" }
+
+// logRefusal records which kind of check refused a token. The kind is a fixed
+// word of this package: no token and no claim value.
+func logRefusal(cfg *config, kind string) {
+	if cfg.logger != nil {
+		cfg.logger.Debug("axiam middleware refused a token", slog.String("kind", kind))
+	}
+}
+
+// refusalKind names the check behind a verification error.
+func refusalKind(err error) string {
+	for _, k := range []struct {
+		err  error
+		kind string
+	}{
+		{jwks.ErrKeysUnavailable, "keys unavailable"},
+		{jwks.ErrExpired, "expired"},
+		{jwks.ErrNotYetValid, "not yet valid"},
+		{jwks.ErrMissingExp, "claims"},
+		{jwks.ErrMissingSub, "claims"},
+		{jwks.ErrTenantMismatch, "tenant"},
+		{jwks.ErrIssuerMismatch, "issuer"},
+		{jwks.ErrAudienceMismatch, "audience"},
+		{jwks.ErrNotAccessToken, "not an access token"},
+		{jwks.ErrPurposeToken, "not an access token"},
+		{jwks.ErrPermissionToken, "permission token"},
+		{jwks.ErrSessionRevoked, "session revoked"},
+		{jwks.ErrUnverifiableConfirmation, "proof of possession"},
+		{jwks.ErrNoClientCertificate, "proof of possession"},
+		{jwks.ErrNoDPoPProof, "proof of possession"},
+		{jwks.ErrDPoPBindingMismatch, "proof of possession"},
+		{jwks.ErrCertificateBindingMismatch, "proof of possession"},
+		{jwks.ErrUnexpectedAlg, "algorithm"},
+		{jwks.ErrUnknownKid, "unknown key"},
+		{jwks.ErrSignatureInvalid, "signature"},
+	} {
+		if errors.Is(err, k.err) {
+			return k.kind
+		}
+	}
+	return "invalid"
+}
 
 // writeError writes the standardized JSON error body (CONTRACT.md §10) and
 // status code. No raw token value is ever included.
