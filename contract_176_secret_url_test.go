@@ -58,17 +58,22 @@ func secretFree(t *testing.T, name, token string, err error) {
 }
 
 func TestNoErrorHoldsATokenInAURL(t *testing.T) {
-	handlers := map[string]func(w http.ResponseWriter, r *http.Request){
-		"dropped": func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
-		"timeout": func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
-		"a redirect loop": func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Location", r.URL.String())
+	redirect := func(location string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", location)
 			w.WriteHeader(http.StatusFound)
+		}
+	}
+	// own is the address of the call, token included.
+	handlers := map[string]func(own string) http.HandlerFunc{
+		"dropped": func(string) http.HandlerFunc {
+			return func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
 		},
-		"a broken Location": func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Location", "http://[x/"+r.URL.String())
-			w.WriteHeader(http.StatusFound)
+		"timeout": func(string) http.HandlerFunc {
+			return func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
 		},
+		"a redirect loop":   redirect,
+		"a broken Location": func(own string) http.HandlerFunc { return redirect("http://[x" + own) },
 	}
 	for op, secret := range secretURLCalls {
 		for how, handler := range handlers {
@@ -78,7 +83,7 @@ func TestNoErrorHoldsATokenInAURL(t *testing.T) {
 			if strings.HasSuffix(path, "/") {
 				path += token
 			}
-			srv.mount(http.MethodGet, path, http.StatusOK, "x").handler = handler
+			srv.mount(http.MethodGet, path, http.StatusOK, "x").handler = handler(path + "?token=" + token)
 			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 			secretFree(t, op+", "+how, token, secret.call(ctx, c, token))
 			cancel()
