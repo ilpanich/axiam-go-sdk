@@ -126,6 +126,29 @@ func (a *PrivacyAPI) ListConsents(ctx context.Context) ([]ConsentView, error) {
 	return sendManagement[[]ConsentView](ctx, a.c, call)
 }
 
+// callPrivacyGetOIDCConsentClient builds the privacy.get_oidc_consent_client call. Shared by the operation and its
+// auto-paging form, so the path, query and body are decided in one place.
+func (a *PrivacyAPI) callPrivacyGetOIDCConsentClient(clientID string, redirectURI string) managementCall {
+	query := url.Values{}
+	query.Set("client_id", clientID)
+	if redirectURI != "" {
+		query.Set("redirect_uri", redirectURI)
+	}
+	return managementCall{
+		operation:    "privacy.get_oidc_consent_client",
+		method:       http.MethodGet,
+		pathTemplate: "/api/v1/account/consents/oidc-client",
+		path:         "/api/v1/account/consents/oidc-client",
+		query:        query,
+	}
+}
+
+// GetOIDCConsentClient issues GET /api/v1/account/consents/oidc-client.
+func (a *PrivacyAPI) GetOIDCConsentClient(ctx context.Context, clientID string, redirectURI string) (ConsentClientInfo, error) {
+	call := a.callPrivacyGetOIDCConsentClient(clientID, redirectURI)
+	return sendManagement[ConsentClientInfo](ctx, a.c, call)
+}
+
 // callPrivacyGrantScopeConsent builds the privacy.grant_scope_consent call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *PrivacyAPI) callPrivacyGrantScopeConsent(body GrantScopeConsent) managementCall {

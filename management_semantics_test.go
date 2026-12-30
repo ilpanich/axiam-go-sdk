@@ -589,10 +589,10 @@ func TestManagement_TheGeneratedDocumentationAgreesWithTheTypes(t *testing.T) {
 			}
 		}
 	}
-	// Eleven since contract 1.62 (§34.6 item (o)): the eight of 1.61 and the
-	// three network PUTs (replace_segment, replace_profile, replace_policy).
-	if replacements != 11 {
-		t.Fatalf("eleven replacement operations, found %d", replacements)
+	// Thirteen since contract 1.76: the eleven of 1.62 (§34.6 item (o)) and
+	// email_templates set_org and set_tenant.
+	if replacements != 13 {
+		t.Fatalf("thirteen replacement operations, found %d", replacements)
 	}
 
 	// Only a sparse UPDATE body is called sparse: parse_sp_metadata stores
