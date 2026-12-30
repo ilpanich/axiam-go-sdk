@@ -1691,6 +1691,8 @@ func responseType(op operation) string {
 	switch op.Response.Kind {
 	case "none":
 		return ""
+	case "bytes":
+		return "[]byte"
 	case "array":
 		return "[]" + pascal(op.Response.Schema)
 	case "page":
@@ -1701,6 +1703,13 @@ func responseType(op operation) string {
 
 func operationDoc(method, canonical string, op operation) string {
 	text := fmt.Sprintf("issues %s %s.", op.Method, op.Path)
+	if op.Response.Kind == "bytes" {
+		text += "\n\nReturns the body exactly as received. It is personal or audit data: do not log it."
+	}
+	if canonical == "privacy.download_export" {
+		text += "\n\nThe link works once and the call is never retried: if the answer is lost, " +
+			"request a new export."
+	}
 	if op.UpdateStyle == "replace" {
 		text += fmt.Sprintf("\n\nThis is a REPLACEMENT, not a patch (§27.4 rule 5). The "+
 			"body's required fields are New%s's arguments; an optional member you leave "+
@@ -1976,6 +1985,8 @@ func emitOperation(b *strings.Builder, ns, opName string, op operation, handle s
 	}
 	if ret == "" {
 		b.WriteString("\treturn sendManagementNoContent(ctx, a.c, call)\n}\n\n")
+	} else if op.Response.Kind == "bytes" {
+		b.WriteString("\treturn sendManagementRaw(ctx, a.c, call)\n}\n\n")
 	} else {
 		b.WriteString(fmt.Sprintf("\treturn sendManagement[%s](ctx, a.c, call)\n}\n\n", ret))
 	}
@@ -2149,6 +2160,9 @@ func exampleJSON(n *schemaNode, depth int) any {
 func exampleResponse(op operation) string {
 	if op.Response.Kind == "none" {
 		return `""`
+	}
+	if op.Response.Kind == "bytes" {
+		return "`{}\n`"
 	}
 	one := exampleJSON(schemaByName(op.Response.Schema), 0)
 	var payload any = one

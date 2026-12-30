@@ -105,8 +105,9 @@ func TestManagementSurface_TenantsDelete(t *testing.T) {
 // TestManagementSurface_TenantsExportAudit exercises tenants.export_audit.
 func TestManagementSurface_TenantsExportAudit(t *testing.T) {
 	srv, c := managementServer(t)
-	srv.mount(http.MethodPost, "/api/v1/organizations/"+orgID.String()+"/tenants/"+exampleID.String()+"/audit-export", 200, "")
-	if err := c.Tenants().ExportAudit(context.Background(), exampleID); err != nil {
+	srv.mount(http.MethodPost, "/api/v1/organizations/"+orgID.String()+"/tenants/"+exampleID.String()+"/audit-export", 200, `{}
+`)
+	if _, err := c.Tenants().ExportAudit(context.Background(), exampleID); err != nil {
 		t.Fatalf("tenants.export_audit: %v", err)
 	}
 }
@@ -1953,8 +1954,9 @@ func TestManagementSurface_PrivacyRequestExport(t *testing.T) {
 // TestManagementSurface_PrivacyDownloadExport exercises privacy.download_export.
 func TestManagementSurface_PrivacyDownloadExport(t *testing.T) {
 	srv, c := managementServer(t)
-	srv.mount(http.MethodGet, "/api/v1/account/export/example", 200, "")
-	if err := c.Privacy().DownloadExport(context.Background(), "example"); err != nil {
+	srv.mount(http.MethodGet, "/api/v1/account/export/example", 200, `{}
+`)
+	if _, err := c.Privacy().DownloadExport(context.Background(), "example"); err != nil {
 		t.Fatalf("privacy.download_export: %v", err)
 	}
 }
@@ -2077,7 +2079,7 @@ func TestGeneratedImplicitContextRefusalsMakeNoWireCall(t *testing.T) {
 	if err := anonymous.Tenants().Delete(ctx, exampleID); err == nil {
 		t.Errorf("tenants.delete: expected a client-side refusal with no resolved context")
 	}
-	if err := anonymous.Tenants().ExportAudit(ctx, exampleID); err == nil {
+	if _, err := anonymous.Tenants().ExportAudit(ctx, exampleID); err == nil {
 		t.Errorf("tenants.export_audit: expected a client-side refusal with no resolved context")
 	}
 	if _, err := anonymous.CACertificates().List(ctx, Limited(50)); err == nil {

@@ -208,12 +208,16 @@ func (a *TenantsAPI) callTenantsExportAudit(tenantID uuid.UUID) (managementCall,
 // ExportAudit issues POST
 // /api/v1/organizations/{org_id}/tenants/{tenant_id}/audit-export.
 //
+// Returns the body exactly as received. It is personal or audit data: do
+// not log it.
+//
 // Not retried on failure (§27.4 rule 8): every write on this surface is
 // issued exactly once, including the ones that look idempotent.
-func (a *TenantsAPI) ExportAudit(ctx context.Context, tenantID uuid.UUID) error {
+func (a *TenantsAPI) ExportAudit(ctx context.Context, tenantID uuid.UUID) ([]byte, error) {
 	call, err := a.callTenantsExportAudit(tenantID)
 	if err != nil {
-		return err
+		var zero []byte
+		return zero, err
 	}
-	return sendManagementNoContent(ctx, a.c, call)
+	return sendManagementRaw(ctx, a.c, call)
 }

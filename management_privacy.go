@@ -63,9 +63,15 @@ func (a *PrivacyAPI) callPrivacyDownloadExport(token string) managementCall {
 }
 
 // DownloadExport issues GET /api/v1/account/export/{token}.
-func (a *PrivacyAPI) DownloadExport(ctx context.Context, token string) error {
+//
+// Returns the body exactly as received. It is personal or audit data: do
+// not log it.
+//
+// The link works once and the call is never retried: if the answer is
+// lost, request a new export.
+func (a *PrivacyAPI) DownloadExport(ctx context.Context, token string) ([]byte, error) {
 	call := a.callPrivacyDownloadExport(token)
-	return sendManagementNoContent(ctx, a.c, call)
+	return sendManagementRaw(ctx, a.c, call)
 }
 
 // callPrivacyRequestDelete builds the privacy.request_delete call. Shared by the operation and its

@@ -128,6 +128,50 @@ func (c *Client) afterWrite(call managementCall) {
 	}
 }
 
+// sendManagementRaw issues a management request whose body is data for the
+// caller, not a model (§27.8, "Raw bodies"): it is returned as received. A
+// failed call maps as any other.
+func sendManagementRaw(ctx context.Context, c *Client, call managementCall) ([]byte, error) {
+	if err := c.ensureOpen(); err != nil {
+		return nil, err
+	}
+	if err := checkPathSegments(call.operation, call.path); err != nil {
+		return nil, err
+	}
+	if err := c.checkPin(ctx); err != nil {
+		return nil, err
+	}
+	if err := c.requireSession(call.operation); err != nil {
+		return nil, err
+	}
+	var body []byte
+	generation := c.SessionGeneration()
+	attempt := func(ctx context.Context, n int) error {
+		if err := c.ensureSameSession(generation); err != nil {
+			return err
+		}
+		raw, err := c.sendManagementOnce(ctx, call, n)
+		if err != nil {
+			return err
+		}
+		body = append([]byte{}, raw...)
+		return nil
+	}
+	// download_export is a GET that must not be replayed: its link is spent
+	// once the server has answered, and a retry would report a 404 in place of
+	// the cause.
+	if call.method != http.MethodGet || call.operation == "privacy.download_export" {
+		if err := attempt(ctx, 1); err != nil {
+			return nil, err
+		}
+		return body, nil
+	}
+	if err := c.retryReadOnly(ctx, call.operation, attempt); err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
 // sendManagementNoContent issues a management request that returns no body.
 func sendManagementNoContent(ctx context.Context, c *Client, call managementCall) error {
 	if err := c.ensureOpen(); err != nil {
@@ -174,6 +218,12 @@ func (c *Client) sendManagementOnce(ctx context.Context, call managementCall, at
 	req, err := c.newRequest(ctx, call.method, call.path, payload)
 	if err != nil {
 		return nil, err
+	}
+	// net/http itself replays a bodiless GET when a reused connection closes
+	// without an answer. A body it cannot rewind, empty and so never sent,
+	// stops that for the one-time link.
+	if call.operation == "privacy.download_export" {
+		req.Body = io.NopCloser(bytes.NewReader(nil))
 	}
 	// The query goes on RawQuery rather than into the path string: newRequest
 	// routes through Client.url, which assigns to url.URL.Path, and a "?" in
