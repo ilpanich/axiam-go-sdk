@@ -2,6 +2,7 @@ package amqp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -171,6 +172,21 @@ func (s eventConsumerSpec) discard(d AckableDelivery, reason string, logger secu
 	d.Nack(false)
 }
 
+// namesTenant reports whether the tenant_id of a verified event is tenantID,
+// compared as UUIDs and not as strings.
+func namesTenant(event Event, tenantID string) bool {
+	var named string
+	if json.Unmarshal(event.Fields["tenant_id"], &named) != nil {
+		return false
+	}
+	got, err := uuid.Parse(named)
+	if err != nil {
+		return false
+	}
+	want, err := uuid.Parse(tenantID)
+	return err == nil && got == want
+}
+
 // verifyAndDispatch verifies a single delivery BEFORE invoking handler (§8,
 // D-07's core security invariant), then applies the NEW-4 replay-protection
 // gate, then maps the outcome to the ack/nack matrix:
@@ -179,7 +195,8 @@ func (s eventConsumerSpec) discard(d AckableDelivery, reason string, logger secu
 //     mark or other prefix, unsigned, ambiguous member names, a signature
 //     that is not the trailing member, a layout that is not spec.msgType's,
 //     a signature that does not verify, verified bytes that do not decode),
-//     or the replay gate refuses it (key_version < 2, stale issued_at, a
+//     or its tenant_id is not spec.tenantID, compared as UUIDs (contract
+//     1.76; `malformed`, so no nonce is recorded), or the replay gate refuses it (key_version < 2, stale issued_at, a
 //     replayed nonce; skipped when replay is nil, for tests that only
 //     exercise the ack/nack matrix) -> Nack(false) and one rule 4 discard
 //     event naming the first reason that applies; handler is NEVER invoked.
@@ -208,6 +225,11 @@ func verifyAndDispatch(ctx context.Context, delivery AckableDelivery, spec event
 			reason = discardMalformed
 		}
 		event = ev
+	}
+	// Position (5) too (contract 1.76): the body names this consumer's tenant.
+	// Every holder of the subkey can sign, so the HMAC does not show it.
+	if reason == "" && !namesTenant(event, spec.tenantID) {
+		reason = discardMalformed
 	}
 	if reason == "" && replay != nil {
 		if err := replay.check(meta); err != nil {
@@ -267,7 +289,9 @@ func verifyAndDispatch(ctx context.Context, delivery AckableDelivery, spec event
 //
 // tenantID is this consumer's own tenant (a UUID): the tenant whose subkey
 // signingKey is. It is what the security event reports, never a tenant_id
-// read from a message (contract 1.69, D-8). signingKey MUST be obtained from
+// read from a message (contract 1.69, D-8). A verified message whose tenant_id
+// is another tenant is discarded as `malformed` and never reaches handler
+// (contract 1.76). signingKey MUST be obtained from
 // the AXIAM management API for that tenant (§8.1) — hardcoding a signing key
 // is prohibited.
 func Consume(ctx context.Context, ch *amqp091.Channel, queue string, msgType MessageType, tenantID string, signingKey []byte, handler Handler, opts ...ConsumeOption) error {

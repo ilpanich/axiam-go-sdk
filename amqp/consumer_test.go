@@ -128,7 +128,7 @@ func signedTestBody(t *testing.T, key []byte, action string) []byte {
 func signedTestBodyV2(t *testing.T, key []byte, action string, keyVersion int, nonce string, issuedAt string) []byte {
 	t.Helper()
 	canonical := `{"correlation_id":"00000000-0000-0000-0000-000000000000",` +
-		`"tenant_id":"00000000-0000-0000-0000-000000000000",` +
+		`"tenant_id":"` + c2SignedTenant + `",` +
 		`"subject_id":"00000000-0000-0000-0000-000000000000",` +
 		`"action":"` + action + `",` +
 		`"resource_id":"00000000-0000-0000-0000-000000000000",` +
@@ -140,7 +140,7 @@ func signedTestBodyV2(t *testing.T, key []byte, action string, keyVersion int, n
 	sig := hex.EncodeToString(mac.Sum(nil))
 	// hmac_signature is attached as the trailing field after signing.
 	return []byte(`{"correlation_id":"00000000-0000-0000-0000-000000000000",` +
-		`"tenant_id":"00000000-0000-0000-0000-000000000000",` +
+		`"tenant_id":"` + c2SignedTenant + `",` +
 		`"subject_id":"00000000-0000-0000-0000-000000000000",` +
 		`"action":"` + action + `",` +
 		`"resource_id":"00000000-0000-0000-0000-000000000000",` +

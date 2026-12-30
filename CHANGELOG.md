@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The SDK's API and `CONTRACT.md` (1.75) are unchanged.
 ### Fixed
 
+- **The AMQP event consumer refuses a body of another tenant** (CONTRACT §8, contract 1.76). A
+  correctly signed message whose `tenant_id` is not the tenant `Consume` was configured with,
+  compared as UUIDs, is nacked without requeue as `malformed`; the handler does not run and the
+  nonce is not recorded. `Consume` already refused a configured tenant that is not a UUID.
 - A role rebind whose context is cancelled or expires between the unassign and the assign no longer
   leaves the subject without the role (CONTRACT §27.6.1). The restore of the previous assignment
   runs on a context of its own, bounded by the client's request timeout (30 seconds when that is

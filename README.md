@@ -740,6 +740,10 @@ err := amqp.Consume(ctx, ch, queue, amqp.AuditEventMessage, tenantID, signingKey
   of another would pass the signature check. `Consume` checks the canonical bytes against the
   configured type's exact member layout only and refuses any other layout as `malformed` before the
   HMAC and before decoding. An application that consumes both types runs two `Consume` loops.
+- **The body's tenant (contract 1.76).** A correctly signed message whose `tenant_id` is not the
+  `tenantID` given to `Consume`, compared as UUIDs, is discarded as `malformed`: the handler never
+  runs and its nonce is not spent. Every holder of the tenant's subkey can sign, so the signature
+  alone does not show which tenant a message is for.
 - **Discard event.** Every refused delivery is nacked without requeue and logged once through
   `WithSecurityLogger` as `axiam_sdk_security: AMQP message discarded` with exactly `timestamp`,
   `exchange`, `routing_key`, `tenant_id` (the configured tenant, never the message's) and `reason`:
@@ -747,7 +751,8 @@ err := amqp.Consume(ctx, ch, queue, amqp.AuditEventMessage, tenantID, signingKey
   other byte before the `{`, which is refused and never stripped), `unsigned`, `malformed` (an
   ambiguous member name, a non-trailing signature, another type's layout), `signature`,
   `malformed` (verified bytes that do not decode: a wrong JSON type, an `issued_at` that is not
-  RFC 3339, a `nonce` that is not a UUID), `key_version`, `stale`, `replay`. No signature value,
+  RFC 3339, a `nonce` that is not a UUID, or a `tenant_id` that is not the configured tenant),
+  `key_version`, `stale`, `replay`. No signature value,
   nonce, key or body is ever logged. No delivery, whatever its bytes, stops the loop.
 
 See [`examples/amqp-consumer`](./examples/amqp-consumer).

@@ -51,6 +51,7 @@ func TestReferenceVectors_WireJSONCutsVerifiesAndDispatches(t *testing.T) {
 			var calls int32
 			var seen Event
 			d := newRecordingDelivery(wire)
+			spec.tenantID = vecTenant // the tenant the vectors are signed for
 			verifyAndDispatch(context.Background(), d, spec, subkey, func(_ context.Context, e Event) error {
 				atomic.AddInt32(&calls, 1)
 				seen = e

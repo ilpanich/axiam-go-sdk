@@ -20,10 +20,10 @@ import (
 // own configured tenant in the normative reason order, and refuses a
 // byte-order mark or any other prefix as `malformed` without stopping.
 
-// oi38Tenant is the consumer's own configured tenant. It differs from every
-// tenant_id the test bodies carry, so an event that read the body's tenant is
-// caught.
-const oi38Tenant = "77777777-7777-7777-7777-777777777777"
+// oi38Tenant is the consumer's own configured tenant: the one the signed test
+// bodies name, which a consumer requires (contract 1.76). body_tenant_test.go
+// checks that the event reports it and not another body's tenant.
+const oi38Tenant = c2SignedTenant
 
 // oi38Queue is the queue the test consumer reads.
 const oi38Queue = "axiam.audit.events"
@@ -149,7 +149,7 @@ func TestTypedConsume_D9_OtherTypesVectorIsMalformedBeforeTheHMAC(t *testing.T) 
 		if tc.consumer == AuditEventMessage {
 			own = AuthzRequestMessage
 		}
-		if calls, _, _ := oi38Run(t, own, subkey, []byte(tc.vec.WireJSON), nil); calls != 1 {
+		if calls := vectorDispatches(own, subkey, []byte(tc.vec.WireJSON)); calls != 1 {
 			t.Fatalf("control: %s must dispatch on the consumer of its own type", tc.name)
 		}
 	}
@@ -161,7 +161,7 @@ func TestTypedConsume_D9_OtherTypesVectorIsMalformedBeforeTheHMAC(t *testing.T) 
 func TestConsumer_D8_DiscardEventCarriesDeliveryAndConfiguredTenant(t *testing.T) {
 	key := []byte(fixtureSigningKey)
 	nonce, issuedAt := c2Fresh()
-	canonical := `{"correlation_id":"` + c2CorrelationID + `","tenant_id":"` + c2SignedTenant +
+	canonical := `{"correlation_id":"` + c2CorrelationID + `","tenant_id":"` + c2ForgedTenant +
 		`","subject_id":"` + c2SignedSubject + `","action":"documents:read","resource_id":"` + c2ResourceID +
 		`",` + c2Tail(nonce, issuedAt) + `}`
 	signed := string(oi16Sign(key, canonical))
@@ -191,7 +191,7 @@ func TestConsumer_D8_DiscardEventCarriesDeliveryAndConfiguredTenant(t *testing.T
 				t.Fatalf("want one Nack(false) and no handler call, got calls=%d nacks=%d bad=%d others=%d",
 					calls, ack.nacks.Load(), ack.badNacks.Load(), ack.others.Load())
 			}
-			oi38AssertEvent(t, log, tc.reason, "axiam.events", "authz.request.t1", sig, wrongSig, nonce, c2SignedTenant)
+			oi38AssertEvent(t, log, tc.reason, "axiam.events", "authz.request.t1", sig, wrongSig, nonce, c2ForgedTenant)
 		})
 	}
 }
@@ -450,4 +450,16 @@ func TestConsume_RefusesMissingTypeOrTenant(t *testing.T) {
 	if AuthzRequestMessage.String() != "AuthzRequest" || AuditEventMessage.String() != "AuditEventMessage" || MessageType(0).String() != "MessageType(0)" {
 		t.Fatal("MessageType.String")
 	}
+}
+
+// vectorDispatches runs a reference vector through a consumer of typ configured
+// with the vectors' tenant and reports the handler's call count.
+func vectorDispatches(typ MessageType, key, body []byte) int {
+	calls := 0
+	spec := eventConsumerSpec{msgType: typ, tenantID: vecTenant, queue: oi38Queue, now: time.Now}
+	verifyAndDispatch(context.Background(), newRecordingDelivery(body), spec, key, func(context.Context, Event) error {
+		calls++
+		return nil
+	}, &recordingLogger{}, nil)
+	return calls
 }
