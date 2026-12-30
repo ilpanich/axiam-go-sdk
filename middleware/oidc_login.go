@@ -24,6 +24,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -194,11 +195,16 @@ func OidcCallbackHandler(opts OidcLoginOptions) http.Handler {
 		}
 
 		if idpErr := query.Get("error"); idpErr != "" {
-			message := idpErr
-			if desc := query.Get("error_description"); desc != "" {
-				message = idpErr + ": " + desc
+			// §12.8 rule 6: anybody can write this link, so only a
+			// registered code is repeated, and never the description. The
+			// log gets both with control characters escaped.
+			message := "the identity provider refused the sign-in"
+			if registeredOAuthError(idpErr) {
+				message = idpErr
 			}
-			logOidcDebug(opts.Logger, "idp returned an authorization error", "error", idpErr)
+			logOidcDebug(opts.Logger, "idp returned an authorization error",
+				"error", strconv.QuoteToASCII(idpErr),
+				"error_description", strconv.QuoteToASCII(query.Get("error_description")))
 			writeOidcError(w, opts.Logger, http.StatusUnauthorized, "authentication_failed", message)
 			return
 		}
@@ -301,6 +307,18 @@ func refusedForTenant(w http.ResponseWriter, opts OidcLoginOptions) bool {
 // expired or already-used state and for a failed browser binding, so the
 // refusal does not say which check failed (§12.8 rule 1c).
 const errOidcStateRefused = "unknown, expired, or already-used login state"
+
+// registeredOAuthError reports whether code is one of RFC 6749 §4.1.2.1 or
+// §5.2, compared exactly.
+func registeredOAuthError(code string) bool {
+	switch code {
+	case "invalid_request", "unauthorized_client", "access_denied", "unsupported_response_type",
+		"invalid_scope", "server_error", "temporarily_unavailable", "invalid_client",
+		"invalid_grant", "unsupported_grant_type":
+		return true
+	}
+	return false
+}
 
 // writeOidcError writes the standardized JSON error body (matching
 // nethttp.go's errorBody/writeError shape) for an OIDC login-glue failure.
