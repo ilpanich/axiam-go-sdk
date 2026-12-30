@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Contract 1.76, the client side of AXIAM 1.9.0.
 
+### Upgrade note: redirects and broker URLs
+
+- A `GET` or `HEAD` follows a redirect only within the origin of the request (scheme, host,
+  port), or from `http:80` to `https:443` of the same host; any other `3xx` is a
+  `NetworkError`. Before, the session cookie, an adopted bearer and the URL (as `Referer`)
+  went to another port of the host. Point the base URL at the address that answers. A
+  discovery request carries no bearer.
+- `amqp.AMQPSDialer` refuses a URL without a broker host or with an invalid port. An empty
+  host used to dial `localhost` as `guest`.
+
 ### Breaking
 
 - `client.Privacy().DownloadExport` and `client.Tenants().ExportAudit` return `([]byte, error)`:

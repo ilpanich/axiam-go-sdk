@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -142,6 +143,12 @@ func AMQPSDialer(brokerURL string, opts ...AMQPSDialerOption) ReactorDialer {
 			return nil, ErrReactorInsecureURL
 		}
 
+		// The library fills an empty host with localhost and no user with guest.
+		parsed, parseErr := url.Parse(brokerURL)
+		if parseErr != nil || parsed.Hostname() == "" || !validPort(parsed.Port()) {
+			return nil, errBrokerURL
+		}
+
 		// TLS 1.3 floor and the runtime's default key-exchange order, which
 		// offers X25519MLKEM768 first (CONTRACT.md §6.2), matching the SDK's
 		// REST and gRPC transports. The only configurable part is which roots
@@ -165,6 +172,17 @@ func AMQPSDialer(brokerURL string, opts ...AMQPSDialerOption) ReactorDialer {
 		}
 		return newAMQP091Transport(amqp091Connection{Connection: conn}, cfg.prefetch)
 	}
+}
+
+// errBrokerURL names no part of the URL, which carries credentials.
+var errBrokerURL = errors.New("axiam: reactor AMQP URL needs a broker host, and a port from 1 to 65535 if it has one")
+
+func validPort(port string) bool {
+	if port == "" {
+		return true
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	return err == nil && n > 0
 }
 
 // dialCause is what of a dial error may be shown. A URL parse error quotes the
