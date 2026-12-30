@@ -33,6 +33,8 @@ Contract 1.76, the client side of AXIAM 1.9.0.
 - `DirectoryConfig.ToInput()` carries `LinkDeletionGraceDays` (new with 1.76), so a
   read-modify-write does not reset it.
 - `service_accounts.rotate_secret` of the account whose token the client holds drops that token.
+- A management call under a client-credentials token adopted with `AdoptAsCredential` was refused
+  locally as "no active session"; it is sent with that token.
 - `AccountLockReport` and `AddressChange` no longer print addresses through `fmt` and `slog`.
   Their JSON encoding is unchanged.
 - **The AMQP event consumer refuses a body of another tenant** (CONTRACT §8, contract 1.76). A

@@ -50,8 +50,11 @@ type managementCall struct {
 // must reach the wire rather than being refused for holding no cookie —
 // the device token was never going to have one, by design (§6.1 rule 6:
 // "the server sets no cookie on this route").
+// The same holds for a client-credentials token adopted with
+// LoginClientCredentials (§12.1).
 func (c *Client) requireSession(operation string) error {
-	if c.cookieValue(accessCookie) != "" || c.deviceCredential() != "" || c.canRefreshAfter401() {
+	if c.cookieValue(accessCookie) != "" || c.deviceCredential() != "" ||
+		c.adoptedOidcCredential() != "" || c.canRefreshAfter401() {
 		return nil
 	}
 	return &AuthError{Message: fmt.Sprintf(
