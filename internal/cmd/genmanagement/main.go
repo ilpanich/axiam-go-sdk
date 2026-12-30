@@ -274,6 +274,7 @@ type operation struct {
 	SensitiveRequestFields  []string `json:"sensitive_request_fields"`
 	UpdateStyle             string   `json:"update_style"`
 	Summary                 string   `json:"summary"`
+	Authenticated           *bool    `json:"authenticated"`
 }
 
 type namespace struct {
@@ -1712,6 +1713,9 @@ func operationDoc(method, canonical string, op operation) string {
 		text += "\n\nThe whole trail is held in memory. For a very large one, send " + op.Method + " " +
 			op.Path + " yourself and stream the answer."
 	}
+	if op.Authenticated != nil && !*op.Authenticated {
+		text += "\n\nThis operation needs no session."
+	}
 	if canonical == "privacy.cancel_delete" {
 		text += "\n\nThe token works once and the call is never retried."
 	}
@@ -1962,6 +1966,9 @@ func emitOperation(b *strings.Builder, ns, opName string, op operation, handle s
 	b.WriteString(fmt.Sprintf("\t\toperation:    %q,\n", canonical))
 	b.WriteString(fmt.Sprintf("\t\tmethod:       %s,\n", httpMethodConst(op.Method)))
 	b.WriteString(fmt.Sprintf("\t\tpathTemplate: %q,\n", op.Path))
+	if op.Authenticated != nil && !*op.Authenticated {
+		b.WriteString("\t\tpublic:       true,\n")
+	}
 	b.WriteString(fmt.Sprintf("\t\tpath:         %s,\n", pathExpr))
 	if q.Len() > 0 {
 		b.WriteString("\t\tquery:        query,\n")

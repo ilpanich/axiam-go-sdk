@@ -36,6 +36,11 @@ type managementCall struct {
 	query url.Values
 	// body is the request body, already converted to its wire shape.
 	body any
+	// public marks an operation the registry says needs no session (§27.4
+	// rule 1).
+	public bool
+	// anonymous is set on a public call made without one.
+	anonymous bool
 }
 
 // requireSession refuses a management call with no session (§27.4 rule 1).
@@ -61,6 +66,17 @@ func (c *Client) requireSession(operation string) error {
 		"%s: no active session — call Login before using the management API", operation)}
 }
 
+// admit applies §27.4 rule 1 before any wire call: without a session only a
+// public operation is sent, and then without a credential.
+func (c *Client) admit(call *managementCall) error {
+	err := c.requireSession(call.operation)
+	if !call.public {
+		return err
+	}
+	call.anonymous = err != nil || c.ensureSignedIn() != nil
+	return nil
+}
+
 // sendManagement issues a management request and decodes its body into T.
 //
 // Only GET is routed through the §16 retry runner (§27.4 rule 8). No write
@@ -78,14 +94,14 @@ func sendManagement[T any](ctx context.Context, c *Client, call managementCall) 
 	if err := c.checkPin(ctx); err != nil {
 		return zero, err
 	}
-	if err := c.requireSession(call.operation); err != nil {
+	if err := c.admit(&call); err != nil {
 		return zero, err
 	}
 
 	var decoded T
 	generation := c.SessionGeneration()
 	attempt := func(ctx context.Context, n int) error {
-		if err := c.ensureSameSession(generation); err != nil {
+		if err := c.ensureSameSession(generation); err != nil && !call.anonymous {
 			return err
 		}
 		raw, err := c.sendManagementOnce(ctx, call, n)
@@ -141,13 +157,13 @@ func sendManagementRaw(ctx context.Context, c *Client, call managementCall) ([]b
 	if err := c.checkPin(ctx); err != nil {
 		return nil, err
 	}
-	if err := c.requireSession(call.operation); err != nil {
+	if err := c.admit(&call); err != nil {
 		return nil, err
 	}
 	var body []byte
 	generation := c.SessionGeneration()
 	attempt := func(ctx context.Context, n int) error {
-		if err := c.ensureSameSession(generation); err != nil {
+		if err := c.ensureSameSession(generation); err != nil && !call.anonymous {
 			return err
 		}
 		raw, err := c.sendManagementOnce(ctx, call, n)
@@ -180,12 +196,12 @@ func sendManagementNoContent(ctx context.Context, c *Client, call managementCall
 	if err := c.checkPin(ctx); err != nil {
 		return err
 	}
-	if err := c.requireSession(call.operation); err != nil {
+	if err := c.admit(&call); err != nil {
 		return err
 	}
 	generation := c.SessionGeneration()
 	attempt := func(ctx context.Context, n int) error {
-		if err := c.ensureSameSession(generation); err != nil {
+		if err := c.ensureSameSession(generation); err != nil && !call.anonymous {
 			return err
 		}
 		_, err := c.sendManagementOnce(ctx, call, n)
@@ -209,7 +225,7 @@ func (c *Client) sendManagementOnce(ctx context.Context, call managementCall, at
 		payload = bytes.NewReader(encoded)
 	}
 
-	if err := c.ensureSignedIn(); err != nil {
+	if err := c.ensureSignedIn(); err != nil && !call.anonymous {
 		return nil, err
 	}
 	req, err := c.newRequest(ctx, call.method, call.path, payload)
@@ -234,7 +250,15 @@ func (c *Client) sendManagementOnce(ctx context.Context, call managementCall, at
 	// disclosure at once.
 	sp := c.telemetry.startRequest(call.operation, call.method, call.pathTemplate, attempt)
 
-	resp, err := c.doAuthed(req)
+	var resp *http.Response
+	if call.anonymous {
+		// No session credential, no refresh on a 401, and nothing the answer
+		// sets is adopted. The tenant header is routing, not a credential.
+		req.Header.Set("X-Tenant-ID", c.tenantSlug)
+		resp, _, err = c.send(req, sendOptions{bare: true, hold: true})
+	} else {
+		resp, err = c.doAuthed(req)
+	}
 	if err != nil {
 		sp.end(0, OutcomeFailure)
 		return nil, err

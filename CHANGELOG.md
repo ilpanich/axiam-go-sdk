@@ -25,6 +25,12 @@ Contract 1.76, the client side of AXIAM 1.9.0.
   the export, exactly as received (CONTRACT §27.8, "Raw bodies"). They returned only an error and
   threw the content away. `DownloadExport` is never retried.
 
+### Fixed
+
+- `Platform().Health`, `Platform().Ready` and `Privacy().CancelDelete` need no session
+  (CONTRACT §27.4 rule 1). They were refused with `AuthError`, so the owner of an account
+  marked for deletion could not cancel it.
+
 ### Security
 
 - An error of `amqp.AMQPSDialer` no longer quotes the broker URL, its host or its credentials.

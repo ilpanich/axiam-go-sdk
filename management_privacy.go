@@ -107,12 +107,15 @@ func (a *PrivacyAPI) callPrivacyCancelDelete(token string) managementCall {
 		operation:    "privacy.cancel_delete",
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/auth/account/delete/cancel",
+		public:       true,
 		path:         "/api/v1/auth/account/delete/cancel",
 		query:        query,
 	}
 }
 
 // CancelDelete issues GET /api/v1/auth/account/delete/cancel.
+//
+// This operation needs no session.
 //
 // The token works once and the call is never retried.
 func (a *PrivacyAPI) CancelDelete(ctx context.Context, token string) error {
