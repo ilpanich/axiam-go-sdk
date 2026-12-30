@@ -3,11 +3,13 @@ package axiam
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -179,54 +181,88 @@ func TestRebindCancelledWhileTheAssignIsHeld(t *testing.T) {
 	}
 }
 
-// The server has carried the unassign out, or has not, when the caller stops
-// waiting for its answer. Either way the subject ends with the previous
-// binding, and a restore refused as "already assigned" is no failure.
+// The caller gives up while the unassign is held: nothing else is sent until
+// it is answered, and then the previous binding is put back.
 func TestRebindCancelledWhileTheUnassignIsHeld(t *testing.T) {
 	for _, subject := range rebindSubjects {
-		for _, carriedOut := range []bool{true, false} {
-			name := subject + ", not carried out"
-			if carriedOut {
-				name = subject + ", carried out"
-			}
-			t.Run(name, func(t *testing.T) {
-				rc := newRebindCase(t, subject)
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
-				var log writeLog
-				release := make(chan struct{})
-				rc.intercept(func(w http.ResponseWriter, r *http.Request, next http.Handler) {
-					if !roleWrite(r) {
-						next.ServeHTTP(w, r)
-						return
-					}
+		t.Run(subject, func(t *testing.T) {
+			rc := newRebindCase(t, subject)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var log writeLog
+			var held atomic.Bool
+			other := make(chan string, 16)
+			rc.intercept(func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+				if roleWrite(r) {
 					log.next(r.Method)
-					if r.Method != http.MethodDelete {
-						next.ServeHTTP(w, r)
-						return
-					}
-					if carriedOut {
-						next.ServeHTTP(httptest.NewRecorder(), r)
-					}
+				}
+				switch {
+				case roleWrite(r) && r.Method == http.MethodDelete:
+					held.Store(true)
 					cancel()
-					holdUntil(r, release)
-				})
-				report := rc.apply(t, ctx)
-				close(release)
-				rc.assertPrevious(t)
-				if n := log.count(http.MethodPost); n != 1 {
-					t.Fatalf("expected one restore, got %d assignments", n)
+					select {
+					case sent := <-other:
+						t.Errorf("sent while the unassign was unanswered: %s", sent)
+					case <-time.After(300 * time.Millisecond):
+					}
+					held.Store(false)
+				case held.Load():
+					other <- r.Method + " " + r.URL.Path
 				}
-				if step, ok := restoreStep(report); ok {
-					t.Fatalf("expected no failed restore, got %+v", step)
-				}
+				next.ServeHTTP(w, r)
 			})
-		}
+			report := rc.apply(t, ctx)
+			rc.assertPrevious(t)
+			if n := log.count(http.MethodPost); n != 1 {
+				t.Fatalf("expected one restore, got %d assignments", n)
+			}
+			if step, ok := restoreStep(report); ok && step.Outcome.Status == StatusRestoreFailed {
+				t.Fatalf("expected no failed restore, got %+v", step)
+			}
+		})
+	}
+}
+
+// No answer within the request deadline: the restore is attempted without
+// knowing. "Already assigned" to it says nothing about what follows, so it is
+// reported.
+func TestRebindRestoreAfterAnUnassignPastItsDeadline(t *testing.T) {
+	for _, carriedOut := range []bool{true, false} {
+		t.Run(fmt.Sprintf("carried out %v", carriedOut), func(t *testing.T) {
+			rc := newRebindCase(t, "user")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			rc.c.httpc.Timeout = 300 * time.Millisecond
+			release := make(chan struct{})
+			t.Cleanup(func() { close(release) })
+			rc.intercept(func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+				if !roleWrite(r) || r.Method != http.MethodDelete {
+					next.ServeHTTP(w, r)
+					return
+				}
+				if carriedOut {
+					next.ServeHTTP(httptest.NewRecorder(), r)
+				}
+				cancel()
+				holdUntil(r, release)
+			})
+			report := rc.apply(t, ctx)
+			rc.assertPrevious(t)
+			step, ok := restoreStep(report)
+			failed := ok && step.Outcome.Status == StatusRestoreFailed
+			if carriedOut && failed {
+				t.Fatalf("expected the restore to succeed, got %+v", step)
+			}
+			if !carriedOut && (!failed || step.Outcome.Status != StatusRestoreFailed) {
+				t.Fatalf("expected the refused restore to be reported, got %+v", report.Steps)
+			}
+		})
 	}
 }
 
 func TestRebindRestoreAfterAnUnansweredUnassignThatFailsIsReported(t *testing.T) {
 	rc := newRebindCase(t, "user")
+	rc.c.httpc.Timeout = 300 * time.Millisecond // the request deadline
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	release := make(chan struct{})
@@ -415,6 +451,7 @@ func TestOutcomeUnknown(t *testing.T) {
 // further is sent, and the report says the restore was not made.
 func TestRebindClosedDuringAHeldUnassignSendsNothingMore(t *testing.T) {
 	rc := newRebindCase(t, "user")
+	rc.c.httpc.Timeout = 300 * time.Millisecond // the request deadline
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	release := make(chan struct{})

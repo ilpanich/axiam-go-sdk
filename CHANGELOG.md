@@ -44,9 +44,11 @@ Contract 1.76, the client side of AXIAM 1.9.0.
 - A role rebind whose context is cancelled or expires between the unassign and the assign no longer
   leaves the subject without the role (CONTRACT §27.6.1). The restore of the previous assignment
   runs on a context of its own, bounded by the client's request timeout (30 seconds when that is
-  off). The apply report still names the cancellation. That includes a cancellation while the
-  unassign is unanswered; after an unassign that was definitely refused (such as a `403`) nothing
-  is restored.
+  off). The apply report still names the cancellation. A cancellation does not abort an unassign
+  that was already sent: the SDK waits for its answer, within the same deadline, and only then
+  restores. Without an answer it restores without knowing, and reports a restore refused then,
+  `409` included. After an unassign that was definitely refused (such as a `403`) nothing is
+  restored.
 
 ### Documentation
 

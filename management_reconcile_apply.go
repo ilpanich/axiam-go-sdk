@@ -309,7 +309,7 @@ func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingC
 	roles := a.c.Roles()
 	roleID := res.roles[bc.roleKey]
 	var assign func(context.Context, bindingRequest) error
-	var unassign func(resourceParam string) error
+	var unassign func(ctx context.Context, resourceParam string) error
 	switch kind {
 	case stepBindRoleToUser:
 		id := res.users[bc.subjectKey]
@@ -317,32 +317,36 @@ func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingC
 			return roles.AssignToUser(ctx, roleID, AssignRoleToUserRequest{
 				UserID: id, ResourceID: r.resourceID, Inherit: r.inherit, TenantScope: r.tenantScope})
 		}
-		unassign = func(p string) error { return roles.UnassignFromUser(ctx, roleID, id, p) }
+		unassign = func(ctx context.Context, p string) error { return roles.UnassignFromUser(ctx, roleID, id, p) }
 	case stepBindRoleToGroup:
 		id := res.groups[bc.subjectKey]
 		assign = func(ctx context.Context, r bindingRequest) error {
 			return roles.AssignToGroup(ctx, roleID, AssignRoleToGroupRequest{
 				GroupID: id, ResourceID: r.resourceID, Inherit: r.inherit, TenantScope: r.tenantScope})
 		}
-		unassign = func(p string) error { return roles.UnassignFromGroup(ctx, roleID, id, p) }
+		unassign = func(ctx context.Context, p string) error { return roles.UnassignFromGroup(ctx, roleID, id, p) }
 	default:
 		id := res.serviceAccounts[bc.subjectKey]
 		assign = func(ctx context.Context, r bindingRequest) error {
 			return roles.AssignToServiceAccount(ctx, roleID, AssignRoleToServiceAccountRequest{
 				ServiceAccountID: id, ResourceID: r.resourceID, Inherit: r.inherit, TenantScope: r.tenantScope})
 		}
-		unassign = func(p string) error { return roles.UnassignFromServiceAccount(ctx, roleID, id, p) }
+		unassign = func(ctx context.Context, p string) error { return roles.UnassignFromServiceAccount(ctx, roleID, id, p) }
 	}
 
-	// restore puts the previous binding back. The caller's cancellation cannot
-	// stop it (§27.6.1); the client's request timeout bounds it, so a server
-	// that never answers does not hold the caller.
-	restore := func() error {
+	// detached is where the rest of an Update's pair runs: out of reach of the
+	// caller's cancellation (§27.6.1) and bounded by the client's request
+	// timeout, so a server that never answers does not hold the caller.
+	detached := func() (context.Context, context.CancelFunc) {
 		limit := a.c.httpc.Timeout
 		if limit <= 0 {
 			limit = defaultConnectRequestTimeout
 		}
-		own, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+		return context.WithTimeout(context.WithoutCancel(ctx), limit)
+	}
+	// restore puts the previous binding back.
+	restore := func() error {
+		own, cancel := detached()
 		defer cancel()
 		return assign(own, restoreRequestFor(bc))
 	}
@@ -359,21 +363,30 @@ func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingC
 		// "not_found" body — a proxy's or an ingress's — removed nothing. AXIAM's
 		// body does not tell an unknown role or subject from an assignment
 		// already removed; either way nothing is left to remove.
-		err := unassign(bc.previous.scopeID())
+		//
+		// The unassign of an Update, once sent, is not aborted: the server would
+		// go on with it, and a restore sent meanwhile would overtake it. Its
+		// answer decides what follows.
+		unassignCtx := ctx
+		if !bc.remove {
+			own, cancel := detached()
+			defer cancel()
+			unassignCtx = own
+		}
+		err := unassign(unassignCtx, bc.previous.scopeID())
 		removed = err == nil
 		if err != nil && !unassignFoundNothing(err) {
 			if bc.remove {
 				return fmt.Errorf("the assignment of role %q %s remains: %w", bc.roleKey, bc.where, err)
 			}
-			// A cancelled caller that never heard the answer cannot know
-			// whether the server carried the unassign out, so the previous
-			// binding is assigned again. "Already assigned" says it was never
-			// removed (§27.6.1). After a definite refusal nothing is restored:
-			// that could grant again what somebody else has just taken away.
+			// Where the answer stayed unknown under a cancelled caller, the
+			// previous binding is assigned again without knowing. A refusal of
+			// that restore, "already assigned" included, leaves it unknown and
+			// is reported: the removal may still follow (§27.6.1). After a
+			// definite refusal nothing is restored: that could grant again what
+			// somebody else has just taken away.
 			if ctx.Err() != nil && outcomeUnknown(err) {
-				restoreErr := restore()
-				var conflict *ConflictError
-				if restoreErr != nil && !errors.As(restoreErr, &conflict) {
+				if restoreErr := restore(); restoreErr != nil {
 					return &rebindFailure{assignErr: err, restoreErr: restoreErr}
 				}
 			}

@@ -2639,8 +2639,9 @@ shape, err := axiam.NewManifest().
   A listed scope not held is a `Create`; a changed `NoInherit` on a held one is
   an `Update` (unassign, then assign; a failed assign restores the previous one
   and the report says whether that worked. If the process ends between the two calls, the subject holds neither until the next `apply`; losing a role that carries a `deny` grant widens access meanwhile.
-  Cancelling `Apply`'s context does not stop the pair: the previous binding is
-  restored, bounded by the request timeout. `Close`, a logout and a new sign-in
+  Cancelling `Apply`'s context does not stop the pair: an unassign already sent is
+  not aborted, and the previous binding is restored after its answer, each request
+  bounded by the request timeout. `Close`, a logout and a new sign-in
   **do** end it, and what is left of it is refused locally: an application that
   wants to close or sign out waits for `Apply` first.); **a held scope not listed is a
   `Remove`** (`ChangeRemove`, `StatusRemoved`). So `Apply` removes assignments a
