@@ -289,14 +289,18 @@ func unassignFoundNothing(err error) bool {
 }
 
 // outcomeUnknown reports whether the server may have carried out a write that
-// failed with err: no answer arrived, or it was a 408 or a 5xx. Everything else
-// is a definite refusal, by the server or by this SDK.
+// failed with err: no answer arrived, it was a 408 or a 5xx, or it was a success
+// that could not be read. Everything else is a definite refusal, by the server
+// or by this SDK (which gives its own refusals no cause).
 func outcomeUnknown(err error) bool {
 	var network *NetworkError
 	if !errors.As(err, &network) {
 		return false
 	}
-	return network.status == 0 || network.status == http.StatusRequestTimeout ||
+	if network.status == 0 {
+		return network.cause != nil
+	}
+	return network.status < http.StatusMultipleChoices || network.status == http.StatusRequestTimeout ||
 		network.status >= http.StatusInternalServerError
 }
 

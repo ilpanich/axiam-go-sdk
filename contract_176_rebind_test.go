@@ -257,7 +257,9 @@ func TestRebindRestoreAfterAnUnansweredUnassignThatFailsIsReported(t *testing.T)
 // A definite refusal of the unassign removed nothing: nothing is restored,
 // cancelled or not.
 func TestRebindCancelledAfterARefusedUnassignRestoresNothing(t *testing.T) {
-	for _, status := range []int{http.StatusBadRequest, http.StatusForbidden} {
+	for _, status := range []int{
+		http.StatusBadRequest, http.StatusForbidden, http.StatusConflict, http.StatusTooManyRequests,
+	} {
 		rc := newRebindCase(t, "user")
 		ctx, cancel := context.WithCancel(context.Background())
 		var log writeLog
@@ -380,5 +382,61 @@ func TestRebindRestoreTheServerNeverAnswersIsGivenUp(t *testing.T) {
 				t.Fatalf("expected a failed restore, got %+v", report.Steps)
 			}
 		})
+	}
+}
+
+// Which failures of a write leave its outcome unknown.
+func TestOutcomeUnknown(t *testing.T) {
+	closed := &Client{session: &clientSession{}}
+	closed.session.closed.Store(true)
+	answered := func(status int) error {
+		return &NetworkError{status: status, Message: "answer"}
+	}
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"no answer":          {newNetworkError("request failed", nil, context.Canceled), true},
+		"408":                {answered(http.StatusRequestTimeout), true},
+		"500":                {answered(http.StatusInternalServerError), true},
+		"unreadable success": {answered(http.StatusNoContent), true},
+		"429":                {answered(http.StatusTooManyRequests), false},
+		"closed client":      {closed.ensureOpen(), false},
+		"refused redirect":   {newNetworkError("answered 302", nil, nil), false},
+		"forbidden":          {&AuthzError{}, false},
+	} {
+		if got := outcomeUnknown(tc.err); got != tc.want {
+			t.Errorf("%s: outcomeUnknown = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// close() while the unassign is unanswered, and the caller gives up: nothing
+// further is sent, and the report says the restore was not made.
+func TestRebindClosedDuringAHeldUnassignSendsNothingMore(t *testing.T) {
+	rc := newRebindCase(t, "user")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	release := make(chan struct{})
+	defer close(release)
+	var log writeLog
+	rc.intercept(func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		if !roleWrite(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		log.next(r.Method)
+		if err := rc.c.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+		cancel()
+		holdUntil(r, release)
+	})
+	report := rc.apply(t, ctx)
+	if n := log.count(http.MethodPost); n != 0 {
+		t.Errorf("a closed client sent %d assignments", n)
+	}
+	if step, ok := restoreStep(report); !ok || step.Outcome.Status != StatusRestoreFailed {
+		t.Errorf("expected the unmade restore to be reported, got %+v", step)
 	}
 }
