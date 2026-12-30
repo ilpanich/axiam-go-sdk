@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -222,6 +223,12 @@ func Middleware(verifier jwksVerifier, configuredTenant string, opts ...Option) 
 				// presented, so the challenge is invalid_token — never
 				// error_description, never a hint at which rule tripped
 				// (expired, wrong tenant, wrong audience, bad signature...).
+				// The operator must be able to tell an outage of the keys from
+				// a bad token. The error holds transport text, no token.
+				if cfg.logger != nil && errors.Is(err, jwks.ErrKeysUnavailable) {
+					cfg.logger.Warn("axiam middleware could not verify a token: signing keys unavailable",
+						slog.String("error", err.Error()))
+				}
 				setMCPChallenge401(w, mcp, true)
 				writeError(w, cfg, http.StatusUnauthorized, "authentication_failed", "invalid or expired token")
 				return

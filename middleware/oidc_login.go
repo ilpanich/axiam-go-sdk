@@ -248,7 +248,9 @@ func OidcCallbackHandler(opts OidcLoginOptions) http.Handler {
 			// reason code) and anything unexpected: a login that cannot be
 			// proven is a failed login.
 			logOidcDebug(opts.Logger, "token exchange failed", "reason", err.Error())
-			writeOidcError(w, opts.Logger, http.StatusUnauthorized, "authentication_failed", err.Error())
+			// The reason is for the log: it can say what the token held or
+			// why the keys could not be fetched.
+			writeOidcError(w, opts.Logger, http.StatusUnauthorized, "authentication_failed", "the sign-in could not be verified")
 			return
 		}
 
