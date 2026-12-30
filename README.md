@@ -2639,6 +2639,9 @@ shape, err := axiam.NewManifest().
   A listed scope not held is a `Create`; a changed `NoInherit` on a held one is
   an `Update` (unassign, then assign; a failed assign restores the previous one
   and the report says whether that worked. If the process ends between the two calls, the subject holds neither until the next `apply`; losing a role that carries a `deny` grant widens access meanwhile.
+  After a rebind whose assign and restore both failed, run `Plan` and look before
+  running `Apply` again. A restore refused as `409` does not say whether the subject
+  holds the role: it is not known, and `Plan` shows what is there.
   Cancelling `Apply`'s context does not stop the pair: an unassign already sent is
   not aborted, and the previous binding is restored after its answer, each request
   bounded by the request timeout. `Close`, a logout and a new sign-in

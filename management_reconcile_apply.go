@@ -40,6 +40,12 @@ func (a *ManifestAPI) execute(ctx context.Context, steps []plannedStep, res *res
 				restoreStatus, restoreMessage := StatusRestored, ""
 				if rf.restoreErr != nil {
 					restoreStatus, restoreMessage = StatusRestoreFailed, rf.restoreErr.Error()
+					// "Already assigned" to a restore does not say what the
+					// subject holds once the request before it has ended.
+					var conflict *ConflictError
+					if errors.As(rf.restoreErr, &conflict) {
+						restoreMessage = "whether the subject holds the previous binding is not known: " + restoreMessage
+					}
 				}
 				report.Steps = append(report.Steps, AppliedStep{
 					Action: PlannedAction{

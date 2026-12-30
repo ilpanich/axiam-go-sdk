@@ -253,7 +253,7 @@ func TestRebindRestoreAfterAnUnassignPastItsDeadline(t *testing.T) {
 			if carriedOut && failed {
 				t.Fatalf("expected the restore to succeed, got %+v", step)
 			}
-			if !carriedOut && (!failed || step.Outcome.Status != StatusRestoreFailed) {
+			if !carriedOut && (!failed || !strings.Contains(step.Outcome.Message, "not known")) {
 				t.Fatalf("expected the refused restore to be reported, got %+v", report.Steps)
 			}
 		})
