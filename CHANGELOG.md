@@ -46,6 +46,10 @@ Contract 1.76, the client side of AXIAM 1.9.0.
   unassign is unanswered; after an unassign that was definitely refused (such as a `403`) nothing
   is restored.
 
+### Documentation
+
+- README and examples: AXIAM (1.9.0) asks the person before it signs them out without a valid `id_token_hint` for the current session.
+
 ## [1.8.0] - 2026-12-28
 
 ### Fixed: a sign-in sends nothing of the previous session (CONTRACT §9 rule 10)
