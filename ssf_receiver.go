@@ -792,6 +792,9 @@ func (r *SsfReceiver) Poll(ctx context.Context, streamID string, options SsfPoll
 	if r.tokens == nil {
 		return SsfPollResult{}, &AuthError{Message: "ssf.poll needs an AccessTokenProvider (a client-credentials token with ssf.manage) (CONTRACT.md §32.7)"}
 	}
+	if err := checkPathSegments(operation, "/ssf/v1/poll/"+url.PathEscape(streamID)); err != nil {
+		return SsfPollResult{}, err
+	}
 	body := map[string]any{}
 	if options.MaxEvents != nil {
 		body["maxEvents"] = *options.MaxEvents

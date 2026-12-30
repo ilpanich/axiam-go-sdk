@@ -1055,8 +1055,31 @@ func (c *Client) resolvedOrgID() (uuid.UUID, bool) {
 // url joins path against the client's configured base URL.
 func (c *Client) url(path string) string {
 	u := *c.baseURL
+	base := u.EscapedPath()
 	u.Path = strings.TrimRight(u.Path, "/") + "/" + strings.TrimLeft(path, "/")
+	// A path that carries an escaped value (url.PathEscape) is sent as it is:
+	// left to url.URL.Path alone, its "%" would be encoded a second time.
+	if strings.Contains(path, "%") {
+		raw := strings.TrimRight(base, "/") + "/" + strings.TrimLeft(path, "/")
+		if decoded, err := url.PathUnescape(raw); err == nil {
+			u.Path, u.RawPath = decoded, raw
+		}
+	}
 	return u.String()
+}
+
+// checkPathSegments refuses, before anything is sent, a path value that is
+// empty, "." or "..": it would name another route than the operation's own.
+func checkPathSegments(operation, path string) error {
+	for _, segment := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return &ValidationError{
+				Operation: operation,
+				Message:   operation + `: a path value must not be empty, "." or ".."`,
+			}
+		}
+	}
+	return nil
 }
 
 // newRequest builds an *http.Request against the client's base URL with a
