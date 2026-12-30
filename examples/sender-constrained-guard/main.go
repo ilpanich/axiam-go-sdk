@@ -63,7 +63,9 @@ func main() {
 				AccessToken: token,
 			}, jtiStore)
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusUnauthorized)
+				// The reason is for the log, not for whoever sent the token.
+				log.Printf("token refused: %v", err)
+				http.Error(w, "authentication failed", http.StatusUnauthorized)
 				return
 			}
 			proofs.DPoPThumbprint = jkt
@@ -84,7 +86,9 @@ func main() {
 				ExpectedAudience: "axiam:user",
 			}, proofs)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusUnauthorized)
+			// The reason is for the log, not for whoever sent the token.
+			log.Printf("token refused: %v", err)
+			http.Error(w, "authentication failed", http.StatusUnauthorized)
 			return
 		}
 
