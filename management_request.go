@@ -8,6 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
+
+	"github.com/google/uuid"
 )
 
 // The one request path every §27 management operation goes through.
@@ -101,12 +104,25 @@ func sendManagement[T any](ctx context.Context, c *Client, call managementCall) 
 		if err := attempt(ctx, 1); err != nil {
 			return zero, err
 		}
+		c.afterWrite(call)
 		return decoded, nil
 	}
 	if err := c.retryReadOnly(ctx, call.operation, attempt); err != nil {
 		return zero, err
 	}
 	return decoded, nil
+}
+
+// afterWrite applies what a successful write means for the session.
+func (c *Client) afterWrite(call managementCall) {
+	if call.operation != "service_accounts.rotate_secret" {
+		return
+	}
+	// /api/v1/service-accounts/{sa_id}/rotate-secret
+	parts := strings.Split(call.path, "/")
+	if account, err := uuid.Parse(parts[len(parts)-2]); err == nil {
+		c.dropTokenOf(account)
+	}
 }
 
 // sendManagementNoContent issues a management request that returns no body.

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/ilpanich/axiam-go-sdk/internal/refreshguard"
 	"github.com/ilpanich/axiam-go-sdk/internal/sendmark"
 )
@@ -311,6 +312,41 @@ func (c *Client) signedIn() {
 	c.session.credMu.Lock()
 	defer c.session.credMu.Unlock()
 	c.session.signedOut = false
+}
+
+// dropTokenOf drops a kept service-account token once that account's secret has
+// been rotated: the rotation ends it (CONTRACT.md §12.1, contract 1.76). That is
+// a session change. A token that names another account, and a cookie session,
+// stay.
+func (c *Client) dropTokenOf(account uuid.UUID) {
+	c.session.credMu.Lock()
+	defer c.session.credMu.Unlock()
+	names := func(token Sensitive) bool {
+		if token == "" {
+			return false
+		}
+		claims, err := decodeUnverifiedClaims(token.expose())
+		if err != nil {
+			return false
+		}
+		subject, err := uuid.Parse(claims.Sub)
+		return err == nil && subject == account
+	}
+	device, adopted := names(c.deviceCredential()), names(c.adoptedOidcCredential())
+	if !device && !adopted {
+		return
+	}
+	if device {
+		// Not adoptDeviceCredential: it takes credMu.
+		c.session.deviceMu.Lock()
+		c.session.deviceToken = ""
+		c.session.deviceMu.Unlock()
+	}
+	if adopted {
+		c.adoptOidcCredential("")
+	}
+	c.newGeneration()
+	c.session.memo.clear()
 }
 
 // forgetSession drops everything the client holds of the session: cookies,
