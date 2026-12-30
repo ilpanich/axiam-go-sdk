@@ -1712,6 +1712,9 @@ func operationDoc(method, canonical string, op operation) string {
 		text += "\n\nThe whole trail is held in memory. For a very large one, send " + op.Method + " " +
 			op.Path + " yourself and stream the answer."
 	}
+	if canonical == "privacy.cancel_delete" {
+		text += "\n\nThe token works once and the call is never retried."
+	}
 	if canonical == "privacy.download_export" {
 		text += "\n\nThe link works once and the call is never retried: if the answer is lost, " +
 			"request a new export."

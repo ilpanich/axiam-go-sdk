@@ -113,6 +113,8 @@ func (a *PrivacyAPI) callPrivacyCancelDelete(token string) managementCall {
 }
 
 // CancelDelete issues GET /api/v1/auth/account/delete/cancel.
+//
+// The token works once and the call is never retried.
 func (a *PrivacyAPI) CancelDelete(ctx context.Context, token string) error {
 	call := a.callPrivacyCancelDelete(token)
 	return sendManagementNoContent(ctx, a.c, call)

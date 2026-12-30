@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -972,7 +973,8 @@ func (c *Client) send(req *http.Request, o sendOptions) (*http.Response, *sendin
 
 	resp, err := sender.Do(req)
 	if err != nil {
-		return nil, nil, newNetworkError(fmt.Sprintf("request failed: %v", err), nil, err)
+		cause := withoutURL(err)
+		return nil, nil, newNetworkError(fmt.Sprintf("request failed: %v", cause), nil, cause)
 	}
 	s.held = jar.held
 	s.csrf = resp.Header.Get("X-CSRF-Token")
@@ -985,6 +987,21 @@ func (c *Client) send(req *http.Request, o sendOptions) (*http.Response, *sendin
 		return nil, nil, newNetworkError(fmt.Sprintf("%s %s answered %d: no redirect is followed for a request other than GET or HEAD (CONTRACT.md §12.1 rule 3)", req.Method, req.URL.Path, resp.StatusCode), nil, nil)
 	}
 	return resp, s, nil
+}
+
+// withoutURL is the cause of a transport failure without the request URL:
+// net/http quotes it, and a URL can hold a secret (a reset or export token).
+// errors.Is on a deadline and Timeout keep working on what is left.
+func withoutURL(err error) error {
+	var quoted *url.Error
+	if !errors.As(err, &quoted) {
+		return err
+	}
+	// This one cause quotes the answer's Location, which may repeat the URL.
+	if strings.Contains(quoted.Err.Error(), "Location header") {
+		return errors.New("the answer's Location header does not parse")
+	}
+	return quoted.Err
 }
 
 // signInSend sends one request of a sign-in. What a successful response sets is

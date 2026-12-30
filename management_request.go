@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -158,10 +157,7 @@ func sendManagementRaw(ctx context.Context, c *Client, call managementCall) ([]b
 		body = append([]byte{}, raw...)
 		return nil
 	}
-	// download_export is a GET that must not be replayed: its link is spent
-	// once the server has answered, and a retry would report a 404 in place of
-	// the cause.
-	if call.method != http.MethodGet || call.operation == "privacy.download_export" {
+	if call.method != http.MethodGet || spentByOneAnswer(call.operation) {
 		if err := attempt(ctx, 1); err != nil {
 			return nil, err
 		}
@@ -195,7 +191,7 @@ func sendManagementNoContent(ctx context.Context, c *Client, call managementCall
 		_, err := c.sendManagementOnce(ctx, call, n)
 		return err
 	}
-	if call.method != http.MethodGet {
+	if call.method != http.MethodGet || spentByOneAnswer(call.operation) {
 		return attempt(ctx, 1)
 	}
 	return c.retryReadOnly(ctx, call.operation, attempt)
@@ -222,8 +218,8 @@ func (c *Client) sendManagementOnce(ctx context.Context, call managementCall, at
 	}
 	// net/http itself replays a bodiless GET when a reused connection closes
 	// without an answer. A body it cannot rewind, empty and so never sent,
-	// stops that for the one-time link.
-	if call.operation == "privacy.download_export" {
+	// stops that for a single-use token.
+	if spentByOneAnswer(call.operation) {
 		req.Body = io.NopCloser(bytes.NewReader(nil))
 	}
 	// The query goes on RawQuery rather than into the path string: newRequest
@@ -241,7 +237,7 @@ func (c *Client) sendManagementOnce(ctx context.Context, call managementCall, at
 	resp, err := c.doAuthed(req)
 	if err != nil {
 		sp.end(0, OutcomeFailure)
-		return nil, withoutURL(call.operation, err)
+		return nil, err
 	}
 	defer resp.Body.Close()
 
@@ -264,20 +260,11 @@ func (c *Client) sendManagementOnce(ctx context.Context, call managementCall, at
 	return body, nil
 }
 
-// withoutURL drops the request URL from a transport failure: net/http quotes
-// it, and a management URL can hold a secret (the personal export link). The
-// cause below it stays, so errors.Is on a deadline and Timeout keep working.
-func withoutURL(operation string, err error) error {
-	var network *NetworkError
-	var quoted *url.Error
-	if !errors.As(err, &network) || !errors.As(network.cause, &quoted) {
-		return err
-	}
-	return &NetworkError{
-		Message: fmt.Sprintf("%s: request failed: %v", operation, quoted.Err),
-		cause:   quoted.Err,
-		status:  network.status,
-	}
+// spentByOneAnswer names the GETs whose token the server spends when it
+// answers (CONTRACT.md §16.2). They are sent once: a replay would report a 404
+// in place of the cause.
+func spentByOneAnswer(operation string) bool {
+	return operation == "privacy.download_export" || operation == "privacy.cancel_delete"
 }
 
 // managementError maps a failed management response onto the §2 taxonomy.
