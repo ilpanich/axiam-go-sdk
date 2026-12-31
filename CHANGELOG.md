@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-31
+
 Contract 1.76, the client side of AXIAM 1.9.0.
 
 ### Upgrade note: redirects and broker URLs
@@ -31,41 +33,6 @@ Contract 1.76, the client side of AXIAM 1.9.0.
   (CONTRACT §27.4 rule 1). They were refused with `AuthError`, so the owner of an account
   marked for deletion could not cancel it.
 
-### Security
-
-- An error of `amqp.AMQPSDialer` no longer quotes the broker URL, its host or its credentials.
-  The underlying dial error is no longer in the chain.
-- No transport error holds the request URL, which for `PasswordResetContext`, `CancelDelete` and
-  `DownloadExport` carries a token. The `*url.Error` is no longer in the chain; its cause is.
-- `CancelDelete` is never retried, like `DownloadExport`: its token is single-use.
-
-### Added
-
-- `client.EmailTemplates()`, eight operations, and `client.Privacy().GetOIDCConsentClient`
-  (AXIAM 1.9.0 or later). The management surface is 216 operations in 30 namespaces.
-- Optional members: `ServiceAccountResponse.TokensValidAfter`,
-  `AccountLockReport.AddressHistory`, `LinkDeletionGraceDays` on the directory configuration,
-  and `Algorithm` on `MfaMethodResponse`, `ComplianceReportEntry` and `WebauthnCredential`.
-  A composite literal of one of these types without field names no longer compiles.
-
-### Changed
-
-- Re-vendored `CONTRACT.md` (1.76), `openapi.json`, `management-registry.json` and `proto/`.
-  The spec also gains the browser-only `POST /oauth2/authorize/logout`, which no SDK operation
-  calls.
-- The OIDC callback's `401` no longer carries the text of the exchange error; it is logged.
-- The OIDC callback repeats nothing of an `error` link but a code of RFC 6749 §4.1.2.1 or §5.2;
-  other values and every `error_description` are replaced by a fixed text (CONTRACT §12.8 rule 6).
-- The middleware logs a debug line with the kind of check that refused a token.
-- Two overlapping runs on one client could widen a role: the second read the gap of the first's
-  rebind and planned a `Create` without `tenant_scope`. `Plan` and `Apply` now wait for each other.
-- A restore refused as `409` is reported as "not known", not as a lost role.
-- `RequireAccess`'s `400` no longer carries the text of the application's resolver error; it is
-  logged at debug.
-- The middleware logs a warning of its own when it cannot fetch the signing keys.
-
-### Fixed
-
 - A string path value was percent-encoded twice, and `""`, `.` and `..` were sent. Affects the
   management operations that take a string in the path and the UMA `resource_set` routes.
 - `DirectoryConfig.ToInput()` carries `LinkDeletionGraceDays` (new with 1.76), so a
@@ -87,6 +54,109 @@ Contract 1.76, the client side of AXIAM 1.9.0.
   restores. Without an answer it restores without knowing, and reports a restore refused then,
   `409` included. After an unassign that was definitely refused (such as a `403`) nothing is
   restored.
+
+- Health, ready and cancel_delete need no session
+
+- Keep URL tokens out of errors and send cancel_delete once
+
+- A read follows a redirect only within its origin
+
+- Refuse a broker URL without a host before dialling
+
+- No error holds the export token; note the timeout
+
+- The two exports return their content
+
+- No dial error repeats the broker URL
+
+- Let plan and apply of one client wait for each other
+
+- Report a refused restore as not known
+
+- Trace the kind of check that refused a token
+
+- Repeat only a registered error code from the callback link
+
+- Keep the resolver's error out of the 400
+
+- Do not abort an unassign that has been sent
+
+- Accept an adopted client-credentials token as a session
+
+- Classify the unassign's failure as unknown only when it is
+
+- Carry link_deletion_grace_days through ToInput
+
+- Keep refusal reasons out of responses and trace a key outage
+
+- Keep the addresses of an account lock report out of debug output
+
+- Drop a kept service-account token when its secret is rotated
+
+- Restore only after an unassign whose outcome is unknown
+
+- Encode a string path value once and refuse one that names another route
+
+- Refuse a signed body that names another tenant
+
+- Restore a rebind whose context is cancelled
+
+### Security
+
+- An error of `amqp.AMQPSDialer` no longer quotes the broker URL, its host or its credentials.
+  The underlying dial error is no longer in the chain.
+- No transport error holds the request URL, which for `PasswordResetContext`, `CancelDelete` and
+  `DownloadExport` carries a token. The `*url.Error` is no longer in the chain; its cause is.
+- `CancelDelete` is never retried, like `DownloadExport`: its token is single-use.
+
+### Added
+
+- `client.EmailTemplates()`, eight operations, and `client.Privacy().GetOIDCConsentClient`
+  (AXIAM 1.9.0 or later). The management surface is 216 operations in 30 namespaces.
+- Optional members: `ServiceAccountResponse.TokensValidAfter`,
+  `AccountLockReport.AddressHistory`, `LinkDeletionGraceDays` on the directory configuration,
+  and `Algorithm` on `MfaMethodResponse`, `ComplianceReportEntry` and `WebauthnCredential`.
+  A composite literal of one of these types without field names no longer compiles.
+
+- WebauthnCredential.Algorithm; test a JWKS with two keys
+
+### Changed
+
+- Re-vendored `CONTRACT.md` (1.76), `openapi.json`, `management-registry.json` and `proto/`.
+  The spec also gains the browser-only `POST /oauth2/authorize/logout`, which no SDK operation
+  calls.
+- The OIDC callback's `401` no longer carries the text of the exchange error; it is logged.
+- The OIDC callback repeats nothing of an `error` link but a code of RFC 6749 §4.1.2.1 or §5.2;
+  other values and every `error_description` are replaced by a fixed text (CONTRACT §12.8 rule 6).
+- The middleware logs a debug line with the kind of check that refused a token.
+- Two overlapping runs on one client could widen a role: the second read the gap of the first's
+  rebind and planned a `Create` without `tenant_scope`. `Plan` and `Apply` now wait for each other.
+- A restore refused as `409` is reported as "not known", not as a lost role.
+- `RequireAccess`'s `400` no longer carries the text of the application's resolver error; it is
+  logged at debug.
+- The middleware logs a warning of its own when it cannot fetch the signing keys.
+
+- Name the redirect targets instead of echoing the request
+
+- re-vendor CONTRACT.md (1.76, amended)
+
+- re-vendor CONTRACT.md (1.76, amended); CHANGELOG
+
+- re-vendor CONTRACT.md (1.76, amended) and test the text path values
+
+- Do not print the logout URL, it holds the ID token
+
+- Say that AXIAM asks before it signs a person out
+
+- Log why a token is refused instead of telling its sender
+
+- Describe contract 1.76 in the README and CHANGELOG
+
+- re-vendor contract 1.76 and regenerate the management surface
+
+- re-vendor openapi.json and management-registry.json
+
+- Bump github.com/lestrrat-go/jwx/v3
 
 ### Documentation
 
