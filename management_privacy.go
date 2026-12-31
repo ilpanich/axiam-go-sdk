@@ -63,9 +63,18 @@ func (a *PrivacyAPI) callPrivacyDownloadExport(token string) managementCall {
 }
 
 // DownloadExport issues GET /api/v1/account/export/{token}.
-func (a *PrivacyAPI) DownloadExport(ctx context.Context, token string) error {
+//
+// Returns the body exactly as received. It is personal or audit data: do
+// not log it.
+//
+// The request timeout (30s unless WithTimeout says otherwise) covers the
+// transfer, so a large export can need a longer one.
+//
+// The link works once and the call is never retried: if the answer is
+// lost, request a new export.
+func (a *PrivacyAPI) DownloadExport(ctx context.Context, token string) ([]byte, error) {
 	call := a.callPrivacyDownloadExport(token)
-	return sendManagementNoContent(ctx, a.c, call)
+	return sendManagementRaw(ctx, a.c, call)
 }
 
 // callPrivacyRequestDelete builds the privacy.request_delete call. Shared by the operation and its
@@ -98,12 +107,17 @@ func (a *PrivacyAPI) callPrivacyCancelDelete(token string) managementCall {
 		operation:    "privacy.cancel_delete",
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/auth/account/delete/cancel",
+		public:       true,
 		path:         "/api/v1/auth/account/delete/cancel",
 		query:        query,
 	}
 }
 
 // CancelDelete issues GET /api/v1/auth/account/delete/cancel.
+//
+// This operation needs no session.
+//
+// The token works once and the call is never retried.
 func (a *PrivacyAPI) CancelDelete(ctx context.Context, token string) error {
 	call := a.callPrivacyCancelDelete(token)
 	return sendManagementNoContent(ctx, a.c, call)
@@ -124,6 +138,29 @@ func (a *PrivacyAPI) callPrivacyListConsents() managementCall {
 func (a *PrivacyAPI) ListConsents(ctx context.Context) ([]ConsentView, error) {
 	call := a.callPrivacyListConsents()
 	return sendManagement[[]ConsentView](ctx, a.c, call)
+}
+
+// callPrivacyGetOIDCConsentClient builds the privacy.get_oidc_consent_client call. Shared by the operation and its
+// auto-paging form, so the path, query and body are decided in one place.
+func (a *PrivacyAPI) callPrivacyGetOIDCConsentClient(clientID string, redirectURI string) managementCall {
+	query := url.Values{}
+	query.Set("client_id", clientID)
+	if redirectURI != "" {
+		query.Set("redirect_uri", redirectURI)
+	}
+	return managementCall{
+		operation:    "privacy.get_oidc_consent_client",
+		method:       http.MethodGet,
+		pathTemplate: "/api/v1/account/consents/oidc-client",
+		path:         "/api/v1/account/consents/oidc-client",
+		query:        query,
+	}
+}
+
+// GetOIDCConsentClient issues GET /api/v1/account/consents/oidc-client.
+func (a *PrivacyAPI) GetOIDCConsentClient(ctx context.Context, clientID string, redirectURI string) (ConsentClientInfo, error) {
+	call := a.callPrivacyGetOIDCConsentClient(clientID, redirectURI)
+	return sendManagement[ConsentClientInfo](ctx, a.c, call)
 }
 
 // callPrivacyGrantScopeConsent builds the privacy.grant_scope_consent call. Shared by the operation and its

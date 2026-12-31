@@ -7,11 +7,90 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Contract 1.76, the client side of AXIAM 1.9.0.
+
+### Upgrade note: redirects and broker URLs
+
+- A `GET` or `HEAD` follows a redirect only within the origin of the request (scheme, host,
+  port), or from `http:80` to `https:443` of the same host; any other `3xx` is a
+  `NetworkError`. Before, the session cookie, an adopted bearer and the URL (as `Referer`)
+  went to another port of the host. Point the base URL at the address that answers. A
+  discovery request carries no bearer.
+- `amqp.AMQPSDialer` refuses a URL without a broker host or with an invalid port. An empty
+  host used to dial `localhost` as `guest`.
+
+### Breaking
+
+- `client.Privacy().DownloadExport` and `client.Tenants().ExportAudit` return `([]byte, error)`:
+  the export, exactly as received (CONTRACT §27.8, "Raw bodies"). They returned only an error and
+  threw the content away. `DownloadExport` is never retried.
+
+### Fixed
+
+- `Platform().Health`, `Platform().Ready` and `Privacy().CancelDelete` need no session
+  (CONTRACT §27.4 rule 1). They were refused with `AuthError`, so the owner of an account
+  marked for deletion could not cancel it.
+
+### Security
+
+- An error of `amqp.AMQPSDialer` no longer quotes the broker URL, its host or its credentials.
+  The underlying dial error is no longer in the chain.
+- No transport error holds the request URL, which for `PasswordResetContext`, `CancelDelete` and
+  `DownloadExport` carries a token. The `*url.Error` is no longer in the chain; its cause is.
+- `CancelDelete` is never retried, like `DownloadExport`: its token is single-use.
+
+### Added
+
+- `client.EmailTemplates()`, eight operations, and `client.Privacy().GetOIDCConsentClient`
+  (AXIAM 1.9.0 or later). The management surface is 216 operations in 30 namespaces.
+- Optional members: `ServiceAccountResponse.TokensValidAfter`,
+  `AccountLockReport.AddressHistory`, `LinkDeletionGraceDays` on the directory configuration,
+  and `Algorithm` on `MfaMethodResponse`, `ComplianceReportEntry` and `WebauthnCredential`.
+  A composite literal of one of these types without field names no longer compiles.
+
 ### Changed
 
-- Re-vendored `openapi.json` and `management-registry.json`. The spec gains the browser-only
-  `POST /oauth2/authorize/logout`, AXIAM's own sign-out confirmation, which no SDK operation calls.
-  The SDK's API and `CONTRACT.md` (1.75) are unchanged.
+- Re-vendored `CONTRACT.md` (1.76), `openapi.json`, `management-registry.json` and `proto/`.
+  The spec also gains the browser-only `POST /oauth2/authorize/logout`, which no SDK operation
+  calls.
+- The OIDC callback's `401` no longer carries the text of the exchange error; it is logged.
+- The OIDC callback repeats nothing of an `error` link but a code of RFC 6749 §4.1.2.1 or §5.2;
+  other values and every `error_description` are replaced by a fixed text (CONTRACT §12.8 rule 6).
+- The middleware logs a debug line with the kind of check that refused a token.
+- Two overlapping runs on one client could widen a role: the second read the gap of the first's
+  rebind and planned a `Create` without `tenant_scope`. `Plan` and `Apply` now wait for each other.
+- A restore refused as `409` is reported as "not known", not as a lost role.
+- `RequireAccess`'s `400` no longer carries the text of the application's resolver error; it is
+  logged at debug.
+- The middleware logs a warning of its own when it cannot fetch the signing keys.
+
+### Fixed
+
+- A string path value was percent-encoded twice, and `""`, `.` and `..` were sent. Affects the
+  management operations that take a string in the path and the UMA `resource_set` routes.
+- `DirectoryConfig.ToInput()` carries `LinkDeletionGraceDays` (new with 1.76), so a
+  read-modify-write does not reset it.
+- `service_accounts.rotate_secret` of the account whose token the client holds drops that token.
+- A management call under a client-credentials token adopted with `AdoptAsCredential` was refused
+  locally as "no active session"; it is sent with that token.
+- `AccountLockReport` and `AddressChange` no longer print addresses through `fmt` and `slog`.
+  Their JSON encoding is unchanged.
+- **The AMQP event consumer refuses a body of another tenant** (CONTRACT §8, contract 1.76). A
+  correctly signed message whose `tenant_id` is not the tenant `Consume` was configured with,
+  compared as UUIDs, is nacked without requeue as `malformed`; the handler does not run and the
+  nonce is not recorded. `Consume` already refused a configured tenant that is not a UUID.
+- A role rebind whose context is cancelled or expires between the unassign and the assign no longer
+  leaves the subject without the role (CONTRACT §27.6.1). The restore of the previous assignment
+  runs on a context of its own, bounded by the client's request timeout (30 seconds when that is
+  off). The apply report still names the cancellation. A cancellation does not abort an unassign
+  that was already sent: the SDK waits for its answer, within the same deadline, and only then
+  restores. Without an answer it restores without knowing, and reports a restore refused then,
+  `409` included. After an unassign that was definitely refused (such as a `403`) nothing is
+  restored.
+
+### Documentation
+
+- README and examples: AXIAM (1.9.0) asks the person before it signs them out without a valid `id_token_hint` for the current session.
 
 ## [1.8.0] - 2026-12-28
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/google/uuid"
 )
@@ -39,6 +40,12 @@ func (a *ManifestAPI) execute(ctx context.Context, steps []plannedStep, res *res
 				restoreStatus, restoreMessage := StatusRestored, ""
 				if rf.restoreErr != nil {
 					restoreStatus, restoreMessage = StatusRestoreFailed, rf.restoreErr.Error()
+					// "Already assigned" to a restore does not say what the
+					// subject holds once the request before it has ended.
+					var conflict *ConflictError
+					if errors.As(rf.restoreErr, &conflict) {
+						restoreMessage = "whether the subject holds the previous binding is not known: " + restoreMessage
+					}
 				}
 				report.Steps = append(report.Steps, AppliedStep{
 					Action: PlannedAction{
@@ -287,48 +294,107 @@ func unassignFoundNothing(err error) bool {
 	return errors.As(err, &notFound) && notFound.Code == "not_found"
 }
 
+// outcomeUnknown reports whether the server may have carried out a write that
+// failed with err: no answer arrived, it was a 408 or a 5xx, or it was a success
+// that could not be read. Everything else is a definite refusal, by the server
+// or by this SDK (which gives its own refusals no cause).
+func outcomeUnknown(err error) bool {
+	var network *NetworkError
+	if !errors.As(err, &network) {
+		return false
+	}
+	if network.status == 0 {
+		return network.cause != nil
+	}
+	return network.status < http.StatusMultipleChoices || network.status == http.StatusRequestTimeout ||
+		network.status >= http.StatusInternalServerError
+}
+
 // runBinding carries out one role-assignment step for any subject kind.
 func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingChange, res *resolved) error {
 	roles := a.c.Roles()
 	roleID := res.roles[bc.roleKey]
-	var assign func(bindingRequest) error
-	var unassign func(resourceParam string) error
+	var assign func(context.Context, bindingRequest) error
+	var unassign func(ctx context.Context, resourceParam string) error
 	switch kind {
 	case stepBindRoleToUser:
 		id := res.users[bc.subjectKey]
-		assign = func(r bindingRequest) error {
+		assign = func(ctx context.Context, r bindingRequest) error {
 			return roles.AssignToUser(ctx, roleID, AssignRoleToUserRequest{
 				UserID: id, ResourceID: r.resourceID, Inherit: r.inherit, TenantScope: r.tenantScope})
 		}
-		unassign = func(p string) error { return roles.UnassignFromUser(ctx, roleID, id, p) }
+		unassign = func(ctx context.Context, p string) error { return roles.UnassignFromUser(ctx, roleID, id, p) }
 	case stepBindRoleToGroup:
 		id := res.groups[bc.subjectKey]
-		assign = func(r bindingRequest) error {
+		assign = func(ctx context.Context, r bindingRequest) error {
 			return roles.AssignToGroup(ctx, roleID, AssignRoleToGroupRequest{
 				GroupID: id, ResourceID: r.resourceID, Inherit: r.inherit, TenantScope: r.tenantScope})
 		}
-		unassign = func(p string) error { return roles.UnassignFromGroup(ctx, roleID, id, p) }
+		unassign = func(ctx context.Context, p string) error { return roles.UnassignFromGroup(ctx, roleID, id, p) }
 	default:
 		id := res.serviceAccounts[bc.subjectKey]
-		assign = func(r bindingRequest) error {
+		assign = func(ctx context.Context, r bindingRequest) error {
 			return roles.AssignToServiceAccount(ctx, roleID, AssignRoleToServiceAccountRequest{
 				ServiceAccountID: id, ResourceID: r.resourceID, Inherit: r.inherit, TenantScope: r.tenantScope})
 		}
-		unassign = func(p string) error { return roles.UnassignFromServiceAccount(ctx, roleID, id, p) }
+		unassign = func(ctx context.Context, p string) error { return roles.UnassignFromServiceAccount(ctx, roleID, id, p) }
+	}
+
+	// detached is where the rest of an Update's pair runs: out of reach of the
+	// caller's cancellation (§27.6.1) and bounded by the client's request
+	// timeout, so a server that never answers does not hold the caller.
+	detached := func() (context.Context, context.CancelFunc) {
+		limit := a.c.httpc.Timeout
+		if limit <= 0 {
+			limit = defaultConnectRequestTimeout
+		}
+		return context.WithTimeout(context.WithoutCancel(ctx), limit)
+	}
+	// restore puts the previous binding back.
+	restore := func() error {
+		own, cancel := detached()
+		defer cancel()
+		return assign(own, restoreRequestFor(bc))
 	}
 
 	removed := false
 	if bc.previous != nil {
+		// Nothing has been sent yet: a caller that has stopped waiting stops
+		// here.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		// AXIAM's own 404 says the subject no longer holds what the plan wanted
 		// gone (contract 1.75, S2-R6), so it counts as done. A 404 without its
 		// "not_found" body — a proxy's or an ingress's — removed nothing. AXIAM's
 		// body does not tell an unknown role or subject from an assignment
 		// already removed; either way nothing is left to remove.
-		err := unassign(bc.previous.scopeID())
+		//
+		// The unassign of an Update, once sent, is not aborted: the server would
+		// go on with it, and a restore sent meanwhile would overtake it. Its
+		// answer decides what follows.
+		unassignCtx := ctx
+		if !bc.remove {
+			own, cancel := detached()
+			defer cancel()
+			unassignCtx = own
+		}
+		err := unassign(unassignCtx, bc.previous.scopeID())
 		removed = err == nil
 		if err != nil && !unassignFoundNothing(err) {
 			if bc.remove {
 				return fmt.Errorf("the assignment of role %q %s remains: %w", bc.roleKey, bc.where, err)
+			}
+			// Where the answer stayed unknown under a cancelled caller, the
+			// previous binding is assigned again without knowing. A refusal of
+			// that restore, "already assigned" included, leaves it unknown and
+			// is reported: the removal may still follow (§27.6.1). After a
+			// definite refusal nothing is restored: that could grant again what
+			// somebody else has just taken away.
+			if ctx.Err() != nil && outcomeUnknown(err) {
+				if restoreErr := restore(); restoreErr != nil {
+					return &rebindFailure{assignErr: err, restoreErr: restoreErr}
+				}
 			}
 			return err // nothing changed yet: an ordinary failure, not a rebindFailure.
 		}
@@ -336,7 +402,7 @@ func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingC
 	if bc.remove {
 		return nil
 	}
-	err := assign(bindingRequestFor(bc, res))
+	err := assign(ctx, bindingRequestFor(bc, res))
 	if err == nil {
 		return nil
 	}
@@ -354,5 +420,5 @@ func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingC
 		// subject now holds neither binding.
 		return fmt.Errorf("%w (the previous assignment was already gone; the subject holds no such binding)", err)
 	}
-	return &rebindFailure{assignErr: err, restoreErr: assign(restoreRequestFor(bc))}
+	return &rebindFailure{assignErr: err, restoreErr: restore()}
 }

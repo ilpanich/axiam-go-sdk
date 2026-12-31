@@ -35,11 +35,14 @@ func (a *PlatformAPI) callPlatformHealth() managementCall {
 		operation:    "platform.health",
 		method:       http.MethodGet,
 		pathTemplate: "/health",
+		public:       true,
 		path:         "/health",
 	}
 }
 
 // Health issues GET /health.
+//
+// This operation needs no session.
 func (a *PlatformAPI) Health(ctx context.Context) (HealthResponse, error) {
 	call := a.callPlatformHealth()
 	return sendManagement[HealthResponse](ctx, a.c, call)
@@ -52,11 +55,14 @@ func (a *PlatformAPI) callPlatformReady() managementCall {
 		operation:    "platform.ready",
 		method:       http.MethodGet,
 		pathTemplate: "/ready",
+		public:       true,
 		path:         "/ready",
 	}
 }
 
 // Ready issues GET /ready.
+//
+// This operation needs no session.
 func (a *PlatformAPI) Ready(ctx context.Context) (ReadyResponse, error) {
 	call := a.callPlatformReady()
 	return sendManagement[ReadyResponse](ctx, a.c, call)

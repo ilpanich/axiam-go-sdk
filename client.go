@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ilpanich/axiam-go-sdk/internal/pqkex"
+	"github.com/ilpanich/axiam-go-sdk/internal/redirect"
 	"github.com/ilpanich/axiam-go-sdk/internal/refreshguard"
 )
 
@@ -212,6 +213,11 @@ func WithLogger(logger *slog.Logger) Option {
 // shared — sharing it would cost a pointer indirection for no benefit, since
 // nothing ever writes it again.
 type clientSession struct {
+	// manifestGate lets one Plan or Apply of this client run at a time
+	// (§27.6.1); one token of capacity, made on first use.
+	manifestGate     chan struct{}
+	manifestGateOnce sync.Once
+
 	// guard is swapped atomically: Logout() replaces it with a fresh Guard
 	// while Login/VerifyMfa/Refresh Load() it concurrently. Using an
 	// atomic.Pointer (rather than a plain field) prevents the data race
@@ -767,24 +773,9 @@ func buildHTTPClient(cfg *clientConfig, kexGroups *pqkex.Recorder) (*http.Client
 	transport.TLSClientConfig = tlsConfig
 	httpc.Transport = transport
 
-	// Cross-host redirect hardening (D-09: SDK security config always wins).
-	// net/http forwards custom request headers across redirect hops and only
-	// strips Authorization/Cookie when the host changes — X-Tenant-ID and
-	// X-CSRF-Token would otherwise leak to a redirect target on a different
-	// host. Delete them on any hop that leaves the original origin. The
-	// 10-redirect ceiling reproduces net/http's default (which no longer
-	// applies once CheckRedirect is set).
-	httpc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 10 {
-			return errors.New("stopped after 10 redirects")
-		}
-		if len(via) > 0 && req.URL.Host != via[0].URL.Host {
-			req.Header.Del("X-Tenant-ID")
-			req.Header.Del("X-CSRF-Token")
-			req.Header.Del("X-Axiam-Tenant")
-		}
-		return nil
-	}
+	// §12.1 rule 3 (contract 1.76): a read follows a redirect only within its
+	// origin (D-09: SDK security config always wins).
+	httpc.CheckRedirect = redirect.Check
 
 	if cfg.requestTimeout > 0 {
 		httpc.Timeout = cfg.requestTimeout
@@ -876,7 +867,9 @@ func (c *Client) decorateRequest(req *http.Request) {
 	if adopted == "" {
 		adopted = c.adoptedOidcCredential()
 	}
-	if adopted != "" && req.Header.Get("Authorization") == "" && !c.isOAuth2Path(req) {
+	// Nor to a discovery document, which is public.
+	if adopted != "" && req.Header.Get("Authorization") == "" && !c.isOAuth2Path(req) &&
+		!strings.Contains(req.URL.Path, "/.well-known/") {
 		req.Header.Set("Authorization", "Bearer "+adopted.expose())
 	}
 }
@@ -980,7 +973,8 @@ func (c *Client) send(req *http.Request, o sendOptions) (*http.Response, *sendin
 
 	resp, err := sender.Do(req)
 	if err != nil {
-		return nil, nil, newNetworkError(fmt.Sprintf("request failed: %v", err), nil, err)
+		cause := withoutURL(err)
+		return nil, nil, newNetworkError(fmt.Sprintf("request failed: %v", cause), nil, cause)
 	}
 	s.held = jar.held
 	s.csrf = resp.Header.Get("X-CSRF-Token")
@@ -993,6 +987,21 @@ func (c *Client) send(req *http.Request, o sendOptions) (*http.Response, *sendin
 		return nil, nil, newNetworkError(fmt.Sprintf("%s %s answered %d: no redirect is followed for a request other than GET or HEAD (CONTRACT.md §12.1 rule 3)", req.Method, req.URL.Path, resp.StatusCode), nil, nil)
 	}
 	return resp, s, nil
+}
+
+// withoutURL is the cause of a transport failure without the request URL:
+// net/http quotes it, and a URL can hold a secret (a reset or export token).
+// errors.Is on a deadline and Timeout keep working on what is left.
+func withoutURL(err error) error {
+	var quoted *url.Error
+	if !errors.As(err, &quoted) {
+		return err
+	}
+	// This one cause quotes the answer's Location, which may repeat the URL.
+	if strings.Contains(quoted.Err.Error(), "Location header") {
+		return errors.New("the answer's Location header does not parse")
+	}
+	return quoted.Err
 }
 
 // signInSend sends one request of a sign-in. What a successful response sets is
@@ -1055,8 +1064,31 @@ func (c *Client) resolvedOrgID() (uuid.UUID, bool) {
 // url joins path against the client's configured base URL.
 func (c *Client) url(path string) string {
 	u := *c.baseURL
+	base := u.EscapedPath()
 	u.Path = strings.TrimRight(u.Path, "/") + "/" + strings.TrimLeft(path, "/")
+	// A path that carries an escaped value (url.PathEscape) is sent as it is:
+	// left to url.URL.Path alone, its "%" would be encoded a second time.
+	if strings.Contains(path, "%") {
+		raw := strings.TrimRight(base, "/") + "/" + strings.TrimLeft(path, "/")
+		if decoded, err := url.PathUnescape(raw); err == nil {
+			u.Path, u.RawPath = decoded, raw
+		}
+	}
 	return u.String()
+}
+
+// checkPathSegments refuses, before anything is sent, a path value that is
+// empty, "." or "..": it would name another route than the operation's own.
+func checkPathSegments(operation, path string) error {
+	for _, segment := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return &ValidationError{
+				Operation: operation,
+				Message:   operation + `: a path value must not be empty, "." or ".."`,
+			}
+		}
+	}
+	return nil
 }
 
 // newRequest builds an *http.Request against the client's base URL with a

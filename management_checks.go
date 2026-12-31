@@ -295,11 +295,13 @@ func (c DirectoryConfig) ToInput() SetDirectoryConfig {
 		GroupNestingDepth:    ptr(c.GroupNestingDepth),
 		JitProvisioning:      ptr(c.JitProvisioning),
 		Kind:                 c.Kind,
-		StartTLS:             c.StartTLS,
-		SyncIntervalSecs:     ptr(c.SyncIntervalSecs),
-		TrustAnchorsPEM:      append([]string(nil), c.TrustAnchorsPEM...),
-		URL:                  c.URL,
-		UserAttributeMap:     ptr(c.UserAttributeMap),
-		UserFilter:           c.UserFilter,
+		// Absent from a server older than AXIAM 1.9.0, and then not sent.
+		LinkDeletionGraceDays: c.LinkDeletionGraceDays,
+		StartTLS:              c.StartTLS,
+		SyncIntervalSecs:      ptr(c.SyncIntervalSecs),
+		TrustAnchorsPEM:       append([]string(nil), c.TrustAnchorsPEM...),
+		URL:                   c.URL,
+		UserAttributeMap:      ptr(c.UserAttributeMap),
+		UserFilter:            c.UserFilter,
 	}
 }

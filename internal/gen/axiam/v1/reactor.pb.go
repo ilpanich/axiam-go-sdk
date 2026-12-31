@@ -194,7 +194,8 @@ type CreateReactorRequest struct {
 	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
 	// Event names from the registry (`ListReactorEvents`).
 	Events []string `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
-	// "intercept" | "listen".
+	// "intercept" | "listen". An enabled "listen" registration is refused
+	// (UNAVAILABLE): nothing is sent to listeners yet.
 	Mode     string `protobuf:"bytes,4,opt,name=mode,proto3" json:"mode,omitempty"`
 	Priority int32  `protobuf:"varint,5,opt,name=priority,proto3" json:"priority,omitempty"`
 	// 0 (unset) takes the 500 ms server default. Refused outside 1..=5000.
@@ -553,13 +554,15 @@ type UpdateReactorRequest struct {
 	// Empty and unset are distinguished by `events_set` — a proto3 `repeated`
 	// field cannot itself be "unset", and replacing `events` with an empty
 	// list is meaningfully different from leaving it alone.
-	Events        []string `protobuf:"bytes,4,rep,name=events,proto3" json:"events,omitempty"`
-	EventsSet     bool     `protobuf:"varint,5,opt,name=events_set,json=eventsSet,proto3" json:"events_set,omitempty"`
-	Mode          *string  `protobuf:"bytes,6,opt,name=mode,proto3,oneof" json:"mode,omitempty"`
-	Priority      *int32   `protobuf:"varint,7,opt,name=priority,proto3,oneof" json:"priority,omitempty"`
-	TimeoutMs     *uint32  `protobuf:"varint,8,opt,name=timeout_ms,json=timeoutMs,proto3,oneof" json:"timeout_ms,omitempty"`
-	FailurePolicy *string  `protobuf:"bytes,9,opt,name=failure_policy,json=failurePolicy,proto3,oneof" json:"failure_policy,omitempty"`
-	Enabled       *bool    `protobuf:"varint,10,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
+	Events    []string `protobuf:"bytes,4,rep,name=events,proto3" json:"events,omitempty"`
+	EventsSet bool     `protobuf:"varint,5,opt,name=events_set,json=eventsSet,proto3" json:"events_set,omitempty"`
+	// As in CreateReactorRequest: a result that is an enabled "listen"
+	// registration is refused.
+	Mode          *string `protobuf:"bytes,6,opt,name=mode,proto3,oneof" json:"mode,omitempty"`
+	Priority      *int32  `protobuf:"varint,7,opt,name=priority,proto3,oneof" json:"priority,omitempty"`
+	TimeoutMs     *uint32 `protobuf:"varint,8,opt,name=timeout_ms,json=timeoutMs,proto3,oneof" json:"timeout_ms,omitempty"`
+	FailurePolicy *string `protobuf:"bytes,9,opt,name=failure_policy,json=failurePolicy,proto3,oneof" json:"failure_policy,omitempty"`
+	Enabled       *bool   `protobuf:"varint,10,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

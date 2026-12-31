@@ -19,6 +19,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jws"
 
 	"github.com/ilpanich/axiam-go-sdk/internal/pqkex"
+	"github.com/ilpanich/axiam-go-sdk/internal/redirect"
 	"github.com/ilpanich/axiam-go-sdk/internal/revocation"
 )
 
@@ -157,7 +158,7 @@ func NewVerifierForURL(_ context.Context, jwksURL string, hc *http.Client) (*Ver
 		return nil, fmt.Errorf("jwks: invalid JWKS URL %q", jwksURL)
 	}
 	// CONTRACT.md §6.3: never below TLS 1.3, whichever client was supplied.
-	hc = pqkex.FlooredHTTPClient(hc, defaultFetchTimeout)
+	hc = redirect.Client(pqkex.FlooredHTTPClient(hc, defaultFetchTimeout))
 	return &Verifier{hc: hc, jwksURL: jwksURL, now: time.Now, fetchTimeout: defaultFetchTimeout}, nil
 }
 
@@ -620,7 +621,7 @@ func (v *Verifier) VerifySignatureOnlyUnchecked(ctx context.Context, token []byt
 	if verifyErr != nil {
 		refreshed, fetched, setErr := v.refreshForUnknownKid(ctx)
 		if setErr != nil {
-			return Claims{}, fmt.Errorf("jwks: JWKS fetch failed: %w", setErr)
+			return Claims{}, fmt.Errorf("%w: %w", ErrKeysUnavailable, setErr)
 		}
 		p, retryErr := jws.Verify(token, jws.WithKeySet(refreshed, jws.WithInferAlgorithmFromKey(false)))
 		if retryErr != nil {
@@ -652,6 +653,9 @@ var (
 	// ErrUnknownKid reports a missing `kid` header, or a `kid` still not
 	// present in the key set after exactly one forced refetch.
 	ErrUnknownKid = errors.New("jwks: kid missing or unknown, even after one forced refetch")
+	// ErrKeysUnavailable reports that there was no key set to verify with and
+	// none could be fetched: a fault of this side, not of the token.
+	ErrKeysUnavailable = errors.New("jwks: JWKS fetch failed")
 	// ErrSignatureInvalid reports a `kid` that WAS found in the key set, but
 	// whose signature failed to verify against that specific key.
 	ErrSignatureInvalid = errors.New("jwks: signature verification failed")

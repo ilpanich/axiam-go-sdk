@@ -274,6 +274,7 @@ type operation struct {
 	SensitiveRequestFields  []string `json:"sensitive_request_fields"`
 	UpdateStyle             string   `json:"update_style"`
 	Summary                 string   `json:"summary"`
+	Authenticated           *bool    `json:"authenticated"`
 }
 
 type namespace struct {
@@ -1691,6 +1692,8 @@ func responseType(op operation) string {
 	switch op.Response.Kind {
 	case "none":
 		return ""
+	case "bytes":
+		return "[]byte"
 	case "array":
 		return "[]" + pascal(op.Response.Schema)
 	case "page":
@@ -1701,6 +1704,25 @@ func responseType(op operation) string {
 
 func operationDoc(method, canonical string, op operation) string {
 	text := fmt.Sprintf("issues %s %s.", op.Method, op.Path)
+	if op.Response.Kind == "bytes" {
+		text += "\n\nReturns the body exactly as received. It is personal or audit data: do not log it." +
+			"\n\nThe request timeout (30s unless WithTimeout says otherwise) covers the transfer, so " +
+			"a large export can need a longer one."
+	}
+	if canonical == "tenants.export_audit" {
+		text += "\n\nThe whole trail is held in memory. For a very large one, send " + op.Method + " " +
+			op.Path + " yourself and stream the answer."
+	}
+	if op.Authenticated != nil && !*op.Authenticated {
+		text += "\n\nThis operation needs no session."
+	}
+	if canonical == "privacy.cancel_delete" {
+		text += "\n\nThe token works once and the call is never retried."
+	}
+	if canonical == "privacy.download_export" {
+		text += "\n\nThe link works once and the call is never retried: if the answer is lost, " +
+			"request a new export."
+	}
 	if op.UpdateStyle == "replace" {
 		text += fmt.Sprintf("\n\nThis is a REPLACEMENT, not a patch (§27.4 rule 5). The "+
 			"body's required fields are New%s's arguments; an optional member you leave "+
@@ -1944,6 +1966,9 @@ func emitOperation(b *strings.Builder, ns, opName string, op operation, handle s
 	b.WriteString(fmt.Sprintf("\t\toperation:    %q,\n", canonical))
 	b.WriteString(fmt.Sprintf("\t\tmethod:       %s,\n", httpMethodConst(op.Method)))
 	b.WriteString(fmt.Sprintf("\t\tpathTemplate: %q,\n", op.Path))
+	if op.Authenticated != nil && !*op.Authenticated {
+		b.WriteString("\t\tpublic:       true,\n")
+	}
 	b.WriteString(fmt.Sprintf("\t\tpath:         %s,\n", pathExpr))
 	if q.Len() > 0 {
 		b.WriteString("\t\tquery:        query,\n")
@@ -1976,6 +2001,8 @@ func emitOperation(b *strings.Builder, ns, opName string, op operation, handle s
 	}
 	if ret == "" {
 		b.WriteString("\treturn sendManagementNoContent(ctx, a.c, call)\n}\n\n")
+	} else if op.Response.Kind == "bytes" {
+		b.WriteString("\treturn sendManagementRaw(ctx, a.c, call)\n}\n\n")
 	} else {
 		b.WriteString(fmt.Sprintf("\treturn sendManagement[%s](ctx, a.c, call)\n}\n\n", ret))
 	}
@@ -2149,6 +2176,9 @@ func exampleJSON(n *schemaNode, depth int) any {
 func exampleResponse(op operation) string {
 	if op.Response.Kind == "none" {
 		return `""`
+	}
+	if op.Response.Kind == "bytes" {
+		return "`{}\n`"
 	}
 	one := exampleJSON(schemaByName(op.Response.Schema), 0)
 	var payload any = one

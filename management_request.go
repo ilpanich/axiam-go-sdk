@@ -8,6 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
+
+	"github.com/google/uuid"
 )
 
 // The one request path every §27 management operation goes through.
@@ -33,6 +36,11 @@ type managementCall struct {
 	query url.Values
 	// body is the request body, already converted to its wire shape.
 	body any
+	// public marks an operation the registry says needs no session (§27.4
+	// rule 1).
+	public bool
+	// anonymous is set on a public call made without one.
+	anonymous bool
 }
 
 // requireSession refuses a management call with no session (§27.4 rule 1).
@@ -47,12 +55,26 @@ type managementCall struct {
 // must reach the wire rather than being refused for holding no cookie —
 // the device token was never going to have one, by design (§6.1 rule 6:
 // "the server sets no cookie on this route").
+// The same holds for a client-credentials token adopted with
+// LoginClientCredentials (§12.1).
 func (c *Client) requireSession(operation string) error {
-	if c.cookieValue(accessCookie) != "" || c.deviceCredential() != "" || c.canRefreshAfter401() {
+	if c.cookieValue(accessCookie) != "" || c.deviceCredential() != "" ||
+		c.adoptedOidcCredential() != "" || c.canRefreshAfter401() {
 		return nil
 	}
 	return &AuthError{Message: fmt.Sprintf(
 		"%s: no active session — call Login before using the management API", operation)}
+}
+
+// admit applies §27.4 rule 1 before any wire call: without a session only a
+// public operation is sent, and then without a credential.
+func (c *Client) admit(call *managementCall) error {
+	err := c.requireSession(call.operation)
+	if !call.public {
+		return err
+	}
+	call.anonymous = err != nil || c.ensureSignedIn() != nil
+	return nil
 }
 
 // sendManagement issues a management request and decodes its body into T.
@@ -66,17 +88,20 @@ func sendManagement[T any](ctx context.Context, c *Client, call managementCall) 
 	if err := c.ensureOpen(); err != nil {
 		return zero, err
 	}
+	if err := checkPathSegments(call.operation, call.path); err != nil {
+		return zero, err
+	}
 	if err := c.checkPin(ctx); err != nil {
 		return zero, err
 	}
-	if err := c.requireSession(call.operation); err != nil {
+	if err := c.admit(&call); err != nil {
 		return zero, err
 	}
 
 	var decoded T
 	generation := c.SessionGeneration()
 	attempt := func(ctx context.Context, n int) error {
-		if err := c.ensureSameSession(generation); err != nil {
+		if err := c.ensureSameSession(generation); err != nil && !call.anonymous {
 			return err
 		}
 		raw, err := c.sendManagementOnce(ctx, call, n)
@@ -98,6 +123,7 @@ func sendManagement[T any](ctx context.Context, c *Client, call managementCall) 
 		if err := attempt(ctx, 1); err != nil {
 			return zero, err
 		}
+		c.afterWrite(call)
 		return decoded, nil
 	}
 	if err := c.retryReadOnly(ctx, call.operation, attempt); err != nil {
@@ -106,26 +132,82 @@ func sendManagement[T any](ctx context.Context, c *Client, call managementCall) 
 	return decoded, nil
 }
 
+// afterWrite applies what a successful write means for the session.
+func (c *Client) afterWrite(call managementCall) {
+	if call.operation != "service_accounts.rotate_secret" {
+		return
+	}
+	// /api/v1/service-accounts/{sa_id}/rotate-secret
+	parts := strings.Split(call.path, "/")
+	if account, err := uuid.Parse(parts[len(parts)-2]); err == nil {
+		c.dropTokenOf(account)
+	}
+}
+
+// sendManagementRaw issues a management request whose body is data for the
+// caller, not a model (§27.8, "Raw bodies"): it is returned as received. A
+// failed call maps as any other.
+func sendManagementRaw(ctx context.Context, c *Client, call managementCall) ([]byte, error) {
+	if err := c.ensureOpen(); err != nil {
+		return nil, err
+	}
+	if err := checkPathSegments(call.operation, call.path); err != nil {
+		return nil, err
+	}
+	if err := c.checkPin(ctx); err != nil {
+		return nil, err
+	}
+	if err := c.admit(&call); err != nil {
+		return nil, err
+	}
+	var body []byte
+	generation := c.SessionGeneration()
+	attempt := func(ctx context.Context, n int) error {
+		if err := c.ensureSameSession(generation); err != nil && !call.anonymous {
+			return err
+		}
+		raw, err := c.sendManagementOnce(ctx, call, n)
+		if err != nil {
+			return err
+		}
+		body = append([]byte{}, raw...)
+		return nil
+	}
+	if call.method != http.MethodGet || spentByOneAnswer(call.operation) {
+		if err := attempt(ctx, 1); err != nil {
+			return nil, err
+		}
+		return body, nil
+	}
+	if err := c.retryReadOnly(ctx, call.operation, attempt); err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
 // sendManagementNoContent issues a management request that returns no body.
 func sendManagementNoContent(ctx context.Context, c *Client, call managementCall) error {
 	if err := c.ensureOpen(); err != nil {
 		return err
 	}
+	if err := checkPathSegments(call.operation, call.path); err != nil {
+		return err
+	}
 	if err := c.checkPin(ctx); err != nil {
 		return err
 	}
-	if err := c.requireSession(call.operation); err != nil {
+	if err := c.admit(&call); err != nil {
 		return err
 	}
 	generation := c.SessionGeneration()
 	attempt := func(ctx context.Context, n int) error {
-		if err := c.ensureSameSession(generation); err != nil {
+		if err := c.ensureSameSession(generation); err != nil && !call.anonymous {
 			return err
 		}
 		_, err := c.sendManagementOnce(ctx, call, n)
 		return err
 	}
-	if call.method != http.MethodGet {
+	if call.method != http.MethodGet || spentByOneAnswer(call.operation) {
 		return attempt(ctx, 1)
 	}
 	return c.retryReadOnly(ctx, call.operation, attempt)
@@ -143,12 +225,18 @@ func (c *Client) sendManagementOnce(ctx context.Context, call managementCall, at
 		payload = bytes.NewReader(encoded)
 	}
 
-	if err := c.ensureSignedIn(); err != nil {
+	if err := c.ensureSignedIn(); err != nil && !call.anonymous {
 		return nil, err
 	}
 	req, err := c.newRequest(ctx, call.method, call.path, payload)
 	if err != nil {
 		return nil, err
+	}
+	// net/http itself replays a bodiless GET when a reused connection closes
+	// without an answer. A body it cannot rewind, empty and so never sent,
+	// stops that for a single-use token.
+	if spentByOneAnswer(call.operation) {
+		req.Body = io.NopCloser(bytes.NewReader(nil))
 	}
 	// The query goes on RawQuery rather than into the path string: newRequest
 	// routes through Client.url, which assigns to url.URL.Path, and a "?" in
@@ -162,7 +250,15 @@ func (c *Client) sendManagementOnce(ctx context.Context, call managementCall, at
 	// disclosure at once.
 	sp := c.telemetry.startRequest(call.operation, call.method, call.pathTemplate, attempt)
 
-	resp, err := c.doAuthed(req)
+	var resp *http.Response
+	if call.anonymous {
+		// No session credential, no refresh on a 401, and nothing the answer
+		// sets is adopted. The tenant header is routing, not a credential.
+		req.Header.Set("X-Tenant-ID", c.tenantSlug)
+		resp, _, err = c.send(req, sendOptions{bare: true, hold: true})
+	} else {
+		resp, err = c.doAuthed(req)
+	}
 	if err != nil {
 		sp.end(0, OutcomeFailure)
 		return nil, err
@@ -172,7 +268,7 @@ func (c *Client) sendManagementOnce(ctx context.Context, call managementCall, at
 	body, readErr := io.ReadAll(resp.Body)
 	if readErr != nil {
 		sp.end(resp.StatusCode, OutcomeFailure)
-		return nil, &NetworkError{Message: fmt.Sprintf(
+		return nil, &NetworkError{status: resp.StatusCode, Message: fmt.Sprintf(
 			"%s: could not read the server's response: %v", call.operation, readErr)}
 	}
 
@@ -186,6 +282,13 @@ func (c *Client) sendManagementOnce(ctx context.Context, call managementCall, at
 		return nil, nil
 	}
 	return body, nil
+}
+
+// spentByOneAnswer names the GETs whose token the server spends when it
+// answers (CONTRACT.md §16.2). They are sent once: a replay would report a 404
+// in place of the cause.
+func spentByOneAnswer(operation string) bool {
+	return operation == "privacy.download_export" || operation == "privacy.cancel_delete"
 }
 
 // managementError maps a failed management response onto the §2 taxonomy.

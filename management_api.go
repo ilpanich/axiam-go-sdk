@@ -146,6 +146,15 @@ func (c *Client) EmailConfig() *EmailConfigAPI {
 	return &EmailConfigAPI{c: c}
 }
 
+// EmailTemplates returns the email_templates management namespace handle.
+//
+// The texts of AXIAM's mails (contract 1.76, §27.18 (f)): the effective
+// template of each kind, and its replacement at organization level or per
+// tenant.
+func (c *Client) EmailTemplates() *EmailTemplatesAPI {
+	return &EmailTemplatesAPI{c: c}
+}
+
 // Directory returns the directory management namespace handle.
 //
 // A tenant's LDAP / Active Directory identity source (CONTRACT §30): the

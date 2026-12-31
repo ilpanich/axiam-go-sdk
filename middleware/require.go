@@ -234,11 +234,14 @@ func RequireAccess(checker AccessChecker, action string, resolve ResourceResolve
 
 			resourceID, err := resolve(r)
 			if err != nil || resourceID == "" {
-				msg := "unable to resolve a resource id from the request"
-				if err != nil {
-					msg = err.Error()
+				// The resolver is the application's: its error text is logged,
+				// not sent to the caller.
+				if err != nil && cfg.logger != nil {
+					cfg.logger.Debug("axiam: the resource resolver failed",
+						slog.String("action", action), slog.String("error", err.Error()))
 				}
-				writeError(w, logCfg, http.StatusBadRequest, "invalid_request", msg)
+				writeError(w, logCfg, http.StatusBadRequest, "invalid_request",
+					"unable to resolve a resource id from the request")
 				return
 			}
 

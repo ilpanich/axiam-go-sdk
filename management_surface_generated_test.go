@@ -105,8 +105,9 @@ func TestManagementSurface_TenantsDelete(t *testing.T) {
 // TestManagementSurface_TenantsExportAudit exercises tenants.export_audit.
 func TestManagementSurface_TenantsExportAudit(t *testing.T) {
 	srv, c := managementServer(t)
-	srv.mount(http.MethodPost, "/api/v1/organizations/"+orgID.String()+"/tenants/"+exampleID.String()+"/audit-export", 200, "")
-	if err := c.Tenants().ExportAudit(context.Background(), exampleID); err != nil {
+	srv.mount(http.MethodPost, "/api/v1/organizations/"+orgID.String()+"/tenants/"+exampleID.String()+"/audit-export", 200, `{}
+`)
+	if _, err := c.Tenants().ExportAudit(context.Background(), exampleID); err != nil {
 		t.Fatalf("tenants.export_audit: %v", err)
 	}
 }
@@ -1296,6 +1297,78 @@ func TestManagementSurface_EmailConfigTestTenant(t *testing.T) {
 	}
 }
 
+// TestManagementSurface_EmailTemplatesListOrg exercises email_templates.list_org.
+func TestManagementSurface_EmailTemplatesListOrg(t *testing.T) {
+	srv, c := managementServer(t)
+	srv.mount(http.MethodGet, "/api/v1/organizations/"+orgID.String()+"/email-templates", 200, `[{"html_body":"example","kind":"activation","placeholders":[],"required_placeholders":[],"source":"tenant","subject":"example","text_body":"example"}]`)
+	if _, err := c.EmailTemplates().ListOrg(context.Background()); err != nil {
+		t.Fatalf("email_templates.list_org: %v", err)
+	}
+}
+
+// TestManagementSurface_EmailTemplatesGetOrg exercises email_templates.get_org.
+func TestManagementSurface_EmailTemplatesGetOrg(t *testing.T) {
+	srv, c := managementServer(t)
+	srv.mount(http.MethodGet, "/api/v1/organizations/"+orgID.String()+"/email-templates/example", 200, `{"html_body":"example","kind":"activation","placeholders":[],"required_placeholders":[],"source":"tenant","subject":"example","text_body":"example"}`)
+	if _, err := c.EmailTemplates().GetOrg(context.Background(), "example"); err != nil {
+		t.Fatalf("email_templates.get_org: %v", err)
+	}
+}
+
+// TestManagementSurface_EmailTemplatesSetOrg exercises email_templates.set_org.
+func TestManagementSurface_EmailTemplatesSetOrg(t *testing.T) {
+	srv, c := managementServer(t)
+	srv.mount(http.MethodPut, "/api/v1/organizations/"+orgID.String()+"/email-templates/example", 200, `{"html_body":"example","kind":"activation","placeholders":[],"required_placeholders":[],"source":"tenant","subject":"example","text_body":"example"}`)
+	if _, err := c.EmailTemplates().SetOrg(context.Background(), "example", SetEmailTemplateRequest{HtmlBody: "example", Subject: "example", TextBody: "example"}); err != nil {
+		t.Fatalf("email_templates.set_org: %v", err)
+	}
+}
+
+// TestManagementSurface_EmailTemplatesDeleteOrg exercises email_templates.delete_org.
+func TestManagementSurface_EmailTemplatesDeleteOrg(t *testing.T) {
+	srv, c := managementServer(t)
+	srv.mount(http.MethodDelete, "/api/v1/organizations/"+orgID.String()+"/email-templates/example", 204, "")
+	if err := c.EmailTemplates().DeleteOrg(context.Background(), "example"); err != nil {
+		t.Fatalf("email_templates.delete_org: %v", err)
+	}
+}
+
+// TestManagementSurface_EmailTemplatesListTenant exercises email_templates.list_tenant.
+func TestManagementSurface_EmailTemplatesListTenant(t *testing.T) {
+	srv, c := managementServer(t)
+	srv.mount(http.MethodGet, "/api/v1/tenants/"+exampleID.String()+"/email-templates", 200, `[{"html_body":"example","kind":"activation","placeholders":[],"required_placeholders":[],"source":"tenant","subject":"example","text_body":"example"}]`)
+	if _, err := c.EmailTemplates().ListTenant(context.Background(), exampleID); err != nil {
+		t.Fatalf("email_templates.list_tenant: %v", err)
+	}
+}
+
+// TestManagementSurface_EmailTemplatesGetTenant exercises email_templates.get_tenant.
+func TestManagementSurface_EmailTemplatesGetTenant(t *testing.T) {
+	srv, c := managementServer(t)
+	srv.mount(http.MethodGet, "/api/v1/tenants/"+exampleID.String()+"/email-templates/example", 200, `{"html_body":"example","kind":"activation","placeholders":[],"required_placeholders":[],"source":"tenant","subject":"example","text_body":"example"}`)
+	if _, err := c.EmailTemplates().GetTenant(context.Background(), exampleID, "example"); err != nil {
+		t.Fatalf("email_templates.get_tenant: %v", err)
+	}
+}
+
+// TestManagementSurface_EmailTemplatesSetTenant exercises email_templates.set_tenant.
+func TestManagementSurface_EmailTemplatesSetTenant(t *testing.T) {
+	srv, c := managementServer(t)
+	srv.mount(http.MethodPut, "/api/v1/tenants/"+exampleID.String()+"/email-templates/example", 200, `{"html_body":"example","kind":"activation","placeholders":[],"required_placeholders":[],"source":"tenant","subject":"example","text_body":"example"}`)
+	if _, err := c.EmailTemplates().SetTenant(context.Background(), exampleID, "example", SetEmailTemplateRequest{HtmlBody: "example", Subject: "example", TextBody: "example"}); err != nil {
+		t.Fatalf("email_templates.set_tenant: %v", err)
+	}
+}
+
+// TestManagementSurface_EmailTemplatesDeleteTenant exercises email_templates.delete_tenant.
+func TestManagementSurface_EmailTemplatesDeleteTenant(t *testing.T) {
+	srv, c := managementServer(t)
+	srv.mount(http.MethodDelete, "/api/v1/tenants/"+exampleID.String()+"/email-templates/example", 204, "")
+	if err := c.EmailTemplates().DeleteTenant(context.Background(), exampleID, "example"); err != nil {
+		t.Fatalf("email_templates.delete_tenant: %v", err)
+	}
+}
+
 // TestManagementSurface_DirectoryGet exercises directory.get.
 func TestManagementSurface_DirectoryGet(t *testing.T) {
 	srv, c := managementServer(t)
@@ -1881,8 +1954,9 @@ func TestManagementSurface_PrivacyRequestExport(t *testing.T) {
 // TestManagementSurface_PrivacyDownloadExport exercises privacy.download_export.
 func TestManagementSurface_PrivacyDownloadExport(t *testing.T) {
 	srv, c := managementServer(t)
-	srv.mount(http.MethodGet, "/api/v1/account/export/example", 200, "")
-	if err := c.Privacy().DownloadExport(context.Background(), "example"); err != nil {
+	srv.mount(http.MethodGet, "/api/v1/account/export/example", 200, `{}
+`)
+	if _, err := c.Privacy().DownloadExport(context.Background(), "example"); err != nil {
 		t.Fatalf("privacy.download_export: %v", err)
 	}
 }
@@ -1911,6 +1985,15 @@ func TestManagementSurface_PrivacyListConsents(t *testing.T) {
 	srv.mount(http.MethodGet, "/api/v1/account/consents", 200, `[{"accepted_at":"2026-08-26T00:00:00Z","consent_type":"example","version":"example","withdrawable":true}]`)
 	if _, err := c.Privacy().ListConsents(context.Background()); err != nil {
 		t.Fatalf("privacy.list_consents: %v", err)
+	}
+}
+
+// TestManagementSurface_PrivacyGetOIDCConsentClient exercises privacy.get_oidc_consent_client.
+func TestManagementSurface_PrivacyGetOIDCConsentClient(t *testing.T) {
+	srv, c := managementServer(t)
+	srv.mount(http.MethodGet, "/api/v1/account/consents/oidc-client", 200, `{"client_id":"example","name":"example","redirect_origins":[],"verified":true}`)
+	if _, err := c.Privacy().GetOIDCConsentClient(context.Background(), "example", ""); err != nil {
+		t.Fatalf("privacy.get_oidc_consent_client: %v", err)
 	}
 }
 
@@ -1996,7 +2079,7 @@ func TestGeneratedImplicitContextRefusalsMakeNoWireCall(t *testing.T) {
 	if err := anonymous.Tenants().Delete(ctx, exampleID); err == nil {
 		t.Errorf("tenants.delete: expected a client-side refusal with no resolved context")
 	}
-	if err := anonymous.Tenants().ExportAudit(ctx, exampleID); err == nil {
+	if _, err := anonymous.Tenants().ExportAudit(ctx, exampleID); err == nil {
 		t.Errorf("tenants.export_audit: expected a client-side refusal with no resolved context")
 	}
 	if _, err := anonymous.CACertificates().List(ctx, Limited(50)); err == nil {
@@ -2052,6 +2135,18 @@ func TestGeneratedImplicitContextRefusalsMakeNoWireCall(t *testing.T) {
 	}
 	if _, err := anonymous.EmailConfig().TestTenant(ctx); err == nil {
 		t.Errorf("email_config.test_tenant: expected a client-side refusal with no resolved context")
+	}
+	if _, err := anonymous.EmailTemplates().ListOrg(ctx); err == nil {
+		t.Errorf("email_templates.list_org: expected a client-side refusal with no resolved context")
+	}
+	if _, err := anonymous.EmailTemplates().GetOrg(ctx, "example"); err == nil {
+		t.Errorf("email_templates.get_org: expected a client-side refusal with no resolved context")
+	}
+	if _, err := anonymous.EmailTemplates().SetOrg(ctx, "example", SetEmailTemplateRequest{HtmlBody: "example", Subject: "example", TextBody: "example"}); err == nil {
+		t.Errorf("email_templates.set_org: expected a client-side refusal with no resolved context")
+	}
+	if err := anonymous.EmailTemplates().DeleteOrg(ctx, "example"); err == nil {
+		t.Errorf("email_templates.delete_org: expected a client-side refusal with no resolved context")
 	}
 	if _, err := anonymous.Directory().Get(ctx); err == nil {
 		t.Errorf("directory.get: expected a client-side refusal with no resolved context")
@@ -2181,6 +2276,14 @@ var generatedSurface = []string{
 	"email_config.set_tenant",
 	"email_config.test_org",
 	"email_config.test_tenant",
+	"email_templates.delete_org",
+	"email_templates.delete_tenant",
+	"email_templates.get_org",
+	"email_templates.get_tenant",
+	"email_templates.list_org",
+	"email_templates.list_tenant",
+	"email_templates.set_org",
+	"email_templates.set_tenant",
 	"federation.create_config",
 	"federation.delete_config",
 	"federation.delete_link",
@@ -2247,6 +2350,7 @@ var generatedSurface = []string{
 	"platform.ready",
 	"privacy.cancel_delete",
 	"privacy.download_export",
+	"privacy.get_oidc_consent_client",
 	"privacy.grant_scope_consent",
 	"privacy.list_consents",
 	"privacy.request_delete",
@@ -2425,8 +2529,8 @@ func TestGeneratedSecretFieldsAreSensitive(t *testing.T) {
 // that dropped one operation and gained another.
 func TestGeneratedSurfaceCoversTheRegistry(t *testing.T) {
 	expected := expectedSurface(t)
-	if len(generatedSurface) != 207 {
-		t.Fatalf("generated surface has %d operations, registry declares 207", len(generatedSurface))
+	if len(generatedSurface) != 216 {
+		t.Fatalf("generated surface has %d operations, registry declares 216", len(generatedSurface))
 	}
 	if len(generatedSurface) != len(expected) {
 		t.Fatalf("generated %d operations, registry declares %d", len(generatedSurface), len(expected))

@@ -102,6 +102,10 @@ type WebauthnCredential struct {
 	// LastUsedAt is an RFC 3339 timestamp, empty when the credential has never
 	// produced an assertion.
 	LastUsedAt string `json:"last_used_at,omitempty"`
+	// Algorithm is the passkey's signature algorithm by name ("ES256",
+	// "EdDSA", ...), an open set; empty while the server has not recorded it,
+	// and from a server older than AXIAM 1.9.0 (contract 1.76, §27.18 (d)).
+	Algorithm string `json:"algorithm,omitempty"`
 }
 
 // WebauthnLoginResult is the outcome of a completed passkey sign-in.

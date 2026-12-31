@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -47,6 +48,10 @@ type faketenant struct {
 	groupBindings   map[uuid.UUID][]bindingRecord // roleID -> bindings
 
 	writes []string // "METHOD path", in order, for the zero-wire-calls assertions
+
+	// intercept, when set, stands in front of every request, so that a test
+	// can hold one, answer it itself or hand it to next.
+	intercept atomic.Pointer[func(http.ResponseWriter, *http.Request, http.Handler)]
 
 	secretCounter int
 
@@ -508,7 +513,13 @@ func (f *faketenant) server(t *testing.T) (*httptest.Server, *Client) {
 		t.Fatal("apply must NEVER call rotate-secret to reconcile a service account (§27.5 rule 5)")
 	})
 
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hook := f.intercept.Load(); hook != nil {
+			(*hook)(w, r, mux)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(srv.Close)
 
 	client, err := NewClient(srv.URL, "acme")

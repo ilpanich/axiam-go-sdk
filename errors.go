@@ -155,6 +155,8 @@ type NetworkError struct {
 	// retrying sooner is not permitted.
 	RetryAfter time.Duration
 	cause      error
+	// status is the HTTP status of the answer, zero when none arrived.
+	status int
 }
 
 func (e *NetworkError) Error() string {
@@ -250,6 +252,7 @@ func newNetworkError(message string, resp *http.Response, cause error) *NetworkE
 		return &NetworkError{
 			Message: message,
 			cause:   fmt.Errorf("http status %d, headers: %v", sanitized.StatusCode, sanitized.Header),
+			status:  sanitized.StatusCode,
 		}
 	}
 	return &NetworkError{Message: message, cause: cause}

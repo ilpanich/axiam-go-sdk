@@ -19,6 +19,9 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -126,18 +129,24 @@ func WithReactorPrefetch(n int) AMQPSDialerOption {
 // AMQPSDialer returns a ReactorDialer that connects to url over TLS
 // (§8b) with rabbitmq/amqp091-go.
 //
-// url MUST be `amqps://`. A plaintext `amqp://` URL is refused at dial time
+// brokerURL MUST be `amqps://`. A dial error repeats no part of it. A plaintext `amqp://` URL is refused at dial time
 // rather than downgraded, because a fallback that works is a fallback that
 // gets used.
-func AMQPSDialer(url string, opts ...AMQPSDialerOption) ReactorDialer {
+func AMQPSDialer(brokerURL string, opts ...AMQPSDialerOption) ReactorDialer {
 	cfg := amqpsDialerConfig{heartbeat: 10 * time.Second, prefetch: 10, dialTO: 30 * time.Second}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
 
 	return func(ctx context.Context) (ReactorTransport, error) {
-		if !strings.HasPrefix(strings.ToLower(url), "amqps://") {
+		if !strings.HasPrefix(strings.ToLower(brokerURL), "amqps://") {
 			return nil, ErrReactorInsecureURL
+		}
+
+		// The library fills an empty host with localhost and no user with guest.
+		parsed, parseErr := url.Parse(brokerURL)
+		if parseErr != nil || parsed.Hostname() == "" || !validPort(parsed.Port()) {
+			return nil, errBrokerURL
 		}
 
 		// TLS 1.3 floor and the runtime's default key-exchange order, which
@@ -153,16 +162,56 @@ func AMQPSDialer(url string, opts ...AMQPSDialerOption) ReactorDialer {
 			tlsCfg.RootCAs = pool
 		}
 
-		conn, err := amqp091.DialConfig(url, amqp091.Config{
+		conn, err := amqp091.DialConfig(brokerURL, amqp091.Config{
 			Heartbeat:       cfg.heartbeat,
 			TLSClientConfig: tlsCfg,
 			Dial:            amqp091.DefaultDial(cfg.dialTO),
 		})
 		if err != nil {
-			return nil, fmt.Errorf("axiam: reactor failed to connect to the AMQP broker: %w", err)
+			return nil, fmt.Errorf("axiam: reactor failed to connect to the AMQP broker: %w", dialCause(err))
 		}
 		return newAMQP091Transport(amqp091Connection{Connection: conn}, cfg.prefetch)
 	}
+}
+
+// errBrokerURL names no part of the URL, which carries credentials.
+var errBrokerURL = errors.New("axiam: reactor AMQP URL needs a broker host, and a port from 1 to 65535 if it has one")
+
+func validPort(port string) bool {
+	if port == "" {
+		return true
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	return err == nil && n > 0
+}
+
+// dialCause is what of a dial error may be shown. A URL parse error quotes the
+// whole URL, credentials included, and a network error names the broker, so
+// only a cause that cannot hold any of the URL is kept.
+func dialCause(err error) error {
+	for _, known := range []error{amqp091.ErrSASL, amqp091.ErrCredentials, amqp091.ErrVhost} {
+		if errors.Is(err, known) {
+			return known
+		}
+	}
+	var refused *amqp091.Error
+	var authority x509.UnknownAuthorityError
+	var certificate x509.CertificateInvalidError
+	var parse *url.Error
+	var network net.Error
+	switch {
+	case errors.As(err, &refused):
+		return fmt.Errorf("the broker refused the connection (%d)", refused.Code)
+	case errors.As(err, &authority):
+		return authority
+	case errors.As(err, &certificate):
+		return certificate
+	case errors.As(err, &parse):
+		return errors.New("the broker URL does not parse")
+	case errors.As(err, &network) && network.Timeout():
+		return errors.New("the connection timed out")
+	}
+	return errors.New("the connection failed")
 }
 
 // newAMQP091Transport opens the session's channel and applies its QoS.

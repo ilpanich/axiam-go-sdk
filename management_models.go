@@ -35,6 +35,10 @@ import (
 // AccountLockReport A report filed by the owner of an old address through an email-change
 // notice: "this change was not me, lock the account".
 type AccountLockReport struct {
+	// AddressHistory The address changes of the seven days before the report, oldest first
+	// (#1102), at most 50. For the reviewer to read; the unlock takes no
+	// address from it. Empty for a report filed before schema v148.
+	AddressHistory []AddressChange `json:"address_history,omitempty"`
 	// ChangeID The email change the report is about.
 	ChangeID uuid.UUID `json:"change_id"`
 	// ChangedAt When the email change was made.
@@ -132,6 +136,19 @@ type AddMemberRequest struct {
 type AddServiceAccountMemberRequest struct {
 	// ServiceAccountID carries the server's service_account_id field.
 	ServiceAccountID uuid.UUID `json:"service_account_id"`
+}
+
+// AddressChange One address change, as copied onto a report when it was filed (#1102).
+// Taken from the email-change notices, which are recorded only for a
+// change away from a **verified** address: every `old_email` here was
+// verified, and a change away from an unverified address is not listed.
+type AddressChange struct {
+	// ChangedAt When the change was made.
+	ChangedAt string `json:"changed_at"`
+	// NewEmail The address the change wrote.
+	NewEmail string `json:"new_email"`
+	// OldEmail The verified address the account had before the change.
+	OldEmail string `json:"old_email"`
 }
 
 // APIProviderConfig API-based provider configuration (SendGrid, Postmark, Resend, Brevo).
@@ -727,6 +744,8 @@ const (
 type ComplianceReportEntry struct {
 	// AAGUID carries the server's aaguid field.
 	AAGUID *uuid.UUID `json:"aaguid,omitempty"`
+	// Algorithm The signature algorithm, by name; an open set, absent while unrecorded.
+	Algorithm *string `json:"algorithm,omitempty"`
 	// AuthenticatorName carries the server's authenticator_name field.
 	AuthenticatorName *string `json:"authenticator_name,omitempty"`
 	// Compliant `false` only for a genuine policy violation
@@ -744,6 +763,20 @@ type ComplianceReportEntry struct {
 	Reason *string `json:"reason,omitempty"`
 	// UserID carries the server's user_id field.
 	UserID uuid.UUID `json:"user_id"`
+}
+
+// ConsentClientInfo What a consent screen may show about a client.
+type ConsentClientInfo struct {
+	// ClientID carries the server's client_id field.
+	ClientID string `json:"client_id"`
+	// Name The registered name, without control or direction characters and at
+	// most 100 characters. A self-registered client chose it itself.
+	Name string `json:"name"`
+	// RedirectOrigins The origin of the registered redirect URI matching `redirect_uri`, or
+	// every registered origin when none matches or none was given.
+	RedirectOrigins []string `json:"redirect_origins"`
+	// Verified `true` only for a client an administrator registered.
+	Verified bool `json:"verified"`
 }
 
 // ConsentView One consent record, as the subject sees it.
@@ -1495,6 +1528,10 @@ type DirectoryConfig struct {
 	JitProvisioning bool `json:"jit_provisioning"`
 	// Kind The kind of directory, which selects defaults.
 	Kind DirectoryKind `json:"kind"`
+	// LinkDeletionGraceDays Days the sign-in links of an account are kept after the sync first
+	// found its entry gone. `0`: the next full run deletes them. The account
+	// is deactivated at once either way.
+	LinkDeletionGraceDays *int `json:"link_deletion_grace_days,omitempty"`
 	// StartTLS Upgrade an `ldap://` connection with StartTLS before any bind.
 	StartTLS bool `json:"start_tls"`
 	// SyncIntervalSecs Seconds between incremental sync runs.
@@ -1610,6 +1647,26 @@ type EmailConfigOverride struct {
 	ReplyTo *string `json:"reply_to,omitempty"`
 }
 
+// EmailTemplateView The effective mail template of one kind, at one level.
+type EmailTemplateView struct {
+	// HtmlBody carries the server's html_body field.
+	HtmlBody string `json:"html_body"`
+	// Kind carries the server's kind field.
+	Kind TemplateKind `json:"kind"`
+	// Placeholders The `{{name}}` placeholders this mail is given.
+	Placeholders []string `json:"placeholders"`
+	// RequiredPlaceholders The placeholders a replacement must keep in both bodies.
+	RequiredPlaceholders []string `json:"required_placeholders"`
+	// Source carries the server's source field.
+	Source TemplateSource `json:"source"`
+	// Subject carries the server's subject field.
+	Subject string `json:"subject"`
+	// TextBody carries the server's text_body field.
+	TextBody string `json:"text_body"`
+	// UpdatedAt When the stored texts were last saved; absent for the built-in.
+	UpdatedAt *string `json:"updated_at,omitempty"`
+}
+
 // EmailTestResult What a test send did.
 type EmailTestResult struct {
 	// MessageID The provider's message id, when it returns one.
@@ -1622,9 +1679,14 @@ type EmailTestResult struct {
 
 // EmailVerificationPolicy Email verification requirements.
 type EmailVerificationPolicy struct {
-	// EmailVerificationGracePeriodHours carries the server's email_verification_grace_period_hours field.
+	// EmailVerificationGracePeriodHours Stored and returned by the settings API, but not read by the server:
+	// the deployment's `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`
+	// applies.
 	EmailVerificationGracePeriodHours int `json:"email_verification_grace_period_hours"`
-	// EmailVerificationRequired carries the server's email_verification_required field.
+	// EmailVerificationRequired Stored and returned by the settings API, but not read by the server:
+	// password sign-in refuses an unverified account after the deployment's
+	// `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`, whatever this
+	// says.
 	EmailVerificationRequired bool `json:"email_verification_required"`
 }
 
@@ -2207,6 +2269,9 @@ type MDSStatusResponse struct {
 
 // MFAMethodResponse is the MFAMethodResponse schema from the server's OpenAPI document.
 type MFAMethodResponse struct {
+	// Algorithm The signature algorithm of a passkey or security key (`ES256`, `EdDSA`,
+	// `RS256`, …; an open set). Absent for TOTP and while unrecorded.
+	Algorithm *string `json:"algorithm,omitempty"`
 	// CreatedAt carries the server's created_at field.
 	CreatedAt string `json:"created_at"`
 	// LastUsedAt carries the server's last_used_at field.
@@ -2234,7 +2299,8 @@ const (
 
 // MFAPolicy Multi-factor authentication policy.
 type MFAPolicy struct {
-	// MFAChallengeLifetimeSecs carries the server's mfa_challenge_lifetime_secs field.
+	// MFAChallengeLifetimeSecs Stored and returned by the settings API, but not read by the server:
+	// the deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS` applies.
 	MFAChallengeLifetimeSecs int64 `json:"mfa_challenge_lifetime_secs"`
 	// MFAEnforced carries the server's mfa_enforced field.
 	MFAEnforced bool `json:"mfa_enforced"`
@@ -2469,7 +2535,8 @@ const (
 
 // NotificationPolicy Admin notification preferences.
 type NotificationPolicy struct {
-	// AdminNotificationsEnabled carries the server's admin_notifications_enabled field.
+	// AdminNotificationsEnabled Stored and returned by the settings API, but not read by the server:
+	// the tenant's notification rules decide what is mailed.
 	AdminNotificationsEnabled bool `json:"admin_notifications_enabled"`
 }
 
@@ -4188,6 +4255,9 @@ type ServiceAccountResponse struct {
 	Status UserStatus `json:"status"`
 	// TenantID carries the server's tenant_id field.
 	TenantID uuid.UUID `json:"tenant_id"`
+	// TokensValidAfter Set by a rotation of the secret: a token of this account issued in this
+	// second or before is refused. Absent while the secret was never rotated.
+	TokensValidAfter *string `json:"tokens_valid_after,omitempty"`
 	// UpdatedAt carries the server's updated_at field.
 	UpdatedAt string `json:"updated_at"`
 }
@@ -4259,6 +4329,9 @@ type SetDirectoryConfig struct {
 	JitProvisioning *bool `json:"jit_provisioning,omitempty"`
 	// Kind Chooses defaults only.
 	Kind DirectoryKind `json:"kind"`
+	// LinkDeletionGraceDays Days the sign-in links of an account whose entry vanished are kept; `0`
+	// deletes them at the next full sync run. Defaults to 7.
+	LinkDeletionGraceDays *int `json:"link_deletion_grace_days,omitempty"`
 	// StartTLS Upgrade an `ldap://` connection with StartTLS before any bind.
 	StartTLS bool `json:"start_tls"`
 	// SyncIntervalSecs `300..=86400`, default 3600.
@@ -4282,9 +4355,10 @@ type SetDirectoryConfig struct {
 //
 // The optional fields (BindSecret, GroupBaseDn, GroupFilter,
 // GroupMappings, GroupMemberAttribute, GroupNestingDepth, JitProvisioning,
-// SyncIntervalSecs, TrustAnchorsPEM, UserAttributeMap) stay settable on
-// the returned value, and are equally overwritten when omitted — read
-// the current state first and carry them across.
+// LinkDeletionGraceDays, SyncIntervalSecs, TrustAnchorsPEM,
+// UserAttributeMap) stay settable on the returned value, and are equally
+// overwritten when omitted — read the current state first and carry them
+// across.
 func NewSetDirectoryConfig(baseDn string, bindDn string, enabled bool, kind DirectoryKind, startTLS bool, url string, userFilter string) SetDirectoryConfig {
 	return SetDirectoryConfig{BaseDn: baseDn, BindDn: bindDn, Enabled: enabled, Kind: kind, StartTLS: startTLS, URL: url, UserFilter: userFilter}
 }
@@ -4295,23 +4369,24 @@ func NewSetDirectoryConfig(baseDn string, bindDn string, enabled bool, kind Dire
 // It exists because Sensitive.MarshalJSON emits "[SENSITIVE]" — marshalling
 // the public type directly would send the placeholder to the server.
 type setDirectoryConfigWire struct {
-	BaseDn               string            `json:"base_dn"`
-	BindDn               string            `json:"bind_dn"`
-	BindSecret           *string           `json:"bind_secret,omitempty"`
-	Enabled              bool              `json:"enabled"`
-	GroupBaseDn          *string           `json:"group_base_dn,omitempty"`
-	GroupFilter          *string           `json:"group_filter,omitempty"`
-	GroupMappings        []GroupMapping    `json:"group_mappings,omitempty"`
-	GroupMemberAttribute *string           `json:"group_member_attribute,omitempty"`
-	GroupNestingDepth    *int              `json:"group_nesting_depth,omitempty"`
-	JitProvisioning      *bool             `json:"jit_provisioning,omitempty"`
-	Kind                 DirectoryKind     `json:"kind"`
-	StartTLS             bool              `json:"start_tls"`
-	SyncIntervalSecs     *int64            `json:"sync_interval_secs,omitempty"`
-	TrustAnchorsPEM      []string          `json:"trust_anchors_pem,omitempty"`
-	URL                  string            `json:"url"`
-	UserAttributeMap     *UserAttributeMap `json:"user_attribute_map,omitempty"`
-	UserFilter           string            `json:"user_filter"`
+	BaseDn                string            `json:"base_dn"`
+	BindDn                string            `json:"bind_dn"`
+	BindSecret            *string           `json:"bind_secret,omitempty"`
+	Enabled               bool              `json:"enabled"`
+	GroupBaseDn           *string           `json:"group_base_dn,omitempty"`
+	GroupFilter           *string           `json:"group_filter,omitempty"`
+	GroupMappings         []GroupMapping    `json:"group_mappings,omitempty"`
+	GroupMemberAttribute  *string           `json:"group_member_attribute,omitempty"`
+	GroupNestingDepth     *int              `json:"group_nesting_depth,omitempty"`
+	JitProvisioning       *bool             `json:"jit_provisioning,omitempty"`
+	Kind                  DirectoryKind     `json:"kind"`
+	LinkDeletionGraceDays *int              `json:"link_deletion_grace_days,omitempty"`
+	StartTLS              bool              `json:"start_tls"`
+	SyncIntervalSecs      *int64            `json:"sync_interval_secs,omitempty"`
+	TrustAnchorsPEM       []string          `json:"trust_anchors_pem,omitempty"`
+	URL                   string            `json:"url"`
+	UserAttributeMap      *UserAttributeMap `json:"user_attribute_map,omitempty"`
+	UserFilter            string            `json:"user_filter"`
 }
 
 // toWire unwraps the secret fields of a SetDirectoryConfig for the socket.
@@ -4320,24 +4395,45 @@ type setDirectoryConfigWire struct {
 // wire" stays a greppable call rather than fourteen (§7 rule 4).
 func (v SetDirectoryConfig) toWire() setDirectoryConfigWire {
 	return setDirectoryConfigWire{
-		BaseDn:               v.BaseDn,
-		BindDn:               v.BindDn,
-		BindSecret:           exposeOptional(v.BindSecret),
-		Enabled:              v.Enabled,
-		GroupBaseDn:          v.GroupBaseDn,
-		GroupFilter:          v.GroupFilter,
-		GroupMappings:        v.GroupMappings,
-		GroupMemberAttribute: v.GroupMemberAttribute,
-		GroupNestingDepth:    v.GroupNestingDepth,
-		JitProvisioning:      v.JitProvisioning,
-		Kind:                 v.Kind,
-		StartTLS:             v.StartTLS,
-		SyncIntervalSecs:     v.SyncIntervalSecs,
-		TrustAnchorsPEM:      v.TrustAnchorsPEM,
-		URL:                  v.URL,
-		UserAttributeMap:     v.UserAttributeMap,
-		UserFilter:           v.UserFilter,
+		BaseDn:                v.BaseDn,
+		BindDn:                v.BindDn,
+		BindSecret:            exposeOptional(v.BindSecret),
+		Enabled:               v.Enabled,
+		GroupBaseDn:           v.GroupBaseDn,
+		GroupFilter:           v.GroupFilter,
+		GroupMappings:         v.GroupMappings,
+		GroupMemberAttribute:  v.GroupMemberAttribute,
+		GroupNestingDepth:     v.GroupNestingDepth,
+		JitProvisioning:       v.JitProvisioning,
+		Kind:                  v.Kind,
+		LinkDeletionGraceDays: v.LinkDeletionGraceDays,
+		StartTLS:              v.StartTLS,
+		SyncIntervalSecs:      v.SyncIntervalSecs,
+		TrustAnchorsPEM:       v.TrustAnchorsPEM,
+		URL:                   v.URL,
+		UserAttributeMap:      v.UserAttributeMap,
+		UserFilter:            v.UserFilter,
 	}
+}
+
+// SetEmailTemplateRequest The texts of a replacement template.
+type SetEmailTemplateRequest struct {
+	// HtmlBody carries the server's html_body field.
+	HtmlBody string `json:"html_body"`
+	// Subject carries the server's subject field.
+	Subject string `json:"subject"`
+	// TextBody carries the server's text_body field.
+	TextBody string `json:"text_body"`
+}
+
+// NewSetEmailTemplateRequest builds a SetEmailTemplateRequest with every field the server requires.
+//
+// This body REPLACES rather than patches (§27.4 rule 5), so what you do
+// not carry over from a prior read is not preserved — it is overwritten.
+// Taking every required field as an argument is what makes forgetting one
+// a compile error rather than a silent zero value on the wire.
+func NewSetEmailTemplateRequest(htmlBody string, subject string, textBody string) SetEmailTemplateRequest {
+	return SetEmailTemplateRequest{HtmlBody: htmlBody, Subject: subject, TextBody: textBody}
 }
 
 // SetMTLSTrustAnchor Body for `PUT .../ca-certificates/{id}/mtls-trust-anchor`.
@@ -4387,9 +4483,11 @@ func NewSetOrgEmailConfig(enabled bool, fromEmail string, fromName string, provi
 
 // SetOrgSettings Input for setting organization-level security settings.
 type SetOrgSettings struct {
-	// AccessTokenLifetimeSecs carries the server's access_token_lifetime_secs field.
+	// AccessTokenLifetimeSecs Stored and returned by the settings API, but not read by the server:
+	// the deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS` applies.
 	AccessTokenLifetimeSecs int64 `json:"access_token_lifetime_secs"`
-	// AdminNotificationsEnabled carries the server's admin_notifications_enabled field.
+	// AdminNotificationsEnabled Stored and returned by the settings API, but not read by the server:
+	// the tenant's notification rules decide what is mailed.
 	AdminNotificationsEnabled bool `json:"admin_notifications_enabled"`
 	// Cimd T21.5 — defaulted, so an API client written before this task lands on
 	// `enabled: false`, which is what every deployment did before client ID
@@ -4411,9 +4509,14 @@ type SetOrgSettings struct {
 	DeletionGracePeriodDays *int `json:"deletion_grace_period_days,omitempty"`
 	// DynamicRegistration carries the server's dynamic_registration field.
 	DynamicRegistration *string `json:"dynamic_registration,omitempty"`
-	// EmailVerificationGracePeriodHours carries the server's email_verification_grace_period_hours field.
+	// EmailVerificationGracePeriodHours Stored and returned by the settings API, but not read by the server:
+	// the deployment's `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`
+	// applies.
 	EmailVerificationGracePeriodHours int `json:"email_verification_grace_period_hours"`
-	// EmailVerificationRequired carries the server's email_verification_required field.
+	// EmailVerificationRequired Stored and returned by the settings API, but not read by the server:
+	// password sign-in refuses an unverified account after the deployment's
+	// `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`, whatever this
+	// says.
 	EmailVerificationRequired bool `json:"email_verification_required"`
 	// ExternalClientAllowedResources carries the server's external_client_allowed_resources field.
 	ExternalClientAllowedResources []string `json:"external_client_allowed_resources,omitempty"`
@@ -4429,7 +4532,8 @@ type SetOrgSettings struct {
 	MaxFailedLoginAttempts int `json:"max_failed_login_attempts"`
 	// MaxLockoutDurationSecs carries the server's max_lockout_duration_secs field.
 	MaxLockoutDurationSecs int64 `json:"max_lockout_duration_secs"`
-	// MFAChallengeLifetimeSecs carries the server's mfa_challenge_lifetime_secs field.
+	// MFAChallengeLifetimeSecs Stored and returned by the settings API, but not read by the server:
+	// the deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS` applies.
 	MFAChallengeLifetimeSecs int64 `json:"mfa_challenge_lifetime_secs"`
 	// MFAEnforced carries the server's mfa_enforced field.
 	MFAEnforced bool `json:"mfa_enforced"`
@@ -4449,7 +4553,8 @@ type SetOrgSettings struct {
 	// written before 1.2.0 (which omits it) sets an organization on `refuse`
 	// back to `revoke_session` — the stricter direction (F4-W1-06).
 	RefreshReuseResponse *RefreshReuseResponse `json:"refresh_reuse_response,omitempty"`
-	// RefreshTokenLifetimeSecs carries the server's refresh_token_lifetime_secs field.
+	// RefreshTokenLifetimeSecs Stored and returned by the settings API, but not read by the server:
+	// the deployment's `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS` applies.
 	RefreshTokenLifetimeSecs int64 `json:"refresh_token_lifetime_secs"`
 	// RequireDigits carries the server's require_digits field.
 	RequireDigits bool `json:"require_digits"`
@@ -4853,6 +4958,41 @@ func NewSubjectAltNameIP(ip string) SubjectAltName {
 	return SubjectAltName{IP: &ip}
 }
 
+// TemplateKind Which email template this is.
+type TemplateKind string
+
+// The TemplateKind values the server defines. The type is a plain string, so a value
+// this SDK's copy of the spec does not list still decodes rather than
+// failing the response it arrived in (CONTRACT §27.11 rule 1) — a switch
+// over these constants needs a default arm.
+const (
+	TemplateKindActivation               TemplateKind = "activation"
+	TemplateKindPasswordReset            TemplateKind = "password_reset"
+	TemplateKindMFASetupReminder         TemplateKind = "mfa_setup_reminder"
+	TemplateKindAdminNotification        TemplateKind = "admin_notification"
+	TemplateKindDeletionScheduled        TemplateKind = "deletion_scheduled"
+	TemplateKindExportReady              TemplateKind = "export_ready"
+	TemplateKindCibaApproval             TemplateKind = "ciba_approval"
+	TemplateKindEmailChangeNotice        TemplateKind = "email_change_notice"
+	TemplateKindFederationLinked         TemplateKind = "federation_linked"
+	TemplateKindFederationLinkInvitation TemplateKind = "federation_link_invitation"
+	TemplateKindFederationUnlinked       TemplateKind = "federation_unlinked"
+	TemplateKindPasswordChanged          TemplateKind = "password_changed"
+)
+
+// TemplateSource Where the effective texts of a kind come from.
+type TemplateSource string
+
+// The TemplateSource values the server defines. The type is a plain string, so a value
+// this SDK's copy of the spec does not list still decodes rather than
+// failing the response it arrived in (CONTRACT §27.11 rule 1) — a switch
+// over these constants needs a default arm.
+const (
+	TemplateSourceTenant       TemplateSource = "tenant"
+	TemplateSourceOrganization TemplateSource = "organization"
+	TemplateSourceBuiltin      TemplateSource = "builtin"
+)
+
 // Tenant A tenant is an isolated context within an organization. Each tenant has
 // its own set of users, roles, permissions, resources, certificates, and
 // configuration. Tenants can represent environments (dev/staging/prod) or
@@ -4904,9 +5044,11 @@ const (
 // left unchanged, and is omitted from the wire request entirely rather
 // than sent as null (§27.4 rule 5).
 type TenantSettingsOverride struct {
-	// AccessTokenLifetimeSecs carries the server's access_token_lifetime_secs field.
+	// AccessTokenLifetimeSecs Stored and returned by the settings API, but not read by the server:
+	// the deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS` applies.
 	AccessTokenLifetimeSecs *int64 `json:"access_token_lifetime_secs,omitempty"`
-	// AdminNotificationsEnabled carries the server's admin_notifications_enabled field.
+	// AdminNotificationsEnabled Stored and returned by the settings API, but not read by the server:
+	// the tenant's notification rules decide what is mailed.
 	AdminNotificationsEnabled *bool `json:"admin_notifications_enabled,omitempty"`
 	// Cimd carries the server's cimd field.
 	Cimd *CimdPolicy `json:"cimd,omitempty"`
@@ -4933,9 +5075,14 @@ type TenantSettingsOverride struct {
 	DeletionGracePeriodDays *int `json:"deletion_grace_period_days,omitempty"`
 	// DynamicRegistration carries the server's dynamic_registration field.
 	DynamicRegistration *string `json:"dynamic_registration,omitempty"`
-	// EmailVerificationGracePeriodHours carries the server's email_verification_grace_period_hours field.
+	// EmailVerificationGracePeriodHours Stored and returned by the settings API, but not read by the server:
+	// the deployment's `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`
+	// applies.
 	EmailVerificationGracePeriodHours *int `json:"email_verification_grace_period_hours,omitempty"`
-	// EmailVerificationRequired carries the server's email_verification_required field.
+	// EmailVerificationRequired Stored and returned by the settings API, but not read by the server:
+	// password sign-in refuses an unverified account after the deployment's
+	// `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`, whatever this
+	// says.
 	EmailVerificationRequired *bool `json:"email_verification_required,omitempty"`
 	// ExternalClientAllowedResources carries the server's external_client_allowed_resources field.
 	//
@@ -4954,7 +5101,8 @@ type TenantSettingsOverride struct {
 	MaxFailedLoginAttempts *int `json:"max_failed_login_attempts,omitempty"`
 	// MaxLockoutDurationSecs carries the server's max_lockout_duration_secs field.
 	MaxLockoutDurationSecs *int64 `json:"max_lockout_duration_secs,omitempty"`
-	// MFAChallengeLifetimeSecs carries the server's mfa_challenge_lifetime_secs field.
+	// MFAChallengeLifetimeSecs Stored and returned by the settings API, but not read by the server:
+	// the deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS` applies.
 	MFAChallengeLifetimeSecs *int64 `json:"mfa_challenge_lifetime_secs,omitempty"`
 	// MFAEnforced carries the server's mfa_enforced field.
 	MFAEnforced *bool `json:"mfa_enforced,omitempty"`
@@ -4970,7 +5118,8 @@ type TenantSettingsOverride struct {
 	PasswordHistoryCount *int `json:"password_history_count,omitempty"`
 	// RefreshReuseResponse carries the server's refresh_reuse_response field.
 	RefreshReuseResponse *RefreshReuseResponse `json:"refresh_reuse_response,omitempty"`
-	// RefreshTokenLifetimeSecs carries the server's refresh_token_lifetime_secs field.
+	// RefreshTokenLifetimeSecs Stored and returned by the settings API, but not read by the server:
+	// the deployment's `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS` applies.
 	RefreshTokenLifetimeSecs *int64 `json:"refresh_token_lifetime_secs,omitempty"`
 	// RequireDigits carries the server's require_digits field.
 	RequireDigits *bool `json:"require_digits,omitempty"`
@@ -5073,9 +5222,11 @@ type TokenExchangeTrustResponse struct {
 
 // TokenPolicy Token lifetime configuration.
 type TokenPolicy struct {
-	// AccessTokenLifetimeSecs carries the server's access_token_lifetime_secs field.
+	// AccessTokenLifetimeSecs Stored and returned by the settings API, but not read by the server:
+	// the deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS` applies.
 	AccessTokenLifetimeSecs int64 `json:"access_token_lifetime_secs"`
-	// RefreshTokenLifetimeSecs carries the server's refresh_token_lifetime_secs field.
+	// RefreshTokenLifetimeSecs Stored and returned by the settings API, but not read by the server:
+	// the deployment's `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS` applies.
 	RefreshTokenLifetimeSecs int64 `json:"refresh_token_lifetime_secs"`
 }
 
@@ -5184,6 +5335,8 @@ type UpdateDirectoryConfig struct {
 	JitProvisioning *bool `json:"jit_provisioning,omitempty"`
 	// Kind carries the server's kind field.
 	Kind *DirectoryKind `json:"kind,omitempty"`
+	// LinkDeletionGraceDays See [`SetDirectoryConfig::link_deletion_grace_days`].
+	LinkDeletionGraceDays *int `json:"link_deletion_grace_days,omitempty"`
 	// StartTLS See [`SetDirectoryConfig::start_tls`].
 	StartTLS *bool `json:"start_tls,omitempty"`
 	// SyncIntervalSecs See [`SetDirectoryConfig::sync_interval_secs`].
@@ -5207,23 +5360,24 @@ type UpdateDirectoryConfig struct {
 // It exists because Sensitive.MarshalJSON emits "[SENSITIVE]" — marshalling
 // the public type directly would send the placeholder to the server.
 type updateDirectoryConfigWire struct {
-	BaseDn               *string           `json:"base_dn,omitempty"`
-	BindDn               *string           `json:"bind_dn,omitempty"`
-	BindSecret           *string           `json:"bind_secret,omitempty"`
-	Enabled              *bool             `json:"enabled,omitempty"`
-	GroupBaseDn          Nullable[string]  `json:"group_base_dn,omitzero"`
-	GroupFilter          Nullable[string]  `json:"group_filter,omitzero"`
-	GroupMappings        []GroupMapping    `json:"group_mappings,omitzero"`
-	GroupMemberAttribute *string           `json:"group_member_attribute,omitempty"`
-	GroupNestingDepth    *int              `json:"group_nesting_depth,omitempty"`
-	JitProvisioning      *bool             `json:"jit_provisioning,omitempty"`
-	Kind                 *DirectoryKind    `json:"kind,omitempty"`
-	StartTLS             *bool             `json:"start_tls,omitempty"`
-	SyncIntervalSecs     *int64            `json:"sync_interval_secs,omitempty"`
-	TrustAnchorsPEM      []string          `json:"trust_anchors_pem,omitzero"`
-	URL                  *string           `json:"url,omitempty"`
-	UserAttributeMap     *UserAttributeMap `json:"user_attribute_map,omitempty"`
-	UserFilter           *string           `json:"user_filter,omitempty"`
+	BaseDn                *string           `json:"base_dn,omitempty"`
+	BindDn                *string           `json:"bind_dn,omitempty"`
+	BindSecret            *string           `json:"bind_secret,omitempty"`
+	Enabled               *bool             `json:"enabled,omitempty"`
+	GroupBaseDn           Nullable[string]  `json:"group_base_dn,omitzero"`
+	GroupFilter           Nullable[string]  `json:"group_filter,omitzero"`
+	GroupMappings         []GroupMapping    `json:"group_mappings,omitzero"`
+	GroupMemberAttribute  *string           `json:"group_member_attribute,omitempty"`
+	GroupNestingDepth     *int              `json:"group_nesting_depth,omitempty"`
+	JitProvisioning       *bool             `json:"jit_provisioning,omitempty"`
+	Kind                  *DirectoryKind    `json:"kind,omitempty"`
+	LinkDeletionGraceDays *int              `json:"link_deletion_grace_days,omitempty"`
+	StartTLS              *bool             `json:"start_tls,omitempty"`
+	SyncIntervalSecs      *int64            `json:"sync_interval_secs,omitempty"`
+	TrustAnchorsPEM       []string          `json:"trust_anchors_pem,omitzero"`
+	URL                   *string           `json:"url,omitempty"`
+	UserAttributeMap      *UserAttributeMap `json:"user_attribute_map,omitempty"`
+	UserFilter            *string           `json:"user_filter,omitempty"`
 }
 
 // toWire unwraps the secret fields of a UpdateDirectoryConfig for the socket.
@@ -5232,23 +5386,24 @@ type updateDirectoryConfigWire struct {
 // wire" stays a greppable call rather than fourteen (§7 rule 4).
 func (v UpdateDirectoryConfig) toWire() updateDirectoryConfigWire {
 	return updateDirectoryConfigWire{
-		BaseDn:               v.BaseDn,
-		BindDn:               v.BindDn,
-		BindSecret:           exposeOptional(v.BindSecret),
-		Enabled:              v.Enabled,
-		GroupBaseDn:          v.GroupBaseDn,
-		GroupFilter:          v.GroupFilter,
-		GroupMappings:        v.GroupMappings,
-		GroupMemberAttribute: v.GroupMemberAttribute,
-		GroupNestingDepth:    v.GroupNestingDepth,
-		JitProvisioning:      v.JitProvisioning,
-		Kind:                 v.Kind,
-		StartTLS:             v.StartTLS,
-		SyncIntervalSecs:     v.SyncIntervalSecs,
-		TrustAnchorsPEM:      v.TrustAnchorsPEM,
-		URL:                  v.URL,
-		UserAttributeMap:     v.UserAttributeMap,
-		UserFilter:           v.UserFilter,
+		BaseDn:                v.BaseDn,
+		BindDn:                v.BindDn,
+		BindSecret:            exposeOptional(v.BindSecret),
+		Enabled:               v.Enabled,
+		GroupBaseDn:           v.GroupBaseDn,
+		GroupFilter:           v.GroupFilter,
+		GroupMappings:         v.GroupMappings,
+		GroupMemberAttribute:  v.GroupMemberAttribute,
+		GroupNestingDepth:     v.GroupNestingDepth,
+		JitProvisioning:       v.JitProvisioning,
+		Kind:                  v.Kind,
+		LinkDeletionGraceDays: v.LinkDeletionGraceDays,
+		StartTLS:              v.StartTLS,
+		SyncIntervalSecs:      v.SyncIntervalSecs,
+		TrustAnchorsPEM:       v.TrustAnchorsPEM,
+		URL:                   v.URL,
+		UserAttributeMap:      v.UserAttributeMap,
+		UserFilter:            v.UserFilter,
 	}
 }
 

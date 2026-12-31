@@ -284,6 +284,10 @@ func (c *Client) umaProtectionRequest(ctx context.Context, method, path string, 
 		return &AuthError{Message: "the UMA Protection API requires a PAT — a client-credentials token carrying the uma_protection scope; the SDK does not fall back to this client's own session token (CONTRACT.md §20.2 rule 1)"}
 	}
 
+	if err := checkPathSegments("uma resource_set", path); err != nil {
+		return err
+	}
+
 	var reader io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
