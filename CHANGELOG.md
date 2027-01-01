@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is now an `Update`, applied as revoke, then grant, and
   `StepOutcome.RoleHoldsNeitherGrant` reports a grant that failed after its revoke. A role
   that grants one permission twice with different values is refused.
+- A reactor refuses a delivery above 1 MiB or 128 levels before parsing it, checks the MAC
+  over the received bytes instead of a re-serialization (a genuine event with escapes or
+  numbers Go writes differently was refused), and decodes once: one object, no name twice,
+  an object `payload`. A handler is no longer waited for past `timeout_ms`, so one that
+  hangs cannot keep its delivery unsettled (CONTRACT §22.2, §22.3, §22.10).
 
 ## [1.9.0] - 2026-12-31
 

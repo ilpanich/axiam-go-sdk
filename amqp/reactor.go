@@ -415,7 +415,26 @@ func dispatchReactorDelivery(ctx context.Context, d ReactorDelivery, transport R
 	handlerCtx, cancel := context.WithDeadline(ctx, event.Deadline)
 	defer cancel()
 
-	answer, herr := invokeReactorHandler(handlerCtx, handler, event)
+	// §22.10 rule 6: the runtime stops waiting when timeout_ms has passed,
+	// whether or not the handler honours its context. A later result is
+	// discarded.
+	result := make(chan handlerResult, 1)
+	go func() {
+		answer, err := invokeReactorHandler(handlerCtx, handler, event)
+		result <- handlerResult{answer, err}
+	}()
+	timer := time.NewTimer(event.Timeout - rc.now().Sub(started))
+	defer timer.Stop()
+	var answer ReactorAnswer
+	var herr error
+	select {
+	case r := <-result:
+		answer, herr = r.answer, r.err
+	case <-timer.C:
+		emitReactorTelemetry(rc.telemetry, ReactorNoReplyEvent{Event: event.Event, CorrelationID: event.CorrelationID, Reason: "deadline_passed"})
+		d.Ack()
+		return
+	}
 
 	// A listener never publishes (§22.5): the server does not read a reply
 	// on this path, so producing one would be a message nobody consumes.
@@ -465,6 +484,12 @@ func dispatchReactorDelivery(ctx context.Context, d ReactorDelivery, transport R
 		Duration:      rc.now().Sub(started),
 	})
 	d.Ack()
+}
+
+// handlerResult is what a handler goroutine hands back.
+type handlerResult struct {
+	answer ReactorAnswer
+	err    error
 }
 
 // defaultReactorNonce returns the reply-nonce generator: a fresh UUIDv4 per

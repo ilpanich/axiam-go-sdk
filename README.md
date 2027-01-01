@@ -860,6 +860,31 @@ err := amqp.ReactorServe(ctx,
 )
 ```
 
+**Before a handler runs** (contract 1.77) a delivery is refused when its body is
+larger than 1 MiB or nested deeper than 128 levels, when the MAC over the
+**received bytes** does not match, or when it does not decode to one object with an
+object `payload` and no name twice; then `key_version`, tenant, freshness and nonce
+are checked. A refused delivery is settled without requeue. A handler is waited for
+`timeout_ms` only: after that no reply is sent, the delivery is acknowledged and the
+result is discarded, so honour `ctx`.
+
+A `grant.pre_assign` handler **must read `grantee_kind` and answer
+`ReactorDeny` for a value it does not know** (§22.5): the event also fires for grants
+to a role, group membership, `is_global` changes, removed denies and renames.
+
+```go
+var payload struct{ GranteeKind string `json:"grantee_kind"` }
+if err := ev.DecodePayload(&payload); err != nil {
+    return amqp.ReactorAnswer{}, err
+}
+switch payload.GranteeKind {
+case "user", "service_account", "group":
+    return amqp.ReactorAllow(), nil // after your own checks
+default:
+    return amqp.ReactorDeny("unknown grantee_kind"), nil
+}
+```
+
 #### Binding handlers per event — `ReactorMux` (§22.14)
 
 The switch above is the shape every multi-event reactor grows, and it has two failure

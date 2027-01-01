@@ -15,6 +15,7 @@ import (
 // it. A group that is not listed fails this package's own test.
 var Groups = map[string]string{
 	"manifest_grants": "axiam",
+	"reactor_events":  "amqp",
 }
 
 // Load returns every group of the vector file.

@@ -40,6 +40,10 @@ const (
 	ReactorEventUserPreUpdate = "user.pre_update"
 	// ReactorEventGrantPreAssign fires before a role or permission
 	// assignment. Veto-only — four-eyes workflows live here.
+	//
+	// The payload's grantee_kind says what changes (CONTRACT.md §22.5). A
+	// handler MUST read it and MUST answer ReactorDeny for a value it does not
+	// know, or it can approve a change it did not understand.
 	ReactorEventGrantPreAssign = "grant.pre_assign"
 )
 

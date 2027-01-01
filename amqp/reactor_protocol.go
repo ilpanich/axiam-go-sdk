@@ -30,7 +30,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // reactorChainPatchKey is the payload key under which the server inserts the
@@ -266,62 +269,160 @@ func (e ReactorEvent) ChainPatch() (map[string]string, bool) {
 	return envelope.Patch, true
 }
 
-// decodeReactorEvent parses and fully verifies one delivery body, in the
-// order §22.3 fixes: reject key_version < 2, verify the MAC, check
-// freshness, check the nonce. Only then is the payload decoded and handed
-// on.
+// The limits of a delivery, checked before anything of it is parsed or hashed
+// (§22.3). They are fixed; there is no option to raise them.
+const (
+	reactorMaxBodyBytes = 1 << 20
+	reactorMaxDepth     = 128
+
+	reactorSignatureMember = `,"hmac_signature":"`
+)
+
+// reactorNestingTooDeep reports a body nested more than reactorMaxDepth levels,
+// counting every { and [ outside a string. A loop, never a recursion.
+func reactorNestingTooDeep(body []byte) bool {
+	depth, inString := 0, false
+	for i := 0; i < len(body); i++ {
+		switch c := body[i]; {
+		case inString:
+			if c == '\\' {
+				i++
+			} else if c == '"' {
+				inString = false
+			}
+		case c == '"':
+			inString = true
+		case c == '{' || c == '[':
+			if depth++; depth > reactorMaxDepth {
+				return true
+			}
+		case c == '}' || c == ']':
+			depth--
+		}
+	}
+	return false
+}
+
+// verifyReceivedBody checks the MAC over the RECEIVED bytes (§22.2): the body
+// ends in ,"hmac_signature":"<64 lower-case hex>"} and the signed bytes are the
+// same body with that value and its quotes replaced by null.
+func verifyReceivedBody(key, body []byte) bool {
+	const tail = 64 + len(`"}`)
+	head := len(body) - tail - len(reactorSignatureMember)
+	if head < 0 || string(body[head:head+len(reactorSignatureMember)]) != reactorSignatureMember ||
+		string(body[len(body)-2:]) != `"}` {
+		return false
+	}
+	signature := string(body[len(body)-tail : len(body)-2])
+	if strings.ToLower(signature) != signature {
+		return false
+	}
+	signed := append(append([]byte{}, body[:head]...), `,"hmac_signature":null}`...)
+	return verifyReactorMAC(key, signed, signature)
+}
+
+// decodeReactorObject decodes body once: one JSON object, nothing after it and
+// no top-level name twice. Members are looked up by their exact names.
+func decodeReactorObject(body []byte) (reactorEventCanonical, error) {
+	var event reactorEventCanonical
+	if !utf8.Valid(body) {
+		return event, errors.New("not UTF-8")
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
+		return event, errors.New("not a JSON object")
+	}
+	members := map[string]json.RawMessage{}
+	for dec.More() {
+		token, err := dec.Token()
+		if err != nil {
+			return event, err
+		}
+		name, ok := token.(string)
+		if !ok {
+			return event, errors.New("not a JSON object")
+		}
+		if _, twice := members[name]; twice {
+			return event, errors.New("a member name occurs twice")
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return event, err
+		}
+		members[name] = value
+	}
+	if _, err := dec.Token(); err != nil {
+		return event, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return event, errors.New("bytes after the object")
+	}
+	for name, into := range map[string]any{
+		"tenant_id": &event.TenantID, "event": &event.Event, "correlation_id": &event.CorrelationID,
+		"timeout_ms": &event.TimeoutMS, "key_version": &event.KeyVersion, "nonce": &event.Nonce,
+		"issued_at": &event.IssuedAt,
+	} {
+		if value, ok := members[name]; ok {
+			if err := json.Unmarshal(value, into); err != nil {
+				return event, fmt.Errorf("member %s has the wrong type", name)
+			}
+		}
+	}
+	event.Payload = members["payload"]
+	if len(event.Payload) == 0 || event.Payload[0] != '{' {
+		return event, errors.New("the payload is not an object")
+	}
+	return event, nil
+}
+
+// decodeReactorEvent verifies and decodes one delivery body, in the order
+// §22.3 fixes: size, depth, the ending and the MAC over the received bytes, one
+// decoding, key_version, tenant_id, freshness, nonce.
 //
 // tenantID is this reactor's configured tenant; an event naming another one
 // is refused outright rather than dispatched. guard may be nil (the nonce
 // check is then skipped, which is what the sign-direction tests want).
 func decodeReactorEvent(key []byte, body []byte, tenantID string, now time.Time, skew time.Duration, guard *replayGuard) (ReactorEvent, error) {
-	var raw reactorEventCanonical
-	if err := json.Unmarshal(body, &raw); err != nil {
+	if len(body) > reactorMaxBodyBytes {
+		return ReactorEvent{}, fmt.Errorf("%w: the body is larger than %d bytes", ErrReactorMalformed, reactorMaxBodyBytes)
+	}
+	if reactorNestingTooDeep(body) {
+		return ReactorEvent{}, fmt.Errorf("%w: the body is nested deeper than %d levels", ErrReactorMalformed, reactorMaxDepth)
+	}
+	// §22.3 lets key_version be refused before the MAC. The value read here is
+	// untrusted and is read again from the verified body below.
+	var peek struct {
+		KeyVersion *uint8 `json:"key_version"`
+	}
+	if err := json.Unmarshal(body, &peek); err != nil {
 		return ReactorEvent{}, fmt.Errorf("%w: %v", ErrReactorMalformed, err)
 	}
-	if raw.HMACSignature == nil {
+	if peek.KeyVersion != nil && *peek.KeyVersion < minKeyVersion {
+		return ReactorEvent{}, ErrReactorKeyVersionTooOld
+	}
+	if !verifyReceivedBody(key, body) {
 		return ReactorEvent{}, ErrReactorBadSignature
 	}
-	if len(raw.Payload) == 0 {
-		return ReactorEvent{}, fmt.Errorf("%w: no payload", ErrReactorMalformed)
+	raw, err := decodeReactorObject(body)
+	if err != nil {
+		return ReactorEvent{}, fmt.Errorf("%w: %v", ErrReactorMalformed, err)
 	}
-
-	// 1. key_version, before anything else about the body is considered.
 	if raw.KeyVersion < minKeyVersion {
 		return ReactorEvent{}, ErrReactorKeyVersionTooOld
 	}
-
-	// 2. The MAC, over the body with hmac_signature set to null.
-	signature := *raw.HMACSignature
-	unsigned := raw
-	unsigned.HMACSignature = nil
-	canonical, err := marshalReactorCanonical(&unsigned)
-	if err != nil {
-		return ReactorEvent{}, fmt.Errorf("%w: %v", ErrReactorMalformed, err)
-	}
-	if !verifyReactorMAC(key, canonical, signature) {
-		return ReactorEvent{}, ErrReactorBadSignature
+	if tenantID != "" && raw.TenantID != tenantID {
+		return ReactorEvent{}, ErrReactorTenantMismatch
 	}
 
-	// 3. Freshness, in both directions.
 	issuedAt, err := time.Parse(time.RFC3339, raw.IssuedAt)
 	if err != nil {
-		return ReactorEvent{}, fmt.Errorf("%w: issued_at %q is not RFC3339", ErrReactorMalformed, raw.IssuedAt)
+		return ReactorEvent{}, fmt.Errorf("%w: issued_at is not RFC3339", ErrReactorMalformed)
 	}
 	if age := now.Sub(issuedAt); age > skew || age < -skew {
 		return ReactorEvent{}, ErrReactorStale
 	}
-
-	// 4. The nonce, against the seen-set.
 	if guard != nil && !guard.claimReactorNonce(raw.Nonce, now) {
 		return ReactorEvent{}, ErrReactorReplay
-	}
-
-	// Identity and registry membership. Neither is cryptography, so both
-	// come after the MAC: spending them on unauthenticated bytes tells an
-	// unauthenticated party what this reactor accepts.
-	if tenantID != "" && raw.TenantID != tenantID {
-		return ReactorEvent{}, ErrReactorTenantMismatch
 	}
 	if _, known := ReactorEventSpecFor(raw.Event); !known {
 		return ReactorEvent{}, fmt.Errorf("%w: %q", ErrReactorUnknownEvent, raw.Event)

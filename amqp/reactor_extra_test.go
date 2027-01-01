@@ -349,7 +349,7 @@ func TestDecodeReactorEvent_MalformedBodies(t *testing.T) {
 	}{
 		{"not JSON at all", `<html>`, ErrReactorMalformed},
 		{"no signature field", `{"tenant_id":"t","event":"login.post_auth"}`, ErrReactorBadSignature},
-		{"signature present, no payload", `{"tenant_id":"t","event":"login.post_auth","hmac_signature":"ab"}`, ErrReactorMalformed},
+		{"signature present, no payload", `{"tenant_id":"t","event":"login.post_auth","hmac_signature":"ab"}`, ErrReactorBadSignature},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := decodeReactorEvent(subkey, []byte(tc.body), v.TenantID, now, defaultSkew, nil)
