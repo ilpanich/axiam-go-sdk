@@ -22,7 +22,6 @@ package axiam
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -38,6 +37,9 @@ import (
 
 	"github.com/ilpanich/axiam-go-sdk/internal/jwks"
 	"github.com/ilpanich/axiam-go-sdk/internal/numericdate"
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jws"
 )
 
 // MinSsfReplayWindow is the replay window's floor and default: seven days, the
@@ -85,7 +87,7 @@ const (
 	SetFailureMalformed SetFailureReason = "malformed"
 	// SetFailureInvalidType: the header typ is not secevent+jwt (step 2).
 	SetFailureInvalidType SetFailureReason = "invalid_type"
-	// SetFailureInvalidKey: alg not EdDSA, no key for kid after one refetch,
+	// SetFailureInvalidKey: alg not EdDSA or ES384, no key for kid after one refetch,
 	// or a bad signature (steps 3–5).
 	SetFailureInvalidKey SetFailureReason = "invalid_key"
 	// SetFailureInvalidIssuer: iss is not the configured issuer (step 6).
@@ -311,7 +313,7 @@ type SsfPollResult struct {
 }
 
 type ssfKey struct {
-	public ed25519.PublicKey // nil: present in the JWKS, but not an EdDSA signing key
+	key jwk.Key // nil: present in the JWKS, but not an EdDSA or ES384 signing key
 }
 
 // SsfReceiver is the §32.7 receiver helper. Build one with NewSsfReceiver; it
@@ -469,7 +471,6 @@ func (r *SsfReceiver) fetchKeys(ctx context.Context) error {
 	keys := make(map[string]ssfKey, len(set.Keys))
 	for _, raw := range set.Keys {
 		var k struct {
-			X   json.RawMessage `json:"x"`
 			Kid json.RawMessage `json:"kid"`
 		}
 		if json.Unmarshal(raw, &k) != nil {
@@ -480,11 +481,8 @@ func (r *SsfReceiver) fetchKeys(ctx context.Context) error {
 			continue
 		}
 		entry := ssfKey{}
-		if jwks.IsEdDSASigningKey(raw) {
-			x, _ := rawString(k.X)
-			if public, err := base64.RawURLEncoding.DecodeString(x); err == nil && len(public) == ed25519.PublicKeySize {
-				entry.public = ed25519.PublicKey(public)
-			}
+		if key, ok := jwks.UsableKey(raw); ok {
+			entry.key = key
 		}
 		keys[kid] = entry
 	}
@@ -611,7 +609,7 @@ func rawString(raw json.RawMessage) (string, bool) {
 //
 //  1. three base64url parts, a JSON-object header and payload [malformed];
 //  2. typ secevent+jwt or application/secevent+jwt, any case [invalid_type];
-//  3. alg exactly EdDSA [invalid_key];
+//  3. alg exactly EdDSA or ES384 [invalid_key];
 //  4. the kid in the configured JWKS — on a miss, one refetch, at most once a
 //     minute [invalid_key];
 //  5. the Ed25519 signature [invalid_key];
@@ -682,8 +680,7 @@ func (r *SsfReceiver) judge(ctx context.Context, set string, expectedJti *string
 	if len(parts) != 3 {
 		return SecurityEvent{}, refuseSet(SetFailureMalformed, "not three base64url parts")
 	}
-	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
-	if err != nil {
+	if _, err := base64.RawURLEncoding.DecodeString(parts[2]); err != nil {
 		return SecurityEvent{}, refuseSet(SetFailureMalformed, "the signature is not base64url")
 	}
 	header, okHeader := decodeObject(parts[0])
@@ -697,8 +694,14 @@ func (r *SsfReceiver) judge(ctx context.Context, set string, expectedJti *string
 		return SecurityEvent{}, refuseSet(SetFailureInvalidType, "typ is not secevent+jwt")
 	}
 	// 3.
-	if alg, _ := rawString(header["alg"]); alg != "EdDSA" {
-		return SecurityEvent{}, refuseSet(SetFailureInvalidKey, "alg is not EdDSA")
+	var alg jwa.SignatureAlgorithm
+	switch name, _ := rawString(header["alg"]); name {
+	case "EdDSA":
+		alg = jwa.EdDSA()
+	case "ES384":
+		alg = jwa.ES384()
+	default:
+		return SecurityEvent{}, refuseSet(SetFailureInvalidKey, "alg is not EdDSA or ES384")
 	}
 	// 4.
 	kid, ok := rawString(header["kid"])
@@ -712,11 +715,14 @@ func (r *SsfReceiver) judge(ctx context.Context, set string, expectedJti *string
 	if !found {
 		return SecurityEvent{}, refuseSet(SetFailureInvalidKey, "no key for the kid in the JWKS")
 	}
-	if key.public == nil {
-		return SecurityEvent{}, refuseSet(SetFailureInvalidKey, "the JWKS key for the kid is not an EdDSA signing key")
+	if key.key == nil {
+		return SecurityEvent{}, refuseSet(SetFailureInvalidKey, "the JWKS key for the kid is not a signing key")
+	}
+	if own, ok := key.key.Algorithm(); !ok || own.String() != alg.String() {
+		return SecurityEvent{}, refuseSet(SetFailureInvalidKey, "alg is not the key's algorithm")
 	}
 	// 5.
-	if !ed25519.Verify(key.public, []byte(parts[0]+"."+parts[1]), signature) {
+	if _, err := jws.Verify([]byte(set), jws.WithKey(alg, key.key)); err != nil {
 		return SecurityEvent{}, refuseSet(SetFailureInvalidKey, "the signature does not verify")
 	}
 	// 6.

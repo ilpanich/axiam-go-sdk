@@ -46,10 +46,6 @@ const (
 	ReasonIDTokenMissing IDTokenFailureReason = "id_token_missing"
 )
 
-// idTokenAlg is the only signing algorithm this SDK accepts for an ID token
-// (CONTRACT.md §12.4 rule 1).
-const idTokenAlg = "EdDSA"
-
 // MaxIDTokenClockSkewSec is the CONTRACT.md §12.4 rule 5 ceiling for
 // permitted ID-token clock skew: 60 seconds. WithOidcClockSkew clamps any
 // larger configured value down to this ceiling; it is also the default when

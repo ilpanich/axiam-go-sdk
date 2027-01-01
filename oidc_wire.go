@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -359,7 +358,7 @@ func (c *Client) verifyIDToken(ctx context.Context, jwksURI, idToken string, exp
 		return IDTokenClaims{}, mapJWKSVerifyError(err)
 	}
 
-	return validateIDToken(payload, exp, time.Now())
+	return validateIDToken(payload, exp, c.oidcNow())
 }
 
 // oidcJWKSVerifier lazily builds (and reuses) the JWKS verifier for a

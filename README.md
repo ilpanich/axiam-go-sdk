@@ -1065,7 +1065,7 @@ never a skipped check:
 
 | # | Claim | What the guard does |
 |---|---|---|
-| 1 | signature | Verified against the org JWKS with `alg` pinned to `EdDSA` **before** any key lookup, so `alg: none` and HS-family confusion are rejected without ever consulting a key. A JWKS entry is used only if it is an Ed25519 key whose own `alg` is `EdDSA` or absent (§12.4 rule 1). |
+| 1 | signature | Verified against the org JWKS with `alg` pinned to `EdDSA` and `ES384`, each bound to its key type, **before** any key lookup, so `alg: none` and HS-family confusion are rejected without ever consulting a key. A JWKS entry is used only if it is an Ed25519 key whose own `alg` is `EdDSA` or absent (§12.4 rule 1). |
 | 2 | `exp` | **Required.** No `exp`, or a non-numeric `exp`, is rejected. An absent `exp` is a permanent credential, not an absent constraint. |
 | 3 | `nbf` | Honoured when present; an `nbf` in the future is rejected. An absent `nbf` is valid. |
 | 4 | `tenant_id` | **Required and asserted** against the configured tenant. An absent claim — or a guard constructed with an empty tenant — is rejected. The JWKS is organization-wide, so a valid signature alone never bounds a token to a tenant. |
@@ -1471,7 +1471,7 @@ entry. `state` and `nonce` are not secrets and are plain strings. PKCE is
 **S256-only**: `plain` is not implemented anywhere in this SDK. `OidcRefresh`
 runs under its own single-flight guard so concurrent callers share one wire
 call; `OidcExchange`/`OidcRefresh` validate any `id_token` against the full
-CONTRACT.md §12.4 checklist (`EdDSA`-only, issuer/audience/time/nonce) and
+CONTRACT.md §12.4 checklist (`EdDSA`/`ES384`, issuer/audience/time/nonce) and
 discard the WHOLE token set — access and refresh token included — on any
 failure. An `OAuth2ErrorResponse` from `/oauth2/*` surfaces as
 `*axiam.OAuthProtocolError`, a sub-type of `*axiam.AuthError` (existing
@@ -1816,7 +1816,7 @@ the person "Do you want to sign out?". They may stay signed in, so your
 
 The verifier is where the security weight sits — the input arrives unsolicited
 and instructs you to terminate a session. It checks the signature (same JWKS
-path as §12.4, which already pins EdDSA and requires a `kid`), `iss`, `aud`,
+path as §12.4, which already pins EdDSA/ES384 and requires a `kid`), `iss`, `aud`,
 that `events` carries the back-channel-logout key (**the only thing separating a
 logout token from an ID token**), that `nonce` is *absent* (its presence is how
 an ID token gets replayed as one), that something is named, and freshness.
@@ -2968,8 +2968,8 @@ for _, r := range result.Refused {
 
 `VerifySet` checks, in order and refusing at the first failure: three base64url
 parts and JSON objects (`malformed`), `typ` `secevent+jwt` (`invalid_type`), `alg`
-exactly `EdDSA`, the `kid` in the configured JWKS — one refetch on a miss, at most
-once a minute — and the Ed25519 signature (`invalid_key`), `iss` (`invalid_issuer`),
+exactly `EdDSA` or `ES384`, the `kid` in the configured JWKS — one refetch on a miss, at most
+once a minute — and the signature under that key, whose type fixes the algorithm (`invalid_key`), `iss` (`invalid_issuer`),
 `aud` (`invalid_audience`), no `exp` / `sub`, an `iat` within the replay window and at most
 300 s ahead, and exactly one event
 (`invalid_request`), then the `jti` against a replay store (`replayed`; seven days

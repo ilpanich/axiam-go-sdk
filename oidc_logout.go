@@ -88,7 +88,7 @@ func (c *Client) LogoutURL(ctx context.Context, params LogoutURLParams) (string,
 // Every check exists because skipping it has a name:
 //
 //  1. Signature, through the same §12.4 JWKS verifier the ID-token path uses
-//     — no second key-fetching path — which already pins EdDSA and requires a
+//     — no second key-fetching path — which already pins EdDSA/ES384 and requires a
 //     kid, so key rotation cannot be defeated by omitting the header.
 //  2. iss/aud: a token minted for another RP is not accepted here.
 //  3. `events` carries the back-channel-logout key. This is what
@@ -159,7 +159,7 @@ func (c *Client) VerifyLogoutToken(ctx context.Context, token string, configurat
 		return VerifiedLogoutToken{}, expiredLogoutToken(err.Error())
 	}
 
-	now := time.Now()
+	now := c.oidcNow()
 	skew := time.Duration(c.session.oidc.clockSkewSec) * time.Second
 	if times.Exp == nil || time.Unix(*times.Exp, 0).Add(skew).Before(now) {
 		return VerifiedLogoutToken{}, expiredLogoutToken("logout token has expired")

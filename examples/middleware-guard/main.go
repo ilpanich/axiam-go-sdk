@@ -85,7 +85,7 @@ func main() {
 
 	// middleware.Middleware wraps the mux with local session verification and
 	// identity injection (§10). It applies the complete §10.1 minimum
-	// local-verification set — EdDSA-pinned signature, REQUIRED exp, honoured
+	// local-verification set — EdDSA/ES384-pinned signature, REQUIRED exp, honoured
 	// nbf, asserted tenant_id, and a bounded 60 s clock skew — and returns
 	// standardized 401/403 JSON before the handler runs on any failure.
 	//

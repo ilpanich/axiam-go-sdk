@@ -57,7 +57,7 @@ var errNoJWKS = errors.New("jwks: no JWKS has been fetched successfully")
 var errJWKSStale = errors.New("jwks: the held JWKS is older than its TTL plus 300 s and no refresh has succeeded")
 
 // Verifier fetches, caches, and locally verifies AXIAM access tokens against
-// the organization-wide EdDSA JWKS (D-06). It is the shared local-verify
+// the organization-wide JWKS (D-06). It is the shared local-verify
 // primitive consumed by the net/http middleware (Plan 05).
 //
 // The cache (CONTRACT.md §12.4 rule 2, contract 1.69): the held set answers
@@ -356,43 +356,56 @@ func (v *Verifier) fetch(ctx context.Context, held jwk.Set, heldETag string) (se
 	// document holds (hasJWK above).
 	set = jwk.NewSet()
 	for _, raw := range doc.Keys {
-		if key, ok := usableKey(raw); ok {
+		if key, ok := UsableKey(raw); ok {
 			_ = set.AddKey(key)
 		}
 	}
 	return set, sanitizeETag(resp.Header.Get("ETag")), ttl, false, nil
 }
 
-// usableKey parses one JWKS entry, ok only for an Ed25519 signing key
-// (CONTRACT.md §12.4 rule 1): kty "OKP", crv "Ed25519" and an alg that is
-// "EdDSA" or absent. A present alg that is empty, null, not a string or any
-// other value makes the key unusable. The key returned always carries the alg,
-// which the key-set verification requires to equal the token header's.
-func usableKey(raw json.RawMessage) (jwk.Key, bool) {
-	if !IsEdDSASigningKey(raw) {
-		return nil, false
-	}
-	key, err := jwk.ParseKey(raw)
-	if err != nil || key.Set(jwk.AlgorithmKey, jwa.EdDSA()) != nil {
-		return nil, false
-	}
-	return key, true
-}
-
-// IsEdDSASigningKey applies usableKey's member checks to one JWKS entry.
-func IsEdDSASigningKey(raw json.RawMessage) bool {
+// UsableKey parses one JWKS entry, ok only for a signing key of the two
+// algorithms of CONTRACT.md §12.4 rule 1: kty "OKP" with crv "Ed25519"
+// (EdDSA), or kty "EC" with crv "P-384" (ES384). The key type decides the
+// algorithm; a present alg that is empty, null, not a string or any other value
+// than that one makes the key unusable. The key returned always carries the
+// alg, which verification requires to equal the token header's.
+func UsableKey(raw json.RawMessage) (jwk.Key, bool) {
 	var members map[string]json.RawMessage
 	if json.Unmarshal(raw, &members) != nil {
-		return false
+		return nil, false
 	}
 	is := func(name, want string) bool {
 		var s string // a JSON null leaves it empty
 		return json.Unmarshal(members[name], &s) == nil && s == want
 	}
-	if _, present := members["alg"]; present && !is("alg", "EdDSA") {
-		return false
+	var alg jwa.SignatureAlgorithm
+	switch {
+	case is("kty", "OKP") && is("crv", "Ed25519"):
+		alg = jwa.EdDSA()
+	case is("kty", "EC") && is("crv", "P-384"):
+		alg = jwa.ES384()
+	default:
+		return nil, false
 	}
-	return is("kty", "OKP") && is("crv", "Ed25519")
+	if _, present := members["alg"]; present && !is("alg", alg.String()) {
+		return nil, false
+	}
+	key, err := jwk.ParseKey(raw)
+	if err != nil || key.Set(jwk.AlgorithmKey, alg) != nil {
+		return nil, false
+	}
+	return key, true
+}
+
+// acceptedAlg is the compile-time list of CONTRACT.md §12.4 rule 1.
+func acceptedAlg(alg jwa.SignatureAlgorithm) bool {
+	return alg == jwa.EdDSA() || alg == jwa.ES384()
+}
+
+// keyIsFor reports whether key, as UsableKey returned it, verifies alg.
+func keyIsFor(key jwk.Key, alg jwa.SignatureAlgorithm) bool {
+	own, ok := key.Algorithm()
+	return ok && own.String() == alg.String()
 }
 
 // hasJWK reports whether keys holds at least one JSON object with a string
@@ -448,7 +461,7 @@ func ttlFrom(h http.Header) time.Duration {
 
 // VerifyAccessToken is the full CONTRACT.md §10.1 local-verification entry
 // point, and the one every guard in this SDK routes through: it verifies the
-// signature (rule 1, alg pinned to EdDSA BEFORE any key lookup) and then
+// signature (rule 1, alg pinned to EdDSA and ES384 BEFORE any key lookup) and then
 // applies rules 2–7 via ValidateClaims — required exp, honoured nbf, asserted
 // tenant_id, conditional iss/aud, all under the single named ClockSkewLeeway.
 //
@@ -573,8 +586,8 @@ func requireAccessTokenHeader(token []byte) error {
 // against the cached JWKS, returning the token's Claims without applying any
 // claim policy whatsoever.
 //
-// The protected header's alg is checked against an explicit EdDSA allowlist
-// BEFORE any keyset lookup — the token's own alg header never selects the
+// The protected header's alg is checked against the explicit EdDSA / ES384
+// allowlist BEFORE any keyset lookup — the token's own alg header never selects the
 // verification algorithm (algorithm-confusion defense). An unknown or
 // missing kid triggers one forced JWKS refetch and a single retry, at most
 // once per 60 s cooldown window across all tokens (CONTRACT.md §12.4 rule 2);
@@ -595,18 +608,22 @@ func (v *Verifier) VerifySignatureOnlyUnchecked(ctx context.Context, token []byt
 	}
 
 	// Fail closed if the message carries no signatures: an empty loop would
-	// otherwise skip the EdDSA allowlist entirely and fall through to keyset
-	// verification, silently violating the "only EdDSA, checked BEFORE any
-	// keyset lookup" invariant above (WR-02).
+	// otherwise skip the allowlist entirely and fall through to keyset
+	// verification, silently violating the "checked BEFORE any keyset lookup"
+	// invariant above (WR-02).
 	sigs := msg.Signatures()
 	if len(sigs) == 0 {
 		return Claims{}, fmt.Errorf("jwks: token has no signatures")
 	}
+	var alg jwa.SignatureAlgorithm
+	var kid string
 	for _, sig := range sigs {
-		alg, ok := sig.ProtectedHeaders().Algorithm()
-		if !ok || alg != jwa.EdDSA() {
-			return Claims{}, fmt.Errorf("jwks: unexpected alg %q: only EdDSA is accepted", alg.String())
+		headerAlg, ok := sig.ProtectedHeaders().Algorithm()
+		if !ok || !acceptedAlg(headerAlg) {
+			return Claims{}, fmt.Errorf("jwks: unexpected alg %q: only EdDSA and ES384 are accepted", headerAlg.String())
 		}
+		alg = headerAlg
+		kid, _ = sig.ProtectedHeaders().KeyID()
 	}
 
 	// Unknown kid (or a key rotated since the set was fetched), or no usable
@@ -630,7 +647,11 @@ func (v *Verifier) VerifySignatureOnlyUnchecked(ctx context.Context, token []byt
 			}
 			return Claims{}, fmt.Errorf("jwks: token signature invalid after forced refetch: %w", retryErr)
 		}
-		payload = p
+		payload, keySet = p, refreshed
+	}
+	// The key type, not the header, decides the algorithm (§12.4 rule 1).
+	if key, ok := keySet.LookupKeyID(kid); !ok || !keyIsFor(key, alg) {
+		return Claims{}, fmt.Errorf("jwks: unexpected alg %q: the key named by kid is for another algorithm", alg.String())
 	}
 
 	return parseClaims(payload)
@@ -645,11 +666,12 @@ func (v *Verifier) VerifySignatureOnlyUnchecked(ctx context.Context, token []byt
 var (
 	// ErrNoSignatures reports a JWS message carrying zero signatures.
 	ErrNoSignatures = errors.New("jwks: token has no signatures")
-	// ErrUnexpectedAlg reports a protected-header `alg` other than EdDSA
-	// (including "none" and a missing alg header) — checked BEFORE any
+	// ErrUnexpectedAlg reports a protected-header `alg` other than EdDSA or
+	// ES384 (including "none" and a missing alg header), or one the key named by
+	// kid is not for — checked BEFORE any
 	// keyset lookup, so the token can never select its own verification
 	// algorithm.
-	ErrUnexpectedAlg = errors.New("jwks: unexpected alg: only EdDSA is accepted")
+	ErrUnexpectedAlg = errors.New("jwks: unexpected alg: only EdDSA and ES384 are accepted")
 	// ErrUnknownKid reports a missing `kid` header, or a `kid` still not
 	// present in the key set after exactly one forced refetch.
 	ErrUnknownKid = errors.New("jwks: kid missing or unknown, even after one forced refetch")
@@ -687,11 +709,13 @@ func (v *Verifier) VerifyPayload(ctx context.Context, token []byte) ([]byte, err
 	}
 
 	var kid string
+	var alg jwa.SignatureAlgorithm
 	for _, sig := range sigs {
-		alg, ok := sig.ProtectedHeaders().Algorithm()
-		if !ok || alg != jwa.EdDSA() {
-			return nil, fmt.Errorf("%w: got %s", ErrUnexpectedAlg, algOrNone(alg, ok))
+		headerAlg, ok := sig.ProtectedHeaders().Algorithm()
+		if !ok || !acceptedAlg(headerAlg) {
+			return nil, fmt.Errorf("%w: got %s", ErrUnexpectedAlg, algOrNone(headerAlg, ok))
 		}
+		alg = headerAlg
 		if k, ok := sig.ProtectedHeaders().KeyID(); ok && k != "" {
 			kid = k
 		}
@@ -707,7 +731,10 @@ func (v *Verifier) VerifyPayload(ctx context.Context, token []byte) ([]byte, err
 		return nil, err
 	}
 
-	payload, verifyErr := jws.Verify(token, jws.WithKey(jwa.EdDSA(), key))
+	if !keyIsFor(key, alg) {
+		return nil, fmt.Errorf("%w: the key named by kid is not for %s", ErrUnexpectedAlg, alg)
+	}
+	payload, verifyErr := jws.Verify(token, jws.WithKey(alg, key))
 	if verifyErr != nil {
 		return nil, fmt.Errorf("%w: %v", ErrSignatureInvalid, verifyErr)
 	}

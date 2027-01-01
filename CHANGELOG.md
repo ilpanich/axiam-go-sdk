@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   repeated failures are logged. New: `RevocationFeed.WithCustomCA`, `WithLogger`.
 - The SSF receiver fetches keys once for all SETs that wait, and a caller that cancels
   `VerifySet` or `Poll` no longer stops the fetch or blocks genuine SETs for a minute.
+- `ES384` (P-384) is accepted beside `EdDSA` for access, ID and logout tokens, SETs and DPoP
+  proofs, and the key's type, not the header, decides the algorithm. A DPoP proof whose header
+  names another algorithm than its key's, or whose `jti` exceeds 256 bytes, is refused, and
+  replay records are kept 5 s past the window.
 
 ## [1.9.0] - 2026-12-31
 

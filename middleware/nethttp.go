@@ -72,7 +72,7 @@ type errorBody struct {
 // Local verification applies the COMPLETE CONTRACT.md §10.1 minimum
 // local-verification set, every rule of which fails closed:
 //
-//  1. signature   — alg pinned to EdDSA BEFORE any key lookup, so `alg: none`
+//  1. signature   — alg pinned to EdDSA/ES384 BEFORE any key lookup, so `alg: none`
 //     and HS-family confusion are rejected without consulting a
 //     key.
 //

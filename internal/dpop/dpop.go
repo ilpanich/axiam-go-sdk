@@ -54,6 +54,16 @@ import (
 // bare 60 three call frames deep is a number nobody ever revisits.
 const IatLeeway = 60 * time.Second
 
+// maxJtiBytes bounds the jti a proof may carry (§21.7.2), and replayMargin is
+// how long past the freshness window its record is kept.
+const (
+	maxJtiBytes  = 256
+	replayMargin = 5 * time.Second
+)
+
+// sweepInterval is how often InMemoryJtiStore drops expired entries.
+const sweepInterval = 10 * time.Second
+
 // privateJWKMembers are RFC 9449 §4.3's private key material, which must never
 // appear in a proof's embedded public jwk. "k" is the symmetric-key member:
 // its presence means the "public key" is a shared secret.
@@ -96,6 +106,8 @@ type JtiStore interface {
 type InMemoryJtiStore struct {
 	mu   sync.Mutex
 	seen map[string]time.Time
+	// swept is when expired entries were last dropped.
+	swept time.Time
 }
 
 // NewInMemoryJtiStore returns an empty store.
@@ -108,9 +120,10 @@ func (s *InMemoryJtiStore) Claim(jti string, expiresAt time.Time) bool {
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Prune under the same lock as the insert. Entries only ever live for the
-	// freshness window, so this stays small with no background goroutine.
-	if len(s.seen) > 128 {
+	// Prune under the same lock as the insert, at intervals rather than on
+	// every claim. Nothing live is ever evicted.
+	if now.Sub(s.swept) >= sweepInterval {
+		s.swept = now
 		for k, v := range s.seen {
 			if !v.After(now) {
 				delete(s.seen, k)
@@ -225,10 +238,12 @@ func expectedAlg(raw map[string]any) (jwa.SignatureAlgorithm, error) {
 		return jwa.PS256(), nil
 	case kty == "EC" && crv == "P-256":
 		return jwa.ES256(), nil
+	case kty == "EC" && crv == "P-384":
+		return jwa.ES384(), nil
 	case kty == "OKP" && crv == "Ed25519":
 		return jwa.EdDSA(), nil
 	default:
-		return jwa.SignatureAlgorithm{}, fmt.Errorf("%w (kty=%q, crv=%q; permitted: ES256, EdDSA, PS256)",
+		return jwa.SignatureAlgorithm{}, fmt.Errorf("%w (kty=%q, crv=%q; permitted: ES256, ES384, EdDSA, PS256)",
 			ErrUnsupportedKey, kty, crv)
 	}
 }
@@ -331,6 +346,10 @@ func VerifyProof(proof string, req Request, store JtiStore) (string, error) {
 		return "", err
 	}
 
+	if name, _ := header["alg"].(string); name != alg.String() {
+		return "", fmt.Errorf("%w: header alg %q is not the key's algorithm %s", ErrUnsupportedKey, name, alg)
+	}
+
 	// Check 3 (second half) — the signature verifies under that key.
 	keyBytes, err := json.Marshal(rawJWK)
 	if err != nil {
@@ -412,8 +431,11 @@ func VerifyProof(proof string, req Request, store JtiStore) (string, error) {
 	if claims.JTI == "" {
 		return "", fmt.Errorf("%w: jti is missing", ErrMalformedProof)
 	}
-	// One second past the window, which includes its far end.
-	if !store.Claim(claims.JTI, iat.Add(leeway+time.Second)) {
+	if len(claims.JTI) > maxJtiBytes {
+		return "", fmt.Errorf("%w: jti is longer than %d bytes", ErrMalformedProof, maxJtiBytes)
+	}
+	// The record outlives the window, whose far end is included, by a margin.
+	if !store.Claim(claims.JTI, iat.Add(leeway+replayMargin)) {
 		return "", ErrReplayedProof
 	}
 

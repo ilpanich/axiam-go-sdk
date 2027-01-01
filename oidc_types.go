@@ -108,7 +108,7 @@ type OidcConfiguration struct {
 	// supports.
 	SubjectTypesSupported []string `json:"subject_types_supported"`
 	// IDTokenSigningAlgValuesSupported is informational only: §12.4 rule 1
-	// pins verification to EdDSA regardless of what appears here.
+	// pins verification to EdDSA and ES384 regardless of what appears here.
 	IDTokenSigningAlgValuesSupported []string `json:"id_token_signing_alg_values_supported"`
 	// ScopesSupported lists scopes the server supports.
 	ScopesSupported []string `json:"scopes_supported"`

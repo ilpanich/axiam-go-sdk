@@ -16,7 +16,7 @@ import (
 // module never need to import an internal/ package directly.
 //
 // Use JWKSVerifier.VerifyAccessToken: it applies the complete §10.1 minimum
-// local-verification set (EdDSA-pinned signature, REQUIRED exp, honoured nbf,
+// local-verification set (EdDSA/ES384-pinned signature, REQUIRED exp, honoured nbf,
 // asserted tenant_id, conditional iss/aud, bounded clock skew).
 //
 // JWKSVerifier.VerifySignatureOnlyUnchecked is the raw signature-only

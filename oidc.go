@@ -200,6 +200,8 @@ type oidcState struct {
 	clientSecret Sensitive // empty for a public client
 	discoveryTTL time.Duration
 	clockSkewSec int
+	// now is a testing seam for token time checks; nil means time.Now.
+	now func() time.Time
 
 	discoveryMu    sync.Mutex
 	discoveryDoc   *OidcConfiguration
@@ -1165,4 +1167,12 @@ func (c *Client) completeFederationSession(
 		ExpiresIn:   wire.ExpiresIn,
 		RedirectURI: wire.RedirectURI,
 	}, nil
+}
+
+// oidcNow is the clock token time claims are judged against.
+func (c *Client) oidcNow() time.Time {
+	if now := c.session.oidc.now; now != nil {
+		return now()
+	}
+	return time.Now()
 }

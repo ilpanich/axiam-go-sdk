@@ -462,7 +462,7 @@ func TestThumbprintRefusesNonStringMembers(t *testing.T) {
 // naming no curve at all.
 func TestUnpermittedCurvesAreRefused(t *testing.T) {
 	for _, jwk := range []map[string]any{
-		{"kty": "EC", "crv": "P-384"},
+		{"kty": "EC", "crv": "P-521"},
 		{"kty": "EC"},
 		{"kty": "OKP", "crv": "X25519"},
 		{"kty": "oct"},

@@ -14,6 +14,8 @@ import (
 // Groups names every group of the vector file and the package whose tests run
 // it. A group that is not listed fails this package's own test.
 var Groups = map[string]string{
+	"dpop_algorithms": "axiam",
+	"jws":             "axiam and internal/jwks",
 	"manifest_grants": "axiam",
 	"reactor_events":  "amqp",
 	"revocation_feed": "axiam",
