@@ -20,7 +20,22 @@ Official Go client SDK for [AXIAM](https://github.com/ilpanich/axiam) — Access
 
 ## Contract conformance
 
-This SDK conforms to **contract 1.76** (§34.20), the client side of AXIAM 1.9.0:
+This SDK conforms to **contract 1.77** (§34.21):
+
+- **Breaking:** every address is `https` (loopback excepted, [below](#https-only-and-what-a-custom-ca-does-6-contract-177));
+  role grants whose effect or scopes differ from the manifest are now drift; a resource id given to
+  `RequireAccess`, and a UMA resource set id, must be a UUID; `VerifyPossession` refuses a verdict that
+  is not valid.
+- `ES384` beside `EdDSA`; DPoP proofs with `PS256`, `ES256`, `ES384` or `EdDSA`, each bound to its key type.
+- `BatchCheck` **splits** more than 100 checks into ordered requests and fails whole; an action or
+  scope is at most 256 bytes.
+- **Type-level guards: this SDK has none** (§11.2 rule 14). Every guard is a handler wrapper applied
+  to one route.
+- A custom CA adds to the system roots on REST, gRPC, the feeds and AMQP.
+- The revocation feed is fetched in the background, one request at a time, with the client or custom
+  CA it was given (§10.4.1).
+
+It conforms to **contract 1.76** (§34.20), the client side of AXIAM 1.9.0:
 
 - **Needs AXIAM 1.9.0 or later:** `client.EmailTemplates()` (eight operations) and
   `client.Privacy().GetOIDCConsentClient`. The new optional members are empty from an older server.
@@ -2857,7 +2872,7 @@ already covering:
 
 ```go
 mux.Handle("GET /tool", middleware.RequireAccess(
-    client, "mcp:invoke", middleware.StaticResource("tool-1"),
+    client, "mcp:invoke", middleware.StaticResource("d0c00000-0000-4000-8000-0000000000a1"),
     middleware.WithScope("mcp:tools"),
     middleware.WithRequireResourceMetadataURL(metadata.MetadataURL),
 )(toolHandler))
