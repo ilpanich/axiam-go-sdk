@@ -890,7 +890,13 @@ func discriminated(n *schemaNode) (string, []unionArm, bool) {
 	return tag, arms, true
 }
 
+// nestedSecretSchemas are the schemas that hold secrets and travel inside other
+// bodies (CONTRACT §5.2 rule 4). The registry names top-level fields only.
+var nestedSecretSchemas = map[string][]string{"FactorProof": {"state_token", "totp_code"}}
+
 // sensitiveFields maps a schema name to the fields the registry marks secret.
+// A schema holding a nested secret schema gets an entry under "", which names no
+// field and gives it the wire twin that unwraps the nested one.
 func sensitiveFields() map[string]map[string]bool {
 	out := map[string]map[string]bool{}
 	add := func(schema string, fields []string) {
@@ -909,6 +915,20 @@ func sensitiveFields() map[string]map[string]bool {
 		for _, op := range ns.Operations {
 			add(op.RequestSchema, op.SensitiveRequestFields)
 			add(op.Response.Schema, op.SensitiveResponseFields)
+		}
+	}
+	for name, fields := range nestedSecretSchemas {
+		add(name, fields)
+	}
+	for _, name := range schemaClosure() {
+		node := schemaByName(name)
+		if node == nil {
+			continue
+		}
+		for _, property := range node.Properties {
+			if _, nested := nestedSecretSchemas[strings.TrimPrefix(goType(property), "*")]; nested {
+				add(name, []string{""})
+			}
 		}
 	}
 	return out
@@ -956,6 +976,9 @@ func requestSchemas() map[string]bool {
 				out[strings.TrimPrefix(op.RequestSchema, "[]")] = true
 			}
 		}
+	}
+	for name := range nestedSecretSchemas {
+		out[name] = true
 	}
 	return out
 }
@@ -1553,6 +1576,9 @@ func emitWireTwin(b *strings.Builder, typeName, schemaName string, props map[str
 		if secrets[f] {
 			typ = "string"
 		}
+		if _, nested := nestedSecretSchemas[strings.TrimPrefix(goType(props[f]), "*")]; nested {
+			typ = "*" + camel(strings.TrimPrefix(goType(props[f]), "*")) + "Wire"
+		}
 		if w := refusingWireType(props[f]); w != "" {
 			if !required[f] || explicitNullFields[schemaName][f] {
 				panic("an optional refusing union is not supported: " + typeName + "." + f)
@@ -1590,6 +1616,10 @@ func emitWireTwin(b *strings.Builder, typeName, schemaName string, props map[str
 			}
 			continue
 		}
+		if _, nested := nestedSecretSchemas[strings.TrimPrefix(goType(props[f]), "*")]; nested {
+			b.WriteString(fmt.Sprintf("\t\t%s: v.%s.wire(),\n", pascal(f), pascal(f)))
+			continue
+		}
 		if w := refusingWireType(props[f]); w != "" {
 			b.WriteString(fmt.Sprintf("\t\t%s: %s(v.%s),\n", pascal(f), w, pascal(f)))
 			continue
@@ -1597,6 +1627,11 @@ func emitWireTwin(b *strings.Builder, typeName, schemaName string, props map[str
 		b.WriteString(fmt.Sprintf("\t\t%s: v.%s,\n", pascal(f), pascal(f)))
 	}
 	b.WriteString("\t}\n}\n\n")
+
+	if _, nested := nestedSecretSchemas[typeName]; nested {
+		b.WriteString(fmt.Sprintf("// wire is toWire for an optional member.\n"+
+			"func (v *%s) wire() *%s {\n\tif v == nil {\n\t\treturn nil\n\t}\n\tout := v.toWire()\n\treturn &out\n}\n\n", typeName, wire))
+	}
 }
 
 // ---------------------------------------------------------------------------

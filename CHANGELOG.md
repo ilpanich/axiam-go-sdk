@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `IntrospectionResult` carries `Cnf`, `Aud` and `Permissions`, nil when the response omits them.
 - The MCP middleware exempts the metadata URL's path from authentication only when it is a
   `/.well-known/oauth-protected-resource` path.
+- `FactorProof.TOTPCode` and `StateToken` are `Sensitive`.
 
 ## [1.9.0] - 2026-12-31
 

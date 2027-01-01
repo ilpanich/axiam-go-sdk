@@ -1794,14 +1794,55 @@ type EncryptedExport struct {
 
 // FactorProof Proof of a second factor the account already has: either `totp_code`, or
 // `state_token` and `response`.
+//
+// Every field is optional: what you leave nil is omitted from the wire
+// request entirely rather than sent as null.
 type FactorProof struct {
 	// Response The authenticator's answer to that challenge.
 	Response map[string]any `json:"response,omitempty"`
 	// StateToken The `state_token` of `POST /api/v1/auth/webauthn/step-up/start`.
-	StateToken *string `json:"state_token,omitempty"`
+	//
+	// Secret. Redacted from every fmt verb, log line and JSON rendering; the
+	// raw value never leaves this package except on the wire.
+	StateToken *Sensitive `json:"state_token,omitempty"`
 	// TOTPCode A code of the account's authenticator app. Each works once, so the one
 	// used to sign in does not.
-	TOTPCode *string `json:"totp_code,omitempty"`
+	//
+	// Secret. Redacted from every fmt verb, log line and JSON rendering; the
+	// raw value never leaves this package except on the wire.
+	TOTPCode *Sensitive `json:"totp_code,omitempty"`
+}
+
+// factorProofWire is the outbound twin of FactorProof: plain strings where the public type
+// holds a Sensitive.
+//
+// It exists because Sensitive.MarshalJSON emits "[SENSITIVE]" — marshalling
+// the public type directly would send the placeholder to the server.
+type factorProofWire struct {
+	Response   map[string]any `json:"response,omitempty"`
+	StateToken *string        `json:"state_token,omitempty"`
+	TOTPCode   *string        `json:"totp_code,omitempty"`
+}
+
+// toWire unwraps the secret fields of a FactorProof for the socket.
+//
+// One of the few places a §27 secret is unwrapped, so "put a secret on the
+// wire" stays a greppable call rather than fourteen (§7 rule 4).
+func (v FactorProof) toWire() factorProofWire {
+	return factorProofWire{
+		Response:   v.Response,
+		StateToken: exposeOptional(v.StateToken),
+		TOTPCode:   exposeOptional(v.TOTPCode),
+	}
+}
+
+// wire is toWire for an optional member.
+func (v *FactorProof) wire() *factorProofWire {
+	if v == nil {
+		return nil
+	}
+	out := v.toWire()
+	return &out
 }
 
 // FailurePolicy What the server does when an interceptor does not produce a usable reply
@@ -2853,12 +2894,12 @@ type OIDCAuthorizeRequest struct {
 // It exists because Sensitive.MarshalJSON emits "[SENSITIVE]" — marshalling
 // the public type directly would send the placeholder to the server.
 type oidcAuthorizeRequestWire struct {
-	ConfigID        uuid.UUID    `json:"config_id"`
-	CurrentPassword *string      `json:"current_password,omitempty"`
-	FactorProof     *FactorProof `json:"factor_proof,omitempty"`
-	Nonce           string       `json:"nonce"`
-	RedirectURI     string       `json:"redirect_uri"`
-	State           *string      `json:"state,omitempty"`
+	ConfigID        uuid.UUID        `json:"config_id"`
+	CurrentPassword *string          `json:"current_password,omitempty"`
+	FactorProof     *factorProofWire `json:"factor_proof,omitempty"`
+	Nonce           string           `json:"nonce"`
+	RedirectURI     string           `json:"redirect_uri"`
+	State           *string          `json:"state,omitempty"`
 }
 
 // toWire unwraps the secret fields of a OIDCAuthorizeRequest for the socket.
@@ -2869,7 +2910,7 @@ func (v OIDCAuthorizeRequest) toWire() oidcAuthorizeRequestWire {
 	return oidcAuthorizeRequestWire{
 		ConfigID:        v.ConfigID,
 		CurrentPassword: exposeOptional(v.CurrentPassword),
-		FactorProof:     v.FactorProof,
+		FactorProof:     v.FactorProof.wire(),
 		Nonce:           v.Nonce,
 		RedirectURI:     v.RedirectURI,
 		State:           v.State,
