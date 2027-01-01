@@ -18,6 +18,8 @@ var Groups = map[string]string{
 	"jws":             "axiam and internal/jwks",
 	"manifest_grants": "axiam",
 	"introspection":   "axiam",
+	"authz_limits":    "axiam",
+	"management_ids":  "axiam",
 	"possession":      "grpc",
 	"url_policy":      "axiam",
 	"reactor_events":  "amqp",

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 
@@ -145,6 +146,9 @@ func (c *AuthzClient) CheckAccess(ctx context.Context, req CheckAccessRequest) (
 //
 // Same refresh-and-retry-once semantics as CheckAccess (§9, §9.3).
 func (c *AuthzClient) CheckAccessDecision(ctx context.Context, req CheckAccessRequest) (CheckAccessResult, error) {
+	if err := checkNames("CheckAccess", req); err != nil {
+		return CheckAccessResult{}, err
+	}
 	wire := req.toWire()
 
 	ctx, mark := sendmark.With(ctx)
@@ -166,7 +170,50 @@ func (c *AuthzClient) CheckAccessDecision(ctx context.Context, req CheckAccessRe
 // BatchCheck evaluates an ordered list of checks; results are returned in
 // the same order as reqs (CONTRACT.md §1). Shares the same
 // UNAUTHENTICATED single-flight-retry behavior as CheckAccess.
+//
+// A list of more than 100 checks is split into requests of 100, sent in order
+// (§11.2 rule 15). The call returns a result for every check or an error.
 func (c *AuthzClient) BatchCheck(ctx context.Context, reqs []CheckAccessRequest) ([]CheckAccessResult, error) {
+	if err := checkNames("BatchCheck", reqs...); err != nil {
+		return nil, err
+	}
+	var results []CheckAccessResult
+	for start := 0; ; start += maxBatchChecks {
+		answered, err := c.batchCheck(ctx, reqs[start:min(start+maxBatchChecks, len(reqs))])
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, answered...)
+		if start+maxBatchChecks >= len(reqs) {
+			return results, nil
+		}
+	}
+}
+
+// The limits of a check (CONTRACT.md §11.2 rule 15).
+const (
+	maxBatchChecks = 100
+	maxNameBytes   = 256
+)
+
+func checkNames(operation string, reqs ...CheckAccessRequest) error {
+	for _, r := range reqs {
+		for field, value := range map[string]string{"action": r.Action, "scope": r.Scope} {
+			if len(value) > maxNameBytes {
+				message := fmt.Sprintf("longer than %d bytes", maxNameBytes)
+				return &axiam.ValidationError{
+					Operation: operation, Status: http.StatusBadRequest,
+					Message: fmt.Sprintf("%s: %s: %s", operation, field, message),
+					Fields:  []axiam.FieldError{{Field: field, Message: message}},
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// batchCheck sends one BatchCheckAccess call.
+func (c *AuthzClient) batchCheck(ctx context.Context, reqs []CheckAccessRequest) ([]CheckAccessResult, error) {
 	wire := make([]*axiamv1.CheckAccessRequest, len(reqs))
 	for i, r := range reqs {
 		wire[i] = r.toWire()
@@ -187,6 +234,9 @@ func (c *AuthzClient) BatchCheck(ctx context.Context, reqs []CheckAccessRequest)
 		}
 	}
 
+	if len(resp.GetResults()) != len(reqs) {
+		return nil, &axiam.NetworkError{Message: fmt.Sprintf("BatchCheck: %d results for %d checks", len(resp.GetResults()), len(reqs))}
+	}
 	results := make([]CheckAccessResult, len(resp.GetResults()))
 	for i, r := range resp.GetResults() {
 		results[i] = mapCheckAccessResult(r)

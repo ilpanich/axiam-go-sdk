@@ -45,6 +45,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The MCP middleware exempts the metadata URL's path from authentication only when it is a
   `/.well-known/oauth-protected-resource` path.
 - `FactorProof.TOTPCode` and `StateToken` are `Sensitive`.
+- `BatchCheck` (REST and gRPC) splits a list of more than 100 checks, and fails whole: a failed
+  request or an answer with another number of results is an error. An action or scope over 256
+  bytes is refused locally. The AMQP requester refuses a request over 65536 bytes before signing.
+- **Breaking.** A UMA resource set id that is not a UUID is refused with a `*NetworkError` before
+  any request.
+- The UMA Protection API sends the PAT as its only credential: no session cookie, CSRF token or
+  refresh.
 
 ## [1.9.0] - 2026-12-31
 

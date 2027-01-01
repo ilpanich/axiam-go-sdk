@@ -150,11 +150,34 @@ func (c *Client) CheckAccessAs(ctx context.Context, subjectID, action, resourceI
 // BatchCheck performs POST /api/v1/authz/check/batch (CONTRACT.md §1),
 // evaluating an ordered list of checks; results are returned in the same
 // order as reqs. Eligible for CF-01's bounded retry (read-only).
+//
+// A list of more than 100 checks is split into requests of 100, sent in order
+// (CONTRACT.md §11.2 rule 15). The call returns a result for every check or an
+// error, never a shorter list.
 func (c *Client) BatchCheck(ctx context.Context, reqs []AccessCheck) ([]AccessResult, error) {
+	if err := checkNames("BatchCheck", reqs...); err != nil {
+		return nil, err
+	}
+	generation := c.SessionGeneration()
+	var results []AccessResult
+	for start := 0; ; start += maxBatchChecks {
+		chunk := reqs[start:min(start+maxBatchChecks, len(reqs))]
+		answered, err := c.batchCheck(ctx, generation, chunk)
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, answered...)
+		if start+maxBatchChecks >= len(reqs) {
+			return results, nil
+		}
+	}
+}
+
+// batchCheck sends one batch_check request.
+func (c *Client) batchCheck(ctx context.Context, generation uint64, reqs []AccessCheck) ([]AccessResult, error) {
 	body := batchCheckRequestBody{Checks: reqs}
 
 	var wire batchCheckResponseWire
-	generation := c.SessionGeneration()
 	err := c.retryReadOnly(ctx, "BatchCheck", func(ctx context.Context, attempt int) error {
 		if err := c.ensureSameSession(generation); err != nil {
 			return err
@@ -169,11 +192,17 @@ func (c *Client) BatchCheck(ctx context.Context, reqs []AccessCheck) ([]AccessRe
 	if err != nil {
 		return nil, err
 	}
+	if len(wire.Results) != len(reqs) {
+		return nil, &NetworkError{Message: fmt.Sprintf("BatchCheck: %d results for %d checks", len(wire.Results), len(reqs))}
+	}
 	return wire.Results, nil
 }
 
 func (c *Client) checkAccessWithRetry(ctx context.Context, req AccessCheck) (AccessResult, error) {
 	if err := c.ensureOpen(); err != nil {
+		return AccessResult{}, err
+	}
+	if err := checkNames("CheckAccess", req); err != nil {
 		return AccessResult{}, err
 	}
 

@@ -67,6 +67,9 @@ const (
 // queue has gone away or Close was called.
 var ErrAuthzRequesterClosed = errors.New("axiam: authz requester is closed")
 
+// maxAuthzRequestBytes is the largest request body the server accepts (§8).
+const maxAuthzRequestBytes = 65536
+
 // AuthzDecision is a verified answer to one AuthzRequest.
 type AuthzDecision struct {
 	// Allowed is the decision. It is true only for a response that verified
@@ -556,6 +559,10 @@ func buildAuthzRequest(key []byte, correlationID, tenantID, subjectID, action, r
 		return nil, fmt.Errorf("axiam: failed to encode authz request: %w", err)
 	}
 	canonical := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	// The server dead-letters a larger request (§8), so it is not signed.
+	if len(canonical)+len(sigMember)+sigHexLength+1 > maxAuthzRequestBytes {
+		return nil, fmt.Errorf("axiam: authz request is larger than %d bytes", maxAuthzRequestBytes)
+	}
 
 	mac := hmac.New(sha256.New, key)
 	mac.Write(canonical)

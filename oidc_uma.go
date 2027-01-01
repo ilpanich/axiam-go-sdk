@@ -65,6 +65,9 @@ func (c *Client) UmaRegisterResource(ctx context.Context, pat Sensitive, resourc
 
 // UmaReadResource performs `GET /uma2/rreg/resource_set/{id}` (§20.1).
 func (c *Client) UmaReadResource(ctx context.Context, pat Sensitive, id string) (ResourceSet, error) {
+	if err := requireUUID("UmaReadResource", "id", id); err != nil {
+		return ResourceSet{}, err
+	}
 	var wire resourceSetWire
 	if err := c.umaProtectionRequest(ctx, http.MethodGet, umaResourcePath(id), pat, nil, &wire); err != nil {
 		return ResourceSet{}, err
@@ -80,6 +83,9 @@ func (c *Client) UmaReadResource(ctx context.Context, pat Sensitive, id string) 
 // folding the current scopes into the payload as a convenience would make
 // removing a scope impossible through this SDK.
 func (c *Client) UmaUpdateResource(ctx context.Context, pat Sensitive, id string, resource ResourceSet) (ResourceSet, error) {
+	if err := requireUUID("UmaUpdateResource", "id", id); err != nil {
+		return ResourceSet{}, err
+	}
 	var wire resourceSetWire
 	if err := c.umaProtectionRequest(ctx, http.MethodPut, umaResourcePath(id), pat, resourceSetToWire(resource), &wire); err != nil {
 		return ResourceSet{}, err
@@ -90,6 +96,9 @@ func (c *Client) UmaUpdateResource(ctx context.Context, pat Sensitive, id string
 // UmaDeleteResource performs `DELETE /uma2/rreg/resource_set/{id}` (§20.1) —
 // deregister a resource set.
 func (c *Client) UmaDeleteResource(ctx context.Context, pat Sensitive, id string) error {
+	if err := requireUUID("UmaDeleteResource", "id", id); err != nil {
+		return err
+	}
 	return c.umaProtectionRequest(ctx, http.MethodDelete, umaResourcePath(id), pat, nil, nil)
 }
 
@@ -272,10 +281,9 @@ func mapUmaGrantError(resp *http.Response) error {
 // umaProtectionRequest performs one Protection API call, PAT-authenticated
 // (§20.2 rule 1).
 //
-// The PAT is set as an explicit Authorization header, which decorateRequest
-// leaves alone — it only fills that header in when it is empty, so an adopted
-// session credential can never displace the caller's PAT. An empty PAT is
-// refused client-side rather than silently sent as the session's token.
+// The PAT is the only credential of the request (§20.2 rule 1): it goes without
+// the session's cookies, CSRF token or adopted bearer, and a 401 refreshes
+// nothing. An empty PAT is refused client-side.
 //
 // body is JSON-encoded when non-nil; out is JSON-decoded from the 2xx body
 // when non-nil (the DELETE 204 case passes nil for both).
@@ -302,8 +310,15 @@ func (c *Client) umaProtectionRequest(ctx context.Context, method, path string, 
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+pat.expose())
+	req.Header.Set("X-Tenant-ID", c.tenantSlug)
+	if c.actingTenant != nil {
+		req.Header.Set("X-Axiam-Tenant", c.actingTenant.String())
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 
-	resp, err := c.doRequest(req)
+	resp, _, err := c.send(req, sendOptions{bare: true, hold: true})
 	if err != nil {
 		return err
 	}

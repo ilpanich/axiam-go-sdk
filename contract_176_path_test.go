@@ -54,12 +54,14 @@ func TestStringPathValueIsOneSegmentEncodedOnce(t *testing.T) {
 	if err := c.EmailTemplates().DeleteOrg(ctx, "a/../b?c#d%e"); err != nil {
 		t.Fatalf("delete_org: %v", err)
 	}
-	if err := c.UmaDeleteResource(ctx, Sensitive(uuid.NewString()), "a/b"); err != nil {
+	// A UMA resource set id is a UUID (§27.4 rule 2, contract 1.77).
+	setID := uuid.NewString()
+	if err := c.UmaDeleteResource(ctx, Sensitive(uuid.NewString()), setID); err != nil {
 		t.Fatalf("uma delete: %v", err)
 	}
 	want := []string{
 		"/api/v1/organizations/" + orgID.String() + "/email-templates/a%2F..%2Fb%3Fc%23d%25e",
-		umaRregPath + "/a%2Fb",
+		umaRregPath + "/" + setID,
 	}
 	got := paths()
 	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
@@ -73,7 +75,10 @@ func TestPathValueThatNamesAnotherRouteIsRefused(t *testing.T) {
 	for _, value := range []string{"", ".", ".."} {
 		calls := map[string]error{
 			"email_templates.delete_tenant": c.EmailTemplates().DeleteTenant(ctx, tenantID, value),
-			"uma delete":                    c.UmaDeleteResource(ctx, Sensitive(uuid.NewString()), value),
+		}
+		var network *NetworkError
+		if err := c.UmaDeleteResource(ctx, Sensitive(uuid.NewString()), value); !errors.As(err, &network) {
+			t.Errorf("uma delete(%q) = %v, want a *NetworkError", value, err)
 		}
 		receiver, err := NewSsfReceiver(c, SsfReceiverConfig{Issuer: "https://issuer.example", Audience: "rp",
 			JWKSURI:             "https://issuer.example/oauth2/jwks",

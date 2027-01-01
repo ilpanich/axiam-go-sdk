@@ -168,7 +168,7 @@ func (s *matrixServer) byDefault(w http.ResponseWriter, r seenRequest) {
 	case r.path == logoutPath:
 		w.WriteHeader(http.StatusNoContent)
 	case strings.HasPrefix(r.path, checkPath):
-		_, _ = w.Write([]byte(`{"allowed":true,"results":[]}`))
+		_, _ = w.Write([]byte(`{"allowed":true,"results":[{"allowed":true}]}`))
 	case r.path == "/oauth2/token":
 		_, _ = w.Write([]byte(`{"access_token":"cc-token","token_type":"Bearer","expires_in":900}`))
 	case r.path == "/oauth2/device_authorization":
