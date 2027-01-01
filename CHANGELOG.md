@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `SECURITY.md` states how to report a vulnerability and which releases are supported.
+
 ## [1.9.0] - 2026-12-31
 
 Contract 1.76, the client side of AXIAM 1.9.0.
