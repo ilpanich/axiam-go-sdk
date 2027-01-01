@@ -891,8 +891,10 @@ func discriminated(n *schemaNode) (string, []unionArm, bool) {
 }
 
 // nestedSecretSchemas are the schemas that hold secrets and travel inside other
-// bodies (CONTRACT §5.2 rule 4). The registry names top-level fields only.
-var nestedSecretSchemas = map[string][]string{"FactorProof": {"state_token", "totp_code"}}
+// bodies (CONTRACT §5.2 rule 4). They are written by hand, each with a wire
+// method answering its <name>Wire type, and are not emitted here: a generated
+// struct would let a caller build both forms of one, or half of one.
+var nestedSecretSchemas = map[string]bool{"FactorProof": true}
 
 // sensitiveFields maps a schema name to the fields the registry marks secret.
 // A schema holding a nested secret schema gets an entry under "", which names no
@@ -917,16 +919,13 @@ func sensitiveFields() map[string]map[string]bool {
 			add(op.Response.Schema, op.SensitiveResponseFields)
 		}
 	}
-	for name, fields := range nestedSecretSchemas {
-		add(name, fields)
-	}
 	for _, name := range schemaClosure() {
 		node := schemaByName(name)
 		if node == nil {
 			continue
 		}
 		for _, property := range node.Properties {
-			if _, nested := nestedSecretSchemas[strings.TrimPrefix(goType(property), "*")]; nested {
+			if nestedSecretSchemas[strings.TrimPrefix(goType(property), "*")] {
 				add(name, []string{""})
 			}
 		}
@@ -976,9 +975,6 @@ func requestSchemas() map[string]bool {
 				out[strings.TrimPrefix(op.RequestSchema, "[]")] = true
 			}
 		}
-	}
-	for name := range nestedSecretSchemas {
-		out[name] = true
 	}
 	return out
 }
@@ -1085,7 +1081,7 @@ func emitModels() string {
 
 	for _, name := range schemaClosure() {
 		node := schemaByName(name)
-		if node == nil {
+		if node == nil || nestedSecretSchemas[name] {
 			continue
 		}
 		typeName := pascal(name)
@@ -1424,6 +1420,10 @@ var inheritDefaultTrueTypes = map[string]bool{
 var schemaNotes = map[string]string{
 	"UserAttributeMap": "\n\nExternalID binds an account to its directory entry, so the attribute it " +
 		"names must be one users cannot write on their own entry (CONTRACT §30.3 rule 11).",
+	"UpdateUserRequest": "\n\nMetadata is a MERGE (RFC 7386), not a replacement: a member you give is " +
+		"set, a null one is removed, the others stay (CONTRACT §27.19).",
+	"AuditVerification": "\n\nOne call covers one page. Do not report the log as verified while " +
+		"NextCursor is set, when SigningEnabled is false, or when Findings is not empty (CONTRACT §27.19).",
 }
 
 func emitStruct(b *strings.Builder, typeName, schemaName string, secrets map[string]bool, outbound, sparse, replacement bool, projected []projectedField) {
@@ -1576,7 +1576,7 @@ func emitWireTwin(b *strings.Builder, typeName, schemaName string, props map[str
 		if secrets[f] {
 			typ = "string"
 		}
-		if _, nested := nestedSecretSchemas[strings.TrimPrefix(goType(props[f]), "*")]; nested {
+		if nestedSecretSchemas[strings.TrimPrefix(goType(props[f]), "*")] {
 			typ = "*" + camel(strings.TrimPrefix(goType(props[f]), "*")) + "Wire"
 		}
 		if w := refusingWireType(props[f]); w != "" {
@@ -1616,7 +1616,7 @@ func emitWireTwin(b *strings.Builder, typeName, schemaName string, props map[str
 			}
 			continue
 		}
-		if _, nested := nestedSecretSchemas[strings.TrimPrefix(goType(props[f]), "*")]; nested {
+		if nestedSecretSchemas[strings.TrimPrefix(goType(props[f]), "*")] {
 			b.WriteString(fmt.Sprintf("\t\t%s: v.%s.wire(),\n", pascal(f), pascal(f)))
 			continue
 		}
@@ -1627,11 +1627,6 @@ func emitWireTwin(b *strings.Builder, typeName, schemaName string, props map[str
 		b.WriteString(fmt.Sprintf("\t\t%s: v.%s,\n", pascal(f), pascal(f)))
 	}
 	b.WriteString("\t}\n}\n\n")
-
-	if _, nested := nestedSecretSchemas[typeName]; nested {
-		b.WriteString(fmt.Sprintf("// wire is toWire for an optional member.\n"+
-			"func (v *%s) wire() *%s {\n\tif v == nil {\n\t\treturn nil\n\t}\n\tout := v.toWire()\n\treturn &out\n}\n\n", typeName, wire))
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1720,7 +1715,7 @@ func operationArgs(ns, opName string, op operation) []arg {
 	if op.RequestBody == "schema" {
 		args = append(args, arg{"body", pascal(op.RequestSchema)})
 	} else if stepUpOps[ns+"."+opName] {
-		args = append(args, arg{"currentPassword", "*Sensitive"})
+		args = append(args, arg{"currentPassword", "*Sensitive"}, arg{"proof", "...ChangeProof"})
 	} else if op.RequestBody == "untyped" {
 		args = append(args, arg{"body", "any"})
 	}
@@ -1793,7 +1788,11 @@ func operationDoc(method, canonical string, op operation) string {
 		text += "\n\ncurrentPassword is the caller's own password (§5.2 rule 4, §27.16 (d)). " +
 			"Pass nil to send no body at all; pass a value to send exactly " +
 			"{\"current_password\": \"...\"}. The server requires it only when the account " +
-			"has a confirmed factor, and answers 401 when it is wrong."
+			"has a confirmed factor, and answers 401 when it is wrong." +
+			"\n\nproof is optional, pass at most one: factor_proof and step_up_token " +
+			"(CONTRACT §5.2 rule 4, contract 1.77), needed for the caller's own account only. " +
+			"An account with a second factor that gives none is refused with " +
+			"*SecondFactorRequired."
 	}
 	if op.Method != "GET" {
 		text += "\n\nNot retried on failure (§27.4 rule 8): every write on this surface is " +
@@ -1982,7 +1981,7 @@ func emitOperation(b *strings.Builder, ns, opName string, op operation, handle s
 			bodyExpr = "body"
 		}
 	} else if stepUpOps[canonical] {
-		bodyExpr = "stepUpBody(currentPassword)"
+		bodyExpr = "stepUpBody(currentPassword, proof...)"
 	} else if op.RequestBody == "untyped" {
 		bodyExpr = "body"
 	}
@@ -2036,7 +2035,11 @@ func emitOperation(b *strings.Builder, ns, opName string, op operation, handle s
 	b.WriteString(fmt.Sprintf("func (a *%s) %s(%s) %s {\n", handle, method, strings.Join(sig, ", "), retSig))
 	var fwd []string
 	for _, a := range args {
-		fwd = append(fwd, a.name)
+		if strings.HasPrefix(a.typ, "...") {
+			fwd = append(fwd, a.name+"...")
+		} else {
+			fwd = append(fwd, a.name)
+		}
 	}
 	if fallible {
 		failure := "return err"

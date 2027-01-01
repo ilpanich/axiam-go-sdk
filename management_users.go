@@ -161,13 +161,13 @@ func (a *UsersAPI) ListMFAMethods(ctx context.Context, userID uuid.UUID) ([]MFAM
 
 // callUsersDeleteMFAMethod builds the users.delete_mfa_method call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
-func (a *UsersAPI) callUsersDeleteMFAMethod(userID uuid.UUID, methodID string, currentPassword *Sensitive) managementCall {
+func (a *UsersAPI) callUsersDeleteMFAMethod(userID uuid.UUID, methodID string, currentPassword *Sensitive, proof ...ChangeProof) managementCall {
 	return managementCall{
 		operation:    "users.delete_mfa_method",
 		method:       http.MethodDelete,
 		pathTemplate: "/api/v1/users/{user_id}/mfa-methods/{method_id}",
 		path:         fmt.Sprintf("/api/v1/users/%s/mfa-methods/%s", userID.String(), url.PathEscape(methodID)),
-		body:         stepUpBody(currentPassword),
+		body:         stepUpBody(currentPassword, proof...),
 	}
 }
 
@@ -178,22 +178,27 @@ func (a *UsersAPI) callUsersDeleteMFAMethod(userID uuid.UUID, methodID string, c
 // {"current_password": "..."}. The server requires it only when the
 // account has a confirmed factor, and answers 401 when it is wrong.
 //
+// proof is optional, pass at most one: factor_proof and step_up_token
+// (CONTRACT §5.2 rule 4, contract 1.77), needed for the caller's own
+// account only. An account with a second factor that gives none is refused
+// with *SecondFactorRequired.
+//
 // Not retried on failure (§27.4 rule 8): every write on this surface is
 // issued exactly once, including the ones that look idempotent.
-func (a *UsersAPI) DeleteMFAMethod(ctx context.Context, userID uuid.UUID, methodID string, currentPassword *Sensitive) error {
-	call := a.callUsersDeleteMFAMethod(userID, methodID, currentPassword)
+func (a *UsersAPI) DeleteMFAMethod(ctx context.Context, userID uuid.UUID, methodID string, currentPassword *Sensitive, proof ...ChangeProof) error {
+	call := a.callUsersDeleteMFAMethod(userID, methodID, currentPassword, proof...)
 	return sendManagementNoContent(ctx, a.c, call)
 }
 
 // callUsersResetMFA builds the users.reset_mfa call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
-func (a *UsersAPI) callUsersResetMFA(userID uuid.UUID, currentPassword *Sensitive) managementCall {
+func (a *UsersAPI) callUsersResetMFA(userID uuid.UUID, currentPassword *Sensitive, proof ...ChangeProof) managementCall {
 	return managementCall{
 		operation:    "users.reset_mfa",
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/users/{user_id}/reset-mfa",
 		path:         fmt.Sprintf("/api/v1/users/%s/reset-mfa", userID.String()),
-		body:         stepUpBody(currentPassword),
+		body:         stepUpBody(currentPassword, proof...),
 	}
 }
 
@@ -204,10 +209,15 @@ func (a *UsersAPI) callUsersResetMFA(userID uuid.UUID, currentPassword *Sensitiv
 // {"current_password": "..."}. The server requires it only when the
 // account has a confirmed factor, and answers 401 when it is wrong.
 //
+// proof is optional, pass at most one: factor_proof and step_up_token
+// (CONTRACT §5.2 rule 4, contract 1.77), needed for the caller's own
+// account only. An account with a second factor that gives none is refused
+// with *SecondFactorRequired.
+//
 // Not retried on failure (§27.4 rule 8): every write on this surface is
 // issued exactly once, including the ones that look idempotent.
-func (a *UsersAPI) ResetMFA(ctx context.Context, userID uuid.UUID, currentPassword *Sensitive) error {
-	call := a.callUsersResetMFA(userID, currentPassword)
+func (a *UsersAPI) ResetMFA(ctx context.Context, userID uuid.UUID, currentPassword *Sensitive, proof ...ChangeProof) error {
+	call := a.callUsersResetMFA(userID, currentPassword, proof...)
 	return sendManagementNoContent(ctx, a.c, call)
 }
 

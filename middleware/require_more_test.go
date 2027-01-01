@@ -52,8 +52,8 @@ func TestRequireAccess_ConcurrentRequests(t *testing.T) {
 				userID = "user-deny"
 			}
 
-			req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/docs/doc-%d", i), nil)
-			req.SetPathValue("id", fmt.Sprintf("doc-%d", i))
+			req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/docs/d0c00000-0000-4000-8000-%012d", i), nil)
+			req.SetPathValue("id", fmt.Sprintf("d0c00000-0000-4000-8000-%012d", i))
 			req = req.WithContext(withUser(req.Context(), &User{UserID: userID, TenantID: "tenant-abc"}))
 
 			w := httptest.NewRecorder()
@@ -104,15 +104,15 @@ func ExampleRequireAccess() {
 	// In a real server this handler chain would additionally be wrapped by
 	// Middleware (CONTRACT.md §10) so UserFromContext has an identity to
 	// find; here we inject one directly to keep the example self-contained.
-	req := httptest.NewRequest(http.MethodGet, "/docs/doc-1", nil)
-	req.SetPathValue("id", "doc-1")
+	req := httptest.NewRequest(http.MethodGet, "/docs/d0c00000-0000-4000-8000-000000000001", nil)
+	req.SetPathValue("id", "d0c00000-0000-4000-8000-000000000001")
 	req = req.WithContext(withUser(req.Context(), &User{UserID: "user-42", TenantID: "tenant-abc"}))
 
 	w := httptest.NewRecorder()
 	guarded.ServeHTTP(w, req)
 	fmt.Println(w.Body.String())
 
-	// Output: document doc-1 for user user-42
+	// Output: document d0c00000-0000-4000-8000-000000000001 for user user-42
 }
 
 // ExampleRequireRole demonstrates a cheaper, local-only role check as an

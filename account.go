@@ -167,10 +167,14 @@ func (c *Client) MfaEnroll(ctx context.Context) (MfaEnrollment, error) {
 // which counts toward lockout, so a 401 is never retried here. Omitted, the
 // key is absent from the body.
 func (c *Client) MfaConfirm(ctx context.Context, totpCode string, currentPassword ...Sensitive) (bool, error) {
+	return c.mfaConfirm(ctx, mfaConfirmBody{TotpCode: totpCode,
+		stepUpRequestWire: stepUpRequestWire{CurrentPassword: optionalSensitive(currentPassword)}})
+}
+
+func (c *Client) mfaConfirm(ctx context.Context, body mfaConfirmBody) (bool, error) {
 	if err := c.ensureOpen(); err != nil {
 		return false, err
 	}
-	body := mfaConfirmBody{TotpCode: totpCode, CurrentPassword: optionalSensitive(currentPassword)}
 
 	resp, err := c.authedPost(ctx, mfaConfirmPath, body)
 	if err != nil {
@@ -191,8 +195,8 @@ func (c *Client) MfaConfirm(ctx context.Context, totpCode string, currentPasswor
 // mfaConfirmBody is the MfaConfirmRequest wire body. CurrentPassword is a plain
 // string only here, at the socket; it is omitted when the caller gave none.
 type mfaConfirmBody struct {
-	TotpCode        string  `json:"totp_code"`
-	CurrentPassword *string `json:"current_password,omitempty"`
+	TotpCode string `json:"totp_code"`
+	stepUpRequestWire
 }
 
 // optionalSensitive unwraps the optional trailing Sensitive of a variadic

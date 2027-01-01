@@ -148,10 +148,10 @@ type webauthnChallengeWire struct {
 }
 
 type webauthnRegisterFinishBody struct {
-	StateToken      string          `json:"state_token"`
-	CredentialName  string          `json:"credential_name"`
-	Response        json.RawMessage `json:"response"`
-	CurrentPassword *string         `json:"current_password,omitempty"`
+	StateToken     string          `json:"state_token"`
+	CredentialName string          `json:"credential_name"`
+	Response       json.RawMessage `json:"response"`
+	stepUpRequestWire
 }
 
 type webauthnFinishBody struct {
@@ -242,6 +242,17 @@ func (c *Client) WebauthnRegisterFinish(
 	response any,
 	currentPassword ...Sensitive,
 ) (WebauthnCredential, error) {
+	return c.webauthnRegisterFinish(ctx, stateToken, credentialName, response,
+		stepUpRequestWire{CurrentPassword: optionalSensitive(currentPassword)})
+}
+
+func (c *Client) webauthnRegisterFinish(
+	ctx context.Context,
+	stateToken Sensitive,
+	credentialName string,
+	response any,
+	proof stepUpRequestWire,
+) (WebauthnCredential, error) {
 	if err := c.ensureOpen(); err != nil {
 		return WebauthnCredential{}, err
 	}
@@ -255,10 +266,10 @@ func (c *Client) WebauthnRegisterFinish(
 	}
 
 	resp, err := c.authedPost(ctx, webauthnRegisterFinishPath, webauthnRegisterFinishBody{
-		StateToken:      stateToken.expose(),
-		CredentialName:  credentialName,
-		Response:        raw,
-		CurrentPassword: optionalSensitive(currentPassword),
+		StateToken:        stateToken.expose(),
+		CredentialName:    credentialName,
+		Response:          raw,
+		stepUpRequestWire: proof,
 	})
 	if err != nil {
 		return WebauthnCredential{}, err
@@ -703,7 +714,7 @@ func mapWebauthnRegisterError(resp *http.Response) error {
 	if netErr, ok := err.(*NetworkError); ok {
 		netErr.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
 	}
-	return err
+	return asSecondFactor(err, resp.StatusCode, body)
 }
 
 // ---------------------------------------------------------------------------

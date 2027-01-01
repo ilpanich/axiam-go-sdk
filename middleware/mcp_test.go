@@ -138,7 +138,7 @@ func buildMCPApp(t *testing.T, verifier jwksVerifier, opts mcpAppOptions) mcpApp
 		if opts.resourceMetadataURL != "" {
 			reqOpts = append(reqOpts, WithRequireResourceMetadataURL(opts.resourceMetadataURL))
 		}
-		mux.Handle("GET /tool", RequireAccess(opts.checker, "mcp:invoke", StaticResource("tool-1"), reqOpts...)(
+		mux.Handle("GET /tool", RequireAccess(opts.checker, "mcp:invoke", StaticResource("d0c00000-0000-4000-8000-0000000000a1"), reqOpts...)(
 			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write([]byte(`{"ok":true}`))
@@ -358,7 +358,7 @@ func TestMCP_403InsufficientScope(t *testing.T) {
 	t.Run("a §11 guard's own missing-identity 401 carries the challenge and picks the vector from the request", func(t *testing.T) {
 		mux := http.NewServeMux()
 		checker := &fakeDecisionChecker{result: axiam.AccessResult{Allowed: true}}
-		mux.Handle("GET /unguarded", RequireAccess(checker, "mcp:invoke", StaticResource("tool-1"),
+		mux.Handle("GET /unguarded", RequireAccess(checker, "mcp:invoke", StaticResource("d0c00000-0000-4000-8000-0000000000a1"),
 			WithRequireResourceMetadataURL(mcpFixtureMetadataURL),
 		)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)

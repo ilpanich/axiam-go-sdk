@@ -24,7 +24,7 @@ func TestProtectedHandler_NoUser(t *testing.T) {
 // via the RequireAccess-wrapped route in main(), which guarantees an
 // identity is present).
 func TestDocHandler_NoUser(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/docs/doc-1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/docs/d0c00000-0000-4000-8000-000000000001", nil)
 	rec := httptest.NewRecorder()
 	docHandler(rec, req)
 	if rec.Code != http.StatusInternalServerError {

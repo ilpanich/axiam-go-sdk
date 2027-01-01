@@ -162,7 +162,7 @@ func TestDocsRoute_RequireAccess(t *testing.T) {
 		t.Fatalf("jws.Sign: %v", err)
 	}
 
-	// A fake authz backend: allow doc-1, deny anything else — lets the same
+	// A fake authz backend: allow d0c00000-0000-4000-8000-000000000001, deny anything else — lets the same
 	// test prove both the allow and deny→403 paths.
 	authzSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
@@ -174,7 +174,7 @@ func TestDocsRoute_RequireAccess(t *testing.T) {
 			t.Errorf("expected subject_id %q on the wire, got %q", "user-123", body.SubjectID)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"allowed": body.ResourceID == "doc-1"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"allowed": body.ResourceID == "d0c00000-0000-4000-8000-000000000001"})
 	}))
 	defer authzSrv.Close()
 
@@ -188,8 +188,8 @@ func TestDocsRoute_RequireAccess(t *testing.T) {
 	guarded := middleware.Middleware(verifier, tenant, middleware.WithExpectedAudience("axiam:user"))(mux)
 
 	t.Run("allowed", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/docs/doc-1", nil)
-		req.SetPathValue("id", "doc-1")
+		req := httptest.NewRequest(http.MethodGet, "/docs/d0c00000-0000-4000-8000-000000000001", nil)
+		req.SetPathValue("id", "d0c00000-0000-4000-8000-000000000001")
 		req.Header.Set("Authorization", "Bearer "+string(token))
 		rec := httptest.NewRecorder()
 		guarded.ServeHTTP(rec, req)
@@ -197,14 +197,14 @@ func TestDocsRoute_RequireAccess(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
 		}
-		if body := rec.Body.String(); !strings.Contains(body, "doc-1") || !strings.Contains(body, "user-123") {
+		if body := rec.Body.String(); !strings.Contains(body, "d0c00000-0000-4000-8000-000000000001") || !strings.Contains(body, "user-123") {
 			t.Fatalf("expected the response to name the document and user, got %q", body)
 		}
 	})
 
 	t.Run("denied", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/docs/doc-2", nil)
-		req.SetPathValue("id", "doc-2")
+		req := httptest.NewRequest(http.MethodGet, "/docs/d0c00000-0000-4000-8000-000000000002", nil)
+		req.SetPathValue("id", "d0c00000-0000-4000-8000-000000000002")
 		req.Header.Set("Authorization", "Bearer "+string(token))
 		rec := httptest.NewRecorder()
 		guarded.ServeHTTP(rec, req)
@@ -215,7 +215,7 @@ func TestDocsRoute_RequireAccess(t *testing.T) {
 	})
 
 	t.Run("unauthenticated", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/docs/doc-1", nil)
+		req := httptest.NewRequest(http.MethodGet, "/docs/d0c00000-0000-4000-8000-000000000001", nil)
 		rec := httptest.NewRecorder()
 		guarded.ServeHTTP(rec, req)
 

@@ -80,7 +80,10 @@ func sendOnce(ctx context.Context) context.Context {
 // singleUseMembers are the request body members that must not be sent twice:
 // the current password, which the server counts towards a lockout, and proofs
 // that are good for one use.
-var singleUseMembers = []string{"current_password", "totp_code", "state_token", "setup_token", "state", "token"}
+var singleUseMembers = []string{
+	"current_password", "totp_code", "state_token", "setup_token", "state", "token",
+	"factor_proof", "step_up_token",
+}
 
 func isSentOnce(req *http.Request) bool {
 	if req.Context().Value(sentOnceKey{}) != nil {

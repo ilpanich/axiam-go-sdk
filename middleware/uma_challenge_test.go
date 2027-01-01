@@ -102,7 +102,7 @@ func TestUmaChallenge_TicketAsksForTheActionThatWasRefused(t *testing.T) {
 	if len(minter.gotPerms) != 1 {
 		t.Fatalf("expected one requested permission, got %d", len(minter.gotPerms))
 	}
-	if got := minter.gotPerms[0].ResourceID; got != "doc-1" {
+	if got := minter.gotPerms[0].ResourceID; got != "d0c00000-0000-4000-8000-000000000001" {
 		t.Fatalf("expected the refused resource, got %q", got)
 	}
 	if got := minter.gotPerms[0].ResourceScopes; len(got) != 1 || got[0] != "invoices:approve" {

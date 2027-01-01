@@ -887,7 +887,7 @@ func (c *Client) SsoComplete(ctx context.Context, params SsoCompleteParams) (Sso
 	return c.completeFederationSession(
 		ctx,
 		ssoCompletePath,
-		map[string]string{"state": params.State, "code": params.Code},
+		callbackBody(params.State, params.Code, params.CallbackConfigID, params.Iss),
 		"ssoComplete",
 	)
 }
@@ -1021,7 +1021,7 @@ func (c *Client) SsoCompleteOauth2(ctx context.Context, params SsoCompleteOauth2
 	return c.completeFederationSession(
 		ctx,
 		ssoOAuth2CompletePath,
-		map[string]string{"state": params.State, "code": params.Code},
+		callbackBody(params.State, params.Code, params.CallbackConfigID, params.Iss),
 		"ssoCompleteOauth2",
 	)
 }
@@ -1201,4 +1201,17 @@ func (c *Client) oidcNow() time.Time {
 		return now()
 	}
 	return time.Now()
+}
+
+// callbackBody is the body of a federation callback; the optional members are
+// absent when empty (§12.1 rule 12e).
+func callbackBody(state, code, callbackConfigID, iss string) map[string]string {
+	body := map[string]string{"state": state, "code": code}
+	if callbackConfigID != "" {
+		body["callback_config_id"] = callbackConfigID
+	}
+	if iss != "" {
+		body["iss"] = iss
+	}
+	return body
 }

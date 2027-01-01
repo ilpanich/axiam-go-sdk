@@ -47,8 +47,8 @@ func (f *fakeChecker) CheckAccessAs(_ context.Context, subjectID, action, resour
 // reqWithUser builds a GET request carrying user in its context, as if
 // Middleware had already run successfully.
 func reqWithUser(user *User) *http.Request {
-	r := httptest.NewRequest(http.MethodGet, "/docs/doc-1", nil)
-	r.SetPathValue("id", "doc-1")
+	r := httptest.NewRequest(http.MethodGet, "/docs/d0c00000-0000-4000-8000-000000000001", nil)
+	r.SetPathValue("id", "d0c00000-0000-4000-8000-000000000001")
 	if user != nil {
 		r = r.WithContext(withUser(r.Context(), user))
 	}
@@ -248,8 +248,8 @@ func TestRequireAccess_PassesSubjectIDFromContext(t *testing.T) {
 	if checker.gotAction != "documents:read" {
 		t.Fatalf("expected action %q, got %q", "documents:read", checker.gotAction)
 	}
-	if checker.gotResourceID != "doc-1" {
-		t.Fatalf("expected resource id %q, got %q", "doc-1", checker.gotResourceID)
+	if checker.gotResourceID != "d0c00000-0000-4000-8000-000000000001" {
+		t.Fatalf("expected resource id %q, got %q", "d0c00000-0000-4000-8000-000000000001", checker.gotResourceID)
 	}
 }
 
@@ -279,7 +279,7 @@ func TestRequireAccess_NoScope_PassesNoScopeArgument(t *testing.T) {
 
 func TestRequireAccess_StaticResource(t *testing.T) {
 	checker := &fakeChecker{allowed: true}
-	h := RequireAccess(checker, "settings:read", StaticResource("singleton-settings"))(nopHandler())
+	h := RequireAccess(checker, "settings:read", StaticResource("d0c00000-0000-4000-8000-0000000000b1"))(nopHandler())
 
 	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
 	req = req.WithContext(withUser(req.Context(), testUser()))
@@ -289,7 +289,7 @@ func TestRequireAccess_StaticResource(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", w.Code)
 	}
-	if checker.gotResourceID != "singleton-settings" {
+	if checker.gotResourceID != "d0c00000-0000-4000-8000-0000000000b1" {
 		t.Fatalf("expected the static resource id to be used, got %q", checker.gotResourceID)
 	}
 }
@@ -446,8 +446,8 @@ func TestRequireAccess_RealClientWiring(t *testing.T) {
 	if gotBody.Action != "documents:read" {
 		t.Fatalf("expected action %q on the wire, got %q", "documents:read", gotBody.Action)
 	}
-	if gotBody.ResourceID != "doc-1" {
-		t.Fatalf("expected resource_id %q on the wire, got %q", "doc-1", gotBody.ResourceID)
+	if gotBody.ResourceID != "d0c00000-0000-4000-8000-000000000001" {
+		t.Fatalf("expected resource_id %q on the wire, got %q", "d0c00000-0000-4000-8000-000000000001", gotBody.ResourceID)
 	}
 	if gotBody.Scope != "field-a" {
 		t.Fatalf("expected scope %q on the wire, got %q", "field-a", gotBody.Scope)
@@ -534,7 +534,7 @@ func TestWithRequireLogger_LogsDenialAtDebug(t *testing.T) {
 		t.Fatalf("expected 403, got %d", w.Code)
 	}
 	logged := buf.String()
-	if !strings.Contains(logged, "documents:delete") || !strings.Contains(logged, "doc-1") {
+	if !strings.Contains(logged, "documents:delete") || !strings.Contains(logged, "d0c00000-0000-4000-8000-000000000001") {
 		t.Fatalf("expected the logged line to name the action/resource_id, got: %s", logged)
 	}
 	if strings.Contains(logged, "super-secret-token-value") {

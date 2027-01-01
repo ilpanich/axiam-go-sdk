@@ -333,7 +333,7 @@ func managementError(operation string, resp *http.Response, body []byte) error {
 	case *AuthError:
 		typed.ReasonCode = parseReasonCode(body)
 	}
-	return err
+	return asSecondFactor(err, resp.StatusCode, body)
 }
 
 // describeManagementFailure is a short suffix naming the server's complaint,

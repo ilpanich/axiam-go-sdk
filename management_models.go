@@ -382,6 +382,10 @@ const (
 
 // AuditVerification The result of comparing a part of the audit log with its signatures
 // (TA-25). `axiam_core::audit_evidence` says what it proves and what not.
+//
+// One call covers one page. Do not report the log as verified while
+// NextCursor is set, when SigningEnabled is false, or when Findings is not
+// empty (CONTRACT §27.19).
 type AuditVerification struct {
 	// BatchesVerified Batches whose signature was checked and fits.
 	BatchesVerified int64 `json:"batches_verified"`
@@ -1790,59 +1794,6 @@ type EncryptedExport struct {
 	CiphertextArmored string `json:"ciphertext_armored"`
 	// RecipientKeyID carries the server's recipient_key_id field.
 	RecipientKeyID uuid.UUID `json:"recipient_key_id"`
-}
-
-// FactorProof Proof of a second factor the account already has: either `totp_code`, or
-// `state_token` and `response`.
-//
-// Every field is optional: what you leave nil is omitted from the wire
-// request entirely rather than sent as null.
-type FactorProof struct {
-	// Response The authenticator's answer to that challenge.
-	Response map[string]any `json:"response,omitempty"`
-	// StateToken The `state_token` of `POST /api/v1/auth/webauthn/step-up/start`.
-	//
-	// Secret. Redacted from every fmt verb, log line and JSON rendering; the
-	// raw value never leaves this package except on the wire.
-	StateToken *Sensitive `json:"state_token,omitempty"`
-	// TOTPCode A code of the account's authenticator app. Each works once, so the one
-	// used to sign in does not.
-	//
-	// Secret. Redacted from every fmt verb, log line and JSON rendering; the
-	// raw value never leaves this package except on the wire.
-	TOTPCode *Sensitive `json:"totp_code,omitempty"`
-}
-
-// factorProofWire is the outbound twin of FactorProof: plain strings where the public type
-// holds a Sensitive.
-//
-// It exists because Sensitive.MarshalJSON emits "[SENSITIVE]" — marshalling
-// the public type directly would send the placeholder to the server.
-type factorProofWire struct {
-	Response   map[string]any `json:"response,omitempty"`
-	StateToken *string        `json:"state_token,omitempty"`
-	TOTPCode   *string        `json:"totp_code,omitempty"`
-}
-
-// toWire unwraps the secret fields of a FactorProof for the socket.
-//
-// One of the few places a §27 secret is unwrapped, so "put a secret on the
-// wire" stays a greppable call rather than fourteen (§7 rule 4).
-func (v FactorProof) toWire() factorProofWire {
-	return factorProofWire{
-		Response:   v.Response,
-		StateToken: exposeOptional(v.StateToken),
-		TOTPCode:   exposeOptional(v.TOTPCode),
-	}
-}
-
-// wire is toWire for an optional member.
-func (v *FactorProof) wire() *factorProofWire {
-	if v == nil {
-		return nil
-	}
-	out := v.toWire()
-	return &out
 }
 
 // FailurePolicy What the server does when an interceptor does not produce a usable reply
@@ -6084,6 +6035,9 @@ type UpdateTenant struct {
 }
 
 // UpdateUserRequest is the UpdateUserRequest schema from the server's OpenAPI document.
+//
+// Metadata is a MERGE (RFC 7386), not a replacement: a member you give is
+// set, a null one is removed, the others stay (CONTRACT §27.19).
 //
 // Every field is optional, so this is a SPARSE body: what you leave nil is
 // left unchanged, and is omitted from the wire request entirely rather

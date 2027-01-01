@@ -25,6 +25,9 @@ type UserInfo struct {
 	OrgID             string
 	Email             *string
 	PreferredUsername *string
+	// EmailVerified says whether Email is verified; nil when the server did not
+	// say (§1.1 rule 5).
+	EmailVerified *bool
 }
 
 // UserInfoClient is a typed wrapper over the committed axiam.v1
@@ -83,5 +86,6 @@ func userInfoFromWire(resp *axiamv1.GetUserInfoResponse) UserInfo {
 		OrgID:             resp.GetOrgId(),
 		Email:             resp.Email,
 		PreferredUsername: resp.PreferredUsername,
+		EmailVerified:     resp.EmailVerified,
 	}
 }

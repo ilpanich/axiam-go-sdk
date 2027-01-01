@@ -195,8 +195,10 @@ type startProviderLinkWire struct {
 }
 
 type completeProviderLinkWire struct {
-	State string `json:"state"`
-	Code  string `json:"code"`
+	State            string `json:"state"`
+	Code             string `json:"code"`
+	CallbackConfigID string `json:"callback_config_id,omitempty"`
+	Iss              string `json:"iss,omitempty"`
 }
 
 type unlinkProviderWire struct {
@@ -250,14 +252,32 @@ func (c *Client) StartProviderLink(ctx context.Context, in StartProviderLinkInpu
 // link: without that Client's binding cookie the server answers 401
 // (*AuthError). A 409 (*AuthzError) means the identity is linked to another
 // account. AlreadyLinked == true is a success. Never retried.
-func (c *Client) CompleteProviderLink(ctx context.Context, state string, code Sensitive) (ProviderLinkResult, error) {
+func (c *Client) CompleteProviderLink(ctx context.Context, state string, code Sensitive, callback ...CallbackParams) (ProviderLinkResult, error) {
 	return sendFederationLink[ProviderLinkResult](ctx, c, managementCall{
 		operation:    "federation_links.complete",
 		method:       http.MethodPost,
 		pathTemplate: federationLinksCompletePath,
 		path:         federationLinksCompletePath,
-		body:         completeProviderLinkWire{State: state, Code: code.expose()},
+		body:         completeProviderLinkBody(state, code, callback),
 	})
+}
+
+// CallbackParams are what the provider put on the callback besides code and
+// state (§12.1 rule 12e, contract 1.77), sent as given.
+type CallbackParams struct {
+	// CallbackConfigID is the provider id at the end of the callback path the
+	// browser came back to, when the provider has a callback URL of its own.
+	CallbackConfigID string
+	// Iss is the callback's iss parameter (RFC 9207).
+	Iss string
+}
+
+func completeProviderLinkBody(state string, code Sensitive, callback []CallbackParams) completeProviderLinkWire {
+	wire := completeProviderLinkWire{State: state, Code: code.expose()}
+	if len(callback) > 0 {
+		wire.CallbackConfigID, wire.Iss = callback[0].CallbackConfigID, callback[0].Iss
+	}
+	return wire
 }
 
 // UnlinkProvider performs DELETE /api/v1/users/me/federation-links/{link_id}
@@ -312,6 +332,16 @@ func sendFederationLinkRaw(ctx context.Context, c *Client, call managementCall) 
 type LinkProof struct {
 	password    *Sensitive
 	stepUpToken *Sensitive
+	factor      *FactorProof
+}
+
+// WithFactor is p with the proof of a second factor beside it, which the server
+// asks of an account that has one (§38.1 rule 20, contract 1.77). Use it with
+// StartProviderLinkWithProof, UnlinkProviderWithProof and
+// AcceptProviderLinkOffer.
+func (p LinkProof) WithFactor(factor *FactorProof) LinkProof {
+	p.factor = factor
+	return p
 }
 
 // LinkProofPassword is a proof by the caller's current password (a directory
@@ -334,12 +364,13 @@ func (p LinkProof) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, p.Stri
 
 // wire is the one body member the proof becomes; the other is absent, not null.
 type linkProofWire struct {
-	CurrentPassword *string `json:"current_password,omitempty"`
-	StepUpToken     *string `json:"step_up_token,omitempty"`
+	CurrentPassword *string          `json:"current_password,omitempty"`
+	StepUpToken     *string          `json:"step_up_token,omitempty"`
+	FactorProof     *factorProofWire `json:"factor_proof,omitempty"`
 }
 
 func (p LinkProof) wire(operation string) (linkProofWire, error) {
-	var out linkProofWire
+	out := linkProofWire{FactorProof: p.factor.wire()}
 	switch {
 	case p.password != nil:
 		v := p.password.expose()
@@ -393,13 +424,13 @@ func (c *Client) StartProviderLinkStepUp(ctx context.Context, linkID uuid.UUID, 
 // sign_in_time_missing (use another linked provider or a password) or
 // sign_in_too_old (sign out at the provider and try again). A refused call uses
 // up the state. Sent once.
-func (c *Client) CompleteProviderLinkStepUp(ctx context.Context, state string, code Sensitive) (ProviderLinkStepUp, error) {
+func (c *Client) CompleteProviderLinkStepUp(ctx context.Context, state string, code Sensitive, callback ...CallbackParams) (ProviderLinkStepUp, error) {
 	return sendFederationLink[ProviderLinkStepUp](ctx, c, managementCall{
 		operation:    "federation_links.step_up_complete",
 		method:       http.MethodPost,
 		pathTemplate: stepUpCompletePath,
 		path:         stepUpCompletePath,
-		body:         completeProviderLinkWire{State: state, Code: code.expose()},
+		body:         completeProviderLinkBody(state, code, callback),
 	})
 }
 

@@ -52,6 +52,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   any request.
 - The UMA Protection API sends the PAT as its only credential: no session cookie, CSRF token or
   refresh.
+- `*SecondFactorRequired` (a sub-type of `*AuthzError`), `FactorProof`, `ChangeProof`,
+  `MfaConfirmWithProof`, `WebauthnRegisterFinishWithProof`, `LinkProof.WithFactor` and
+  `WebauthnStepUpStart`. `Users().DeleteMFAMethod` and `ResetMFA` take an optional trailing
+  `ChangeProof`. A request with `factor_proof` or `step_up_token` is sent once.
+- `SsoComplete`, `SsoCompleteOauth2` and the provider-link completions take the callback's
+  `callback_config_id` and `iss`. `UserInfo` carries `EmailVerified`.
+- **Breaking.** `RequireAccess` answers `400 invalid_request`, without a check, to a resource id
+  that is not a UUID.
 
 ## [1.9.0] - 2026-12-31
 

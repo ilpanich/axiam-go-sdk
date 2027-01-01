@@ -1973,6 +1973,38 @@ matters: it *is* `otpauth://…?secret=…`, so it contains the secret it sits b
 Wrapping only the secret would have wrapped nothing — the URI is the field that
 actually reaches a log, because it is the field you hand to a QR renderer.
 
+### A second factor on a change of one's own account (contract 1.77)
+
+An account that already has a factor must prove it beside the password when it changes its factors or
+provider links. Without the proof the answer is `*axiam.SecondFactorRequired` (also an
+`*axiam.AuthzError`); the client stays signed in and nothing was spent.
+
+```go
+_, err := client.MfaConfirm(ctx, newCode, password)
+var second *axiam.SecondFactorRequired
+if errors.As(err, &second) {
+    _, err = client.MfaConfirmWithProof(ctx, newCode, axiam.ChangeProof{
+        CurrentPassword: &password,
+        FactorProof:     axiam.TOTPFactorProof(codeOfTheOldApp),
+    })
+}
+```
+
+For a passkey or security key, sign the challenge of `WebauthnStepUpStart` and pass
+`WebauthnFactorProof(challenge.StateToken, answer)`. `WebauthnRegisterFinishWithProof` takes a
+`ChangeProof` too, `Users().DeleteMFAMethod` and `Users().ResetMFA` take one as a trailing argument,
+and the provider-link calls take `LinkProof.WithFactor`. An account without a password of its own sends
+`ChangeProof.StepUpToken` instead. An account whose password a directory (LDAP, Active Directory)
+holds sends that password as the current password for **every** factor, the first included. None of
+these requests is sent again after a `401`.
+
+### Links in mail (§25.4)
+
+A mailed link carries its token in the URL **fragment** (`…?tenant_id=…#token=…`). An application that
+serves such a page reads the fragment first and the query (older servers) second, takes `tenant_id`
+from the query, and passes both to `VerifyEmail` or `ConfirmPasswordReset`. This SDK parses no such
+link, and a Go server never sees a fragment: the page's own script has to hand it over.
+
 ### `Login` has a third outcome
 
 `LoginResult` gains `MFASetupRequired` and `SetupToken`. The server has always

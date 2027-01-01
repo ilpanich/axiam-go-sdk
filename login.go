@@ -680,7 +680,7 @@ func mapErrorResponse(resp *http.Response) error {
 	if netErr, ok := err.(*NetworkError); ok {
 		netErr.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
 	}
-	return err
+	return asSecondFactor(err, resp.StatusCode, body)
 }
 
 // mapFederationSignInError is mapErrorResponse for a federation sign-in: a

@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/google/uuid"
 	axiam "github.com/ilpanich/axiam-go-sdk"
 )
 
@@ -233,7 +234,9 @@ func RequireAccess(checker AccessChecker, action string, resolve ResourceResolve
 			}
 
 			resourceID, err := resolve(r)
-			if err != nil || resourceID == "" {
+			// A resource id is a UUID: anything else is the request's fault,
+			// not something to ask the server about (§11.2 rules 3 and 16).
+			if err != nil || len(resourceID) != 36 || uuid.Validate(resourceID) != nil {
 				// The resolver is the application's: its error text is logged,
 				// not sent to the caller.
 				if err != nil && cfg.logger != nil {

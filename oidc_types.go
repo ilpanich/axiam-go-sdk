@@ -502,6 +502,11 @@ type SsoCompleteParams struct {
 	State string
 	// Code is the authorization code the IdP redirected back with.
 	Code string
+	// CallbackConfigID is the provider id at the end of the callback path the
+	// browser came back to, when the provider has a callback URL of its own.
+	CallbackConfigID string
+	// Iss is the callback's iss parameter (RFC 9207).
+	Iss string
 }
 
 // SsoCompleteResult is the result of SsoComplete (wire schema
@@ -1142,6 +1147,11 @@ type SsoCompleteOauth2Params struct {
 	State string
 	// Code is the authorization code the provider redirected back with.
 	Code string
+	// CallbackConfigID is the provider id at the end of the callback path the
+	// browser came back to, when the provider has a callback URL of its own.
+	CallbackConfigID string
+	// Iss is the callback's iss parameter (RFC 9207).
+	Iss string
 }
 
 // SsoCompleteHandoffParams are the arguments to SsoCompleteHandoff
