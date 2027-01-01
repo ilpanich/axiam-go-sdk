@@ -51,7 +51,7 @@ var implicitTenantNamespaces = map[string]bool{
 // value, absence keeps it — and §29.8 test 8 asks the same of a response:
 // SamlIdpInfo's two credential ids are null when the slot is empty, and that
 // null must stay distinct from an absent member. §27.15 note 8 (contract 1.60)
-// names the ten nullable members of UpdateFederationConfigRequest: an explicit
+// names the eleven nullable members of UpdateFederationConfigRequest: an explicit
 // null clears each, an omitted one leaves it. They are generated as
 // Nullable[T] (nullable.go) with `omitzero`. A name list rather than a schema
 // rule, because the export spells every optional member ["string","null"] and
@@ -70,7 +70,19 @@ var explicitNullFields = map[string]map[string]bool{
 		"apple_team_id":                 true,
 		"apple_key_id":                  true,
 		"button_icon":                   true,
+		"idp_entity_id":                 true,
 	},
+}
+
+// valueOptionalFields lists request members that contract 1.77 (§27.19 d)
+// made optional but that this SDK already exposed by value. Turning them into
+// pointers would break every caller, so they stay values with `omitempty`: the
+// zero value ("" or 0, neither of which the server accepts) is omitted and the
+// server's default applies.
+var valueOptionalFields = map[string]map[string]bool{
+	"CreateCertificateRequest":  {"key_algorithm": true, "validity_days": true},
+	"SignCertificateCsrRequest": {"validity_days": true},
+	"CreatePgpKeyRequest":       {"algorithm": true},
 }
 
 // callSiteNotes is the call-site documentation the contract makes an SDK repeat
@@ -127,9 +139,9 @@ var callSiteNotes = map[string]string{
 		"leaked key. The key is destroyed. The safe rotation is: issue into next, wait until every " +
 		"SP has refreshed the metadata, then promote.",
 	"federation.update_config": "A SPARSE update (§27.15 note 8): a member left nil, or a " +
-		"Nullable left absent, is not sent and stays as stored. The ten Nullable members " +
+		"Nullable left absent, is not sent and stays as stored. The eleven Nullable members " +
 		"(MetadataURL, IdpSigningCertPEM, IdpMetadataSigningCertPEM, ProviderSlug, the three " +
-		"OAuth2 endpoints, AppleTeamID, AppleKeyID, ButtonIcon) set to NullOf[string]() are sent " +
+		"OAuth2 endpoints, AppleTeamID, AppleKeyID, ButtonIcon, IdpEntityID) set to NullOf[string]() are sent " +
 		"as null and CLEAR the stored value — still under the relational rules: an OAuth2 " +
 		"configuration's three endpoints cannot be cleared (400), and AppleTeamID / AppleKeyID " +
 		"clear only together. The other members cannot be cleared. AllowSha1Signatures and " +
@@ -809,7 +821,7 @@ func emitExternallyTaggedUnion(b *strings.Builder, typeName string, node *schema
 	b.WriteString(goDoc("", typeName, desc))
 	b.WriteString(fmt.Sprintf("type %s struct {\n", typeName))
 	for _, v := range variants {
-		emitField(b, v.Tag, v.Node, false, false, false, false)
+		emitField(b, v.Tag, v.Node, false, false, false, false, false)
 	}
 	b.WriteString("}\n\n")
 	for _, v := range variants {
@@ -1174,7 +1186,7 @@ func emitUnion(b *strings.Builder, typeName string, node *schemaNode, tag string
 	b.WriteString(goDoc("\t", pascal(tag), "is the discriminator: it says which of the fields below are set."))
 	b.WriteString(fmt.Sprintf("\t%s string `json:%q`\n", pascal(tag), tag))
 	for _, f := range order {
-		emitField(b, f, merged[f], false, false, false, false)
+		emitField(b, f, merged[f], false, false, false, false, false)
 	}
 	b.WriteString("}\n\n")
 }
@@ -1287,7 +1299,7 @@ func sendableEmptyList(typ string, required, sparseRequest bool) bool {
 	return sparseRequest && !required && strings.HasPrefix(typ, "[]")
 }
 
-func emitField(b *strings.Builder, name string, node *schemaNode, required, secret, explicitNull, sparseRequest bool) {
+func emitField(b *strings.Builder, name string, node *schemaNode, required, secret, explicitNull, sparseRequest, byValue bool) {
 	goName := pascal(name)
 	typ := goType(node)
 	if secret {
@@ -1299,6 +1311,8 @@ func emitField(b *strings.Builder, name string, node *schemaNode, required, secr
 		tag += ",omitzero"
 	} else if sendableEmptyList(typ, required, sparseRequest) {
 		tag += ",omitzero"
+	} else if byValue && !required {
+		tag += ",omitempty"
 	} else if !required {
 		if !strings.HasPrefix(typ, "*") && !strings.HasPrefix(typ, "[]") && !strings.HasPrefix(typ, "map[") {
 			typ = "*" + typ
@@ -1451,7 +1465,7 @@ func emitStruct(b *strings.Builder, typeName, schemaName string, secrets map[str
 				"unrepresentable here. Nil omits the key; null is never sent."
 			node = &c
 		}
-		emitField(b, f, node, required[f], secrets[f], explicitNullFields[schemaName][f], sparse && allOptional || sendableEmptyListFields[schemaName][f])
+		emitField(b, f, node, required[f], secrets[f], explicitNullFields[schemaName][f], sparse && allOptional || sendableEmptyListFields[schemaName][f], valueOptionalFields[schemaName][f])
 	}
 	b.WriteString("}\n\n")
 

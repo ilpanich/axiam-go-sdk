@@ -36,8 +36,9 @@ const (
 // including OIDC scope gating (see the field comments below).
 type UserInfoServiceClient interface {
 	// Return the authenticated caller's identity claims. `sub`, `tenant_id`, and
-	// `org_id` are always populated; `email` and `preferred_username` are gated
-	// on the "email" and "profile" scopes respectively.
+	// `org_id` are always populated; `email` with `email_verified`, and
+	// `preferred_username`, are gated on the "email" and "profile" scopes
+	// respectively.
 	GetUserInfo(ctx context.Context, in *GetUserInfoRequest, opts ...grpc.CallOption) (*GetUserInfoResponse, error)
 }
 
@@ -73,8 +74,9 @@ func (c *userInfoServiceClient) GetUserInfo(ctx context.Context, in *GetUserInfo
 // including OIDC scope gating (see the field comments below).
 type UserInfoServiceServer interface {
 	// Return the authenticated caller's identity claims. `sub`, `tenant_id`, and
-	// `org_id` are always populated; `email` and `preferred_username` are gated
-	// on the "email" and "profile" scopes respectively.
+	// `org_id` are always populated; `email` with `email_verified`, and
+	// `preferred_username`, are gated on the "email" and "profile" scopes
+	// respectively.
 	GetUserInfo(context.Context, *GetUserInfoRequest) (*GetUserInfoResponse, error)
 	mustEmbedUnimplementedUserInfoServiceServer()
 }

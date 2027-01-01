@@ -291,6 +291,47 @@ const (
 	AttributeSourceRoles       AttributeSource = "roles"
 )
 
+// AuditChainHead The newest signed batch. To notice that the newest batches were removed,
+// compare it with an earlier answer or with the server's log.
+type AuditChainHead struct {
+	// Digest Its SHA-256 digest, in hexadecimal.
+	Digest string `json:"digest"`
+	// Sequence Its number, counted from 0.
+	Sequence int64 `json:"sequence"`
+	// SignedAt When it was signed.
+	SignedAt string `json:"signed_at"`
+}
+
+// AuditFinding One discrepancy. It names rows and batches by id and number only.
+type AuditFinding struct {
+	// Kind What is wrong.
+	Kind AuditFindingKind `json:"kind"`
+	// RowID The audit row, for a finding about a row.
+	RowID *uuid.UUID `json:"row_id,omitempty"`
+	// Sequence The number of the batch in its chain: the one that signed the row, or
+	// the one the finding is about.
+	Sequence *int64 `json:"sequence,omitempty"`
+	// Timestamp The time of the row, or of the batch.
+	Timestamp *string `json:"timestamp,omitempty"`
+}
+
+// AuditFindingKind What is wrong with the signed evidence over the audit log (TA-25).
+type AuditFindingKind string
+
+// The AuditFindingKind values the server defines. The type is a plain string, so a value
+// this SDK's copy of the spec does not list still decodes rather than
+// failing the response it arrived in (CONTRACT §27.11 rule 1) — a switch
+// over these constants needs a default arm.
+const (
+	AuditFindingKindRowChanged       AuditFindingKind = "row_changed"
+	AuditFindingKindRowDeleted       AuditFindingKind = "row_deleted"
+	AuditFindingKindRowInserted      AuditFindingKind = "row_inserted"
+	AuditFindingKindBatchInvalid     AuditFindingKind = "batch_invalid"
+	AuditFindingKindBatchUnknownKey  AuditFindingKind = "batch_unknown_key"
+	AuditFindingKindBatchMissing     AuditFindingKind = "batch_missing"
+	AuditFindingKindBatchChainBroken AuditFindingKind = "batch_chain_broken"
+)
+
 // AuditLogEntry is the AuditLogEntry schema from the server's OpenAPI document.
 type AuditLogEntry struct {
 	// Action carries the server's action field.
@@ -338,6 +379,30 @@ const (
 	AuditOutcomeFailure AuditOutcome = "Failure"
 	AuditOutcomeDenied  AuditOutcome = "Denied"
 )
+
+// AuditVerification The result of comparing a part of the audit log with its signatures
+// (TA-25). `axiam_core::audit_evidence` says what it proves and what not.
+type AuditVerification struct {
+	// BatchesVerified Batches whose signature was checked and fits.
+	BatchesVerified int64 `json:"batches_verified"`
+	// Findings What is wrong. Empty: nothing, in the part that was looked at.
+	Findings []AuditFinding `json:"findings"`
+	// Head carries the server's head field.
+	Head *AuditChainHead `json:"head,omitempty"`
+	// NextCursor Where to go on: pass it as `cursor`, with the same range. Absent when
+	// the range is done.
+	NextCursor *string `json:"next_cursor,omitempty"`
+	// OldestPendingAt The time of the oldest of them.
+	OldestPendingAt *string `json:"oldest_pending_at,omitempty"`
+	// RowsAgedOut Signed rows that retention deleted.
+	RowsAgedOut int64 `json:"rows_aged_out"`
+	// RowsPending Rows not signed yet.
+	RowsPending int64 `json:"rows_pending"`
+	// RowsVerified Rows that are what was signed.
+	RowsVerified int64 `json:"rows_verified"`
+	// SigningEnabled Whether this server has a key and signs new rows.
+	SigningEnabled bool `json:"signing_enabled"`
+}
 
 // AuthnRequestParamsMode Whether this client's authorization requests may carry OpenID Connect's
 // authentication-request parameters, or whether they are ignored (X7.1).
@@ -504,9 +569,10 @@ type Certificate struct {
 
 // CertificatePolicy Certificate issuance constraints.
 type CertificatePolicy struct {
-	// DefaultCertValidityDays carries the server's default_cert_validity_days field.
+	// DefaultCertValidityDays Validity of a certificate whose request names none, held to the cap.
 	DefaultCertValidityDays int `json:"default_cert_validity_days"`
-	// MaxCertValidityDays carries the server's max_cert_validity_days field.
+	// MaxCertValidityDays The longest validity an issued certificate may have; it only lowers the
+	// deployment's ceiling.
 	MaxCertValidityDays int `json:"max_cert_validity_days"`
 	// ServerCertAllowedNames The names a `Server` certificate may be issued for (S-7, DF-001): DNS
 	// suffixes (`.lakeside.internal`, strictly below), exact hosts
@@ -586,10 +652,10 @@ const (
 
 // CibaRequestSigningAlg The JWS algorithm a CIBA client signs its authentication requests with
 // (CIBA Core §4 `backchannel_authentication_request_signing_alg`,
-// §7.1.1). Exactly the three algorithms AXIAM verifies on any
-// client-signed JWT (`axiam_oauth2::jose::PERMITTED_ALGORITHMS`): FAPI 2.0
-// §5.3.1.1's list. A registration naming anything else — `RS256`,
-// `HS256`, `none` — is refused rather than stored, so no row can hold an
+// §7.1.1). Exactly the algorithms AXIAM verifies on any client-signed JWT
+// (`axiam_oauth2::jose::PERMITTED_ALGORITHMS`): FAPI 2.0 §5.3.1.1's list
+// and ES384. A registration naming anything else — `RS256`, `HS256`,
+// `none` — is refused rather than stored, so no row can hold an
 // algorithm the verifier would not honour (D-61).
 type CibaRequestSigningAlg string
 
@@ -601,6 +667,7 @@ const (
 	CibaRequestSigningAlgPS256 CibaRequestSigningAlg = "PS256"
 	CibaRequestSigningAlgES256 CibaRequestSigningAlg = "ES256"
 	CibaRequestSigningAlgEdDSA CibaRequestSigningAlg = "EdDSA"
+	CibaRequestSigningAlgES384 CibaRequestSigningAlg = "ES384"
 )
 
 // CimdPolicy Whether, and on what terms, a `client_id` that is a URL is resolved by
@@ -835,8 +902,9 @@ type CreateCertificateRequest struct {
 	CertType CertificateType `json:"cert_type"`
 	// IssuerCAID carries the server's issuer_ca_id field.
 	IssuerCAID uuid.UUID `json:"issuer_ca_id"`
-	// KeyAlgorithm carries the server's key_algorithm field.
-	KeyAlgorithm KeyAlgorithm `json:"key_algorithm"`
+	// KeyAlgorithm `EcdsaP384` when omitted. `Ed25519` can still be chosen, but NIST
+	// disallows it for new signatures after 2027-12-31.
+	KeyAlgorithm KeyAlgorithm `json:"key_algorithm,omitempty"`
 	// Metadata carries the server's metadata field.
 	Metadata *any `json:"metadata,omitempty"`
 	// Subject The certificate's common name, e.g. `device-001`: a bare name or one
@@ -865,8 +933,9 @@ type CreateCertificateRequest struct {
 	// the caller instead of being made unrepresentable here. Nil omits the
 	// key; null is never sent.
 	UserID *string `json:"user_id,omitempty"`
-	// ValidityDays Validity duration in days.
-	ValidityDays int `json:"validity_days"`
+	// ValidityDays Validity duration in days, at most the tenant's cap. Without it the
+	// tenant's `default_cert_validity_days` applies, held to that cap.
+	ValidityDays int `json:"validity_days,omitempty"`
 }
 
 // CreateFederationConfigRequest is the CreateFederationConfigRequest schema from the server's OpenAPI
@@ -911,6 +980,13 @@ type CreateFederationConfigRequest struct {
 	// Secret. Redacted from every fmt verb, log line and JSON rendering; the
 	// raw value never leaves this package except on the wire.
 	ClientSecret Sensitive `json:"client_secret"`
+	// ExtraAcsUrls SAML only: Assertion Consumer Service URLs outside AXIAM that the
+	// signed-in link (`/api/v1/federation/saml/authn-request`) may use,
+	// compared exactly. The server's own ACS URL needs no entry.
+	ExtraAcsUrls []string `json:"extra_acs_urls,omitempty"`
+	// IdpEntityID SAML only: the IdP's entity ID, which the `Issuer` of its responses has
+	// to equal. Omitted, it is taken from the metadata at the first sign-in.
+	IdpEntityID *string `json:"idp_entity_id,omitempty"`
 	// IdpMetadataSigningCertPEM SAML only: the PEM certificate the IdP signs its metadata document with
 	// (#530). When set, the metadata must carry one SHA-2 signature on its
 	// `EntityDescriptor` root that verifies against it, or no sign-in starts.
@@ -973,6 +1049,8 @@ type createFederationConfigRequestWire struct {
 	ButtonIcon                *string                    `json:"button_icon,omitempty"`
 	ClientID                  string                     `json:"client_id"`
 	ClientSecret              string                     `json:"client_secret"`
+	ExtraAcsUrls              []string                   `json:"extra_acs_urls,omitempty"`
+	IdpEntityID               *string                    `json:"idp_entity_id,omitempty"`
 	IdpMetadataSigningCertPEM *string                    `json:"idp_metadata_signing_cert_pem,omitempty"`
 	IdpSigningCertPEM         *string                    `json:"idp_signing_cert_pem,omitempty"`
 	ManagesAccounts           *bool                      `json:"manages_accounts,omitempty"`
@@ -1006,6 +1084,8 @@ func (v CreateFederationConfigRequest) toWire() createFederationConfigRequestWir
 		ButtonIcon:                v.ButtonIcon,
 		ClientID:                  v.ClientID,
 		ClientSecret:              v.ClientSecret.expose(),
+		ExtraAcsUrls:              v.ExtraAcsUrls,
+		IdpEntityID:               v.IdpEntityID,
 		IdpMetadataSigningCertPEM: v.IdpMetadataSigningCertPEM,
 		IdpSigningCertPEM:         v.IdpSigningCertPEM,
 		ManagesAccounts:           v.ManagesAccounts,
@@ -1127,11 +1207,11 @@ type CreateOAuth2ClientRequest struct {
 	// gate and the authorization endpoint — the two are different answers
 	// to the same question about what a request from this client means.
 	AuthnRequestParams *AuthnRequestParamsMode `json:"authn_request_params,omitempty"`
-	// BackchannelAuthenticationRequestSigningAlg G-7 — CIBA Core §4: `PS256`, `ES256` or `EdDSA`. When set, every
-	// backchannel authentication request must be a signed `request` JWT under
-	// this algorithm, verified against `jwks` or `jwks_uri` (exactly one is
-	// required; an inline `jwks` must hold a key of the algorithm). Required
-	// for a `fapi2` client holding the CIBA grant.
+	// BackchannelAuthenticationRequestSigningAlg G-7 — CIBA Core §4: `PS256`, `ES256`, `EdDSA` or `ES384`. When set,
+	// every backchannel authentication request must be a signed `request` JWT
+	// under this algorithm, verified against `jwks` or `jwks_uri` (exactly
+	// one is required; an inline `jwks` must hold a key of the algorithm).
+	// Required for a `fapi2` client holding the CIBA grant.
 	BackchannelAuthenticationRequestSigningAlg *string `json:"backchannel_authentication_request_signing_alg,omitempty"`
 	// BackchannelClientNotificationEndpoint G-7 — CIBA Core §4: where a ping-mode client is notified. Required
 	// in ping mode and refused in poll mode; an absolute `https` URL held to
@@ -1188,6 +1268,12 @@ type CreateOAuth2ClientRequest struct {
 	DpopRequireNonce *bool `json:"dpop_require_nonce,omitempty"`
 	// GrantTypes Grant types this client is authorized to use.
 	GrantTypes []string `json:"grant_types"`
+	// IDTokenSignedResponseAlg #1109 — OIDC Dynamic Client Registration §2: the algorithm of this
+	// client's ID and logout tokens, `EdDSA` or `ES384`. `400` unless a key
+	// of this deployment signs it (`id_token_signing_alg_values_supported`).
+	// Omit for the deployment's own choice. When the deployment later stops
+	// signing it, the client's grants are refused with `unauthorized_client`.
+	IDTokenSignedResponseAlg *string `json:"id_token_signed_response_alg,omitempty"`
 	// JWKS RFC 7591 §2 — the client's public key set, inline, for
 	// `private_key_jwt`. Exactly one of `jwks` and `jwks_uri` may be set.
 	JWKS *string `json:"jwks,omitempty"`
@@ -1247,7 +1333,7 @@ type CreateOAuth2ClientRequest struct {
 // CreatePermissionRequest is the CreatePermissionRequest schema from the server's OpenAPI
 // document.
 type CreatePermissionRequest struct {
-	// Action carries the server's action field.
+	// Action At most 256 bytes of UTF-8.
 	Action string `json:"action"`
 	// Description carries the server's description field.
 	Description string `json:"description"`
@@ -1255,8 +1341,9 @@ type CreatePermissionRequest struct {
 
 // CreatePGPKeyRequest is the CreatePGPKeyRequest schema from the server's OpenAPI document.
 type CreatePGPKeyRequest struct {
-	// Algorithm carries the server's algorithm field.
-	Algorithm PGPKeyAlgorithm `json:"algorithm"`
+	// Algorithm `Rsa4096` when omitted. `Ed25519` can still be chosen, but NIST
+	// disallows it for new signatures after 2027-12-31.
+	Algorithm PGPKeyAlgorithm `json:"algorithm,omitempty"`
 	// Email Email for the OpenPGP User ID.
 	Email string `json:"email"`
 	// Name carries the server's name field.
@@ -1323,7 +1410,10 @@ type CreateResourceRequest struct {
 type CreateRoleRequest struct {
 	// Description carries the server's description field.
 	Description string `json:"description"`
-	// IsGlobal carries the server's is_global field.
+	// IsGlobal A global role applies to every resource, whatever resource its
+	// assignment names: in the tenant it is assigned in and, assigned in the
+	// organization scope, in every tenant of the organization that the
+	// assignment's `tenant_scope` admits.
 	IsGlobal bool `json:"is_global"`
 	// Name carries the server's name field.
 	Name string `json:"name"`
@@ -1375,7 +1465,7 @@ type CreateSCIMTokenResponse struct {
 type CreateScopeRequest struct {
 	// Description carries the server's description field.
 	Description string `json:"description"`
-	// Name carries the server's name field.
+	// Name At most 256 bytes of UTF-8.
 	Name string `json:"name"`
 }
 
@@ -1679,14 +1769,12 @@ type EmailTestResult struct {
 
 // EmailVerificationPolicy Email verification requirements.
 type EmailVerificationPolicy struct {
-	// EmailVerificationGracePeriodHours Stored and returned by the settings API, but not read by the server:
-	// the deployment's `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`
-	// applies.
+	// EmailVerificationGracePeriodHours Hours an unverified account may still sign in with a password, never
+	// above the deployment's
+	// `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`.
 	EmailVerificationGracePeriodHours int `json:"email_verification_grace_period_hours"`
-	// EmailVerificationRequired Stored and returned by the settings API, but not read by the server:
-	// password sign-in refuses an unverified account after the deployment's
-	// `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`, whatever this
-	// says.
+	// EmailVerificationRequired Whether password sign-in refuses an unverified account once the grace
+	// period has passed.
 	EmailVerificationRequired bool `json:"email_verification_required"`
 }
 
@@ -1702,6 +1790,18 @@ type EncryptedExport struct {
 	CiphertextArmored string `json:"ciphertext_armored"`
 	// RecipientKeyID carries the server's recipient_key_id field.
 	RecipientKeyID uuid.UUID `json:"recipient_key_id"`
+}
+
+// FactorProof Proof of a second factor the account already has: either `totp_code`, or
+// `state_token` and `response`.
+type FactorProof struct {
+	// Response The authenticator's answer to that challenge.
+	Response map[string]any `json:"response,omitempty"`
+	// StateToken The `state_token` of `POST /api/v1/auth/webauthn/step-up/start`.
+	StateToken *string `json:"state_token,omitempty"`
+	// TOTPCode A code of the account's authenticator app. Each works once, so the one
+	// used to sign in does not.
+	TOTPCode *string `json:"totp_code,omitempty"`
 }
 
 // FailurePolicy What the server does when an interceptor does not produce a usable reply
@@ -1751,12 +1851,19 @@ type FederationConfigResponse struct {
 	EffectiveScopes []string `json:"effective_scopes"`
 	// Enabled carries the server's enabled field.
 	Enabled bool `json:"enabled"`
+	// EnforceIdpIssuer SAML only: whether a response with another issuer is refused. `false`
+	// for a provider from before 1.10.0 until it is turned on.
+	EnforceIdpIssuer bool `json:"enforce_idp_issuer"`
+	// ExtraAcsUrls SAML only: the ACS URLs outside AXIAM the signed-in link may use.
+	ExtraAcsUrls []string `json:"extra_acs_urls"`
 	// HasBundledMark Whether AXIAM ships this provider's own mark. When true the button uses
 	// it and `button_icon` is refused; when false the button reads "Sign in
 	// with <provider>" and may carry a custom icon.
 	HasBundledMark bool `json:"has_bundled_mark"`
 	// ID carries the server's id field.
 	ID uuid.UUID `json:"id"`
+	// IdpEntityID SAML only: the IdP's entity ID; `null` until the metadata was fetched.
+	IdpEntityID *string `json:"idp_entity_id,omitempty"`
 	// IdpMetadataSigningCertPEM SAML only: the certificate the IdP's metadata must be signed with
 	// (#530); `null` when the metadata is not signature-checked.
 	IdpMetadataSigningCertPEM *string `json:"idp_metadata_signing_cert_pem,omitempty"`
@@ -1786,6 +1893,11 @@ type FederationConfigResponse struct {
 	// Scopes Scopes as stored. Empty means "use the per-kind default"; see
 	// `effective_scopes`.
 	Scopes []string `json:"scopes"`
+	// SharedCallbackURL Whether the provider returns the browser to the callback URL that
+	// providers from before 1.10.0 share, instead of to its own.
+	SharedCallbackURL bool `json:"shared_callback_url"`
+	// SharedCallbackURLAvailable Whether `shared_callback_url` may be turned on.
+	SharedCallbackURLAvailable bool `json:"shared_callback_url_available"`
 	// TenantID carries the server's tenant_id field.
 	TenantID uuid.UUID `json:"tenant_id"`
 	// TokenEndpoint OAuth2-variant token endpoint.
@@ -2037,6 +2149,10 @@ type GrantPermissionRequest struct {
 type GrantScopeConsent struct {
 	// ClientID The relying party the claims would be released to.
 	ClientID string `json:"client_id"`
+	// Resource The RFC 8707 `resource` of the authorization request, if it names one.
+	// Recorded for a self-registered client only, whose consent covers that
+	// target and no other.
+	Resource *string `json:"resource,omitempty"`
 	// Scopes The sensitive scopes being consented to. Order does not matter; the
 	// record is written in the canonical order so that the same consent has
 	// one name.
@@ -2153,7 +2269,8 @@ type IssueSAMLIdpCredential struct {
 	IssuerCAID uuid.UUID `json:"issuer_ca_id"`
 	// Slot The slot to fill; it must be empty.
 	Slot SAMLIdpSlot `json:"slot"`
-	// ValidityDays 1 to 730, default 365; never beyond the CA's own expiry.
+	// ValidityDays 1 to 730, default 365, both lowered by the tenant's certificate
+	// settings; never beyond the CA's own expiry.
 	ValidityDays *int64 `json:"validity_days,omitempty"`
 }
 
@@ -2299,8 +2416,8 @@ const (
 
 // MFAPolicy Multi-factor authentication policy.
 type MFAPolicy struct {
-	// MFAChallengeLifetimeSecs Stored and returned by the settings API, but not read by the server:
-	// the deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS` applies.
+	// MFAChallengeLifetimeSecs Lifetime of MFA and WebAuthn challenges, at least 60 seconds and never
+	// above the deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS`.
 	MFAChallengeLifetimeSecs int64 `json:"mfa_challenge_lifetime_secs"`
 	// MFAEnforced carries the server's mfa_enforced field.
 	MFAEnforced bool `json:"mfa_enforced"`
@@ -2531,12 +2648,12 @@ const (
 	NotificationEventTypeServiceAccountCreated  NotificationEventType = "service_account_created"
 	NotificationEventTypeServiceAccountDeleted  NotificationEventType = "service_account_deleted"
 	NotificationEventTypeSCIMDeliveryFailed     NotificationEventType = "scim_delivery_failed"
+	NotificationEventTypeAuditSigningFailed     NotificationEventType = "audit_signing_failed"
 )
 
 // NotificationPolicy Admin notification preferences.
 type NotificationPolicy struct {
-	// AdminNotificationsEnabled Stored and returned by the settings API, but not read by the server:
-	// the tenant's notification rules decide what is mailed.
+	// AdminNotificationsEnabled Whether the tenant's notification rules send mail.
 	AdminNotificationsEnabled bool `json:"admin_notifications_enabled"`
 }
 
@@ -2634,6 +2751,8 @@ type OAuth2ClientResponse struct {
 	GrantTypes []string `json:"grant_types"`
 	// ID carries the server's id field.
 	ID uuid.UUID `json:"id"`
+	// IDTokenSignedResponseAlg carries the server's id_token_signed_response_alg field.
+	IDTokenSignedResponseAlg *TokenSigningAlg `json:"id_token_signed_response_alg,omitempty"`
 	// JWKS X5.1 — echoed so an operator can confirm which key source is
 	// registered. The document itself is public key material, so returning it
 	// leaks nothing; a `jwks_uri` is likewise public by construction.
@@ -2711,6 +2830,8 @@ type OIDCAuthorizeRequest struct {
 	// Secret. Redacted from every fmt verb, log line and JSON rendering; the
 	// raw value never leaves this package except on the wire.
 	CurrentPassword *Sensitive `json:"current_password,omitempty"`
+	// FactorProof carries the server's factor_proof field.
+	FactorProof *FactorProof `json:"factor_proof,omitempty"`
 	// Nonce Nonce for replay protection (generated by the caller). Ignored: the
 	// server generates and keeps its own.
 	Nonce string `json:"nonce"`
@@ -2732,11 +2853,12 @@ type OIDCAuthorizeRequest struct {
 // It exists because Sensitive.MarshalJSON emits "[SENSITIVE]" — marshalling
 // the public type directly would send the placeholder to the server.
 type oidcAuthorizeRequestWire struct {
-	ConfigID        uuid.UUID `json:"config_id"`
-	CurrentPassword *string   `json:"current_password,omitempty"`
-	Nonce           string    `json:"nonce"`
-	RedirectURI     string    `json:"redirect_uri"`
-	State           *string   `json:"state,omitempty"`
+	ConfigID        uuid.UUID    `json:"config_id"`
+	CurrentPassword *string      `json:"current_password,omitempty"`
+	FactorProof     *FactorProof `json:"factor_proof,omitempty"`
+	Nonce           string       `json:"nonce"`
+	RedirectURI     string       `json:"redirect_uri"`
+	State           *string      `json:"state,omitempty"`
 }
 
 // toWire unwraps the secret fields of a OIDCAuthorizeRequest for the socket.
@@ -2747,6 +2869,7 @@ func (v OIDCAuthorizeRequest) toWire() oidcAuthorizeRequestWire {
 	return oidcAuthorizeRequestWire{
 		ConfigID:        v.ConfigID,
 		CurrentPassword: exposeOptional(v.CurrentPassword),
+		FactorProof:     v.FactorProof,
 		Nonce:           v.Nonce,
 		RedirectURI:     v.RedirectURI,
 		State:           v.State,
@@ -2764,10 +2887,16 @@ type OIDCAuthorizeResponse struct {
 
 // OIDCCallbackRequest is the OIDCCallbackRequest schema from the server's OpenAPI document.
 type OIDCCallbackRequest struct {
+	// CallbackConfigID The provider id at the end of the callback path the browser came back
+	// to (T-65). Required when the provider has a callback URL of its own.
+	CallbackConfigID *uuid.UUID `json:"callback_config_id,omitempty"`
 	// Code Authorization code returned by the external IdP.
 	Code string `json:"code"`
 	// ConfigID ID of the federation config used in the authorization request.
 	ConfigID uuid.UUID `json:"config_id"`
+	// Iss The `iss` parameter of the provider's answer (RFC 9207), as received.
+	// Required when the provider announces that it sends it.
+	Iss *string `json:"iss,omitempty"`
 	// Nonce Client-supplied nonce (SECHRD-07/D-04: retained for backward
 	// compatibility with older callers, but IGNORED for verification —
 	// `expected_nonce` always comes from the server-side
@@ -3520,7 +3649,10 @@ type Role struct {
 	Description string `json:"description"`
 	// ID carries the server's id field.
 	ID uuid.UUID `json:"id"`
-	// IsGlobal Global roles grant permissions across all resources.
+	// IsGlobal A global role applies to every resource, whatever resource its
+	// assignment names: in the tenant it is assigned in and, assigned in the
+	// organization scope, in every tenant of the organization that the
+	// assignment's `tenant_scope` admits.
 	IsGlobal bool `json:"is_global"`
 	// Name carries the server's name field.
 	Name string `json:"name"`
@@ -4483,11 +4615,10 @@ func NewSetOrgEmailConfig(enabled bool, fromEmail string, fromName string, provi
 
 // SetOrgSettings Input for setting organization-level security settings.
 type SetOrgSettings struct {
-	// AccessTokenLifetimeSecs Stored and returned by the settings API, but not read by the server:
-	// the deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS` applies.
+	// AccessTokenLifetimeSecs Lifetime of new access tokens, at least 60 seconds and never above the
+	// deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS`.
 	AccessTokenLifetimeSecs int64 `json:"access_token_lifetime_secs"`
-	// AdminNotificationsEnabled Stored and returned by the settings API, but not read by the server:
-	// the tenant's notification rules decide what is mailed.
+	// AdminNotificationsEnabled Whether the tenant's notification rules send mail.
 	AdminNotificationsEnabled bool `json:"admin_notifications_enabled"`
 	// Cimd T21.5 — defaulted, so an API client written before this task lands on
 	// `enabled: false`, which is what every deployment did before client ID
@@ -4509,14 +4640,12 @@ type SetOrgSettings struct {
 	DeletionGracePeriodDays *int `json:"deletion_grace_period_days,omitempty"`
 	// DynamicRegistration carries the server's dynamic_registration field.
 	DynamicRegistration *string `json:"dynamic_registration,omitempty"`
-	// EmailVerificationGracePeriodHours Stored and returned by the settings API, but not read by the server:
-	// the deployment's `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`
-	// applies.
+	// EmailVerificationGracePeriodHours Hours an unverified account may still sign in with a password, never
+	// above the deployment's
+	// `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`.
 	EmailVerificationGracePeriodHours int `json:"email_verification_grace_period_hours"`
-	// EmailVerificationRequired Stored and returned by the settings API, but not read by the server:
-	// password sign-in refuses an unverified account after the deployment's
-	// `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`, whatever this
-	// says.
+	// EmailVerificationRequired Whether password sign-in refuses an unverified account once the grace
+	// period has passed.
 	EmailVerificationRequired bool `json:"email_verification_required"`
 	// ExternalClientAllowedResources carries the server's external_client_allowed_resources field.
 	ExternalClientAllowedResources []string `json:"external_client_allowed_resources,omitempty"`
@@ -4532,8 +4661,8 @@ type SetOrgSettings struct {
 	MaxFailedLoginAttempts int `json:"max_failed_login_attempts"`
 	// MaxLockoutDurationSecs carries the server's max_lockout_duration_secs field.
 	MaxLockoutDurationSecs int64 `json:"max_lockout_duration_secs"`
-	// MFAChallengeLifetimeSecs Stored and returned by the settings API, but not read by the server:
-	// the deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS` applies.
+	// MFAChallengeLifetimeSecs Lifetime of MFA and WebAuthn challenges, at least 60 seconds and never
+	// above the deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS`.
 	MFAChallengeLifetimeSecs int64 `json:"mfa_challenge_lifetime_secs"`
 	// MFAEnforced carries the server's mfa_enforced field.
 	MFAEnforced bool `json:"mfa_enforced"`
@@ -4553,8 +4682,9 @@ type SetOrgSettings struct {
 	// written before 1.2.0 (which omits it) sets an organization on `refuse`
 	// back to `revoke_session` — the stricter direction (F4-W1-06).
 	RefreshReuseResponse *RefreshReuseResponse `json:"refresh_reuse_response,omitempty"`
-	// RefreshTokenLifetimeSecs Stored and returned by the settings API, but not read by the server:
-	// the deployment's `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS` applies.
+	// RefreshTokenLifetimeSecs Lifetime of new refresh tokens and sessions, at least 60 seconds and
+	// never above the deployment's
+	// `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS`.
 	RefreshTokenLifetimeSecs int64 `json:"refresh_token_lifetime_secs"`
 	// RequireDigits carries the server's require_digits field.
 	RequireDigits bool `json:"require_digits"`
@@ -4650,8 +4780,8 @@ type SignCertificateCSRRequest struct {
 	// its 400 is surfaced to the caller instead of being made unrepresentable
 	// here. Nil omits the key; null is never sent.
 	UserID *string `json:"user_id,omitempty"`
-	// ValidityDays Validity duration in days.
-	ValidityDays int `json:"validity_days"`
+	// ValidityDays See [`CreateCertificateRequest::validity_days`].
+	ValidityDays int `json:"validity_days,omitempty"`
 }
 
 // SignIntermediateCSRRequest Body of `POST .../tenants/{tenant_id}/signing-cas/sign-csr`.
@@ -4978,6 +5108,7 @@ const (
 	TemplateKindFederationLinkInvitation TemplateKind = "federation_link_invitation"
 	TemplateKindFederationUnlinked       TemplateKind = "federation_unlinked"
 	TemplateKindPasswordChanged          TemplateKind = "password_changed"
+	TemplateKindSignInFactorChanged      TemplateKind = "sign_in_factor_changed"
 )
 
 // TemplateSource Where the effective texts of a kind come from.
@@ -5044,11 +5175,10 @@ const (
 // left unchanged, and is omitted from the wire request entirely rather
 // than sent as null (§27.4 rule 5).
 type TenantSettingsOverride struct {
-	// AccessTokenLifetimeSecs Stored and returned by the settings API, but not read by the server:
-	// the deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS` applies.
+	// AccessTokenLifetimeSecs Lifetime of new access tokens, at least 60 seconds and never above the
+	// deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS`.
 	AccessTokenLifetimeSecs *int64 `json:"access_token_lifetime_secs,omitempty"`
-	// AdminNotificationsEnabled Stored and returned by the settings API, but not read by the server:
-	// the tenant's notification rules decide what is mailed.
+	// AdminNotificationsEnabled Whether the tenant's notification rules send mail.
 	AdminNotificationsEnabled *bool `json:"admin_notifications_enabled,omitempty"`
 	// Cimd carries the server's cimd field.
 	Cimd *CimdPolicy `json:"cimd,omitempty"`
@@ -5075,14 +5205,12 @@ type TenantSettingsOverride struct {
 	DeletionGracePeriodDays *int `json:"deletion_grace_period_days,omitempty"`
 	// DynamicRegistration carries the server's dynamic_registration field.
 	DynamicRegistration *string `json:"dynamic_registration,omitempty"`
-	// EmailVerificationGracePeriodHours Stored and returned by the settings API, but not read by the server:
-	// the deployment's `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`
-	// applies.
+	// EmailVerificationGracePeriodHours Hours an unverified account may still sign in with a password, never
+	// above the deployment's
+	// `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`.
 	EmailVerificationGracePeriodHours *int `json:"email_verification_grace_period_hours,omitempty"`
-	// EmailVerificationRequired Stored and returned by the settings API, but not read by the server:
-	// password sign-in refuses an unverified account after the deployment's
-	// `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`, whatever this
-	// says.
+	// EmailVerificationRequired Whether password sign-in refuses an unverified account once the grace
+	// period has passed.
 	EmailVerificationRequired *bool `json:"email_verification_required,omitempty"`
 	// ExternalClientAllowedResources carries the server's external_client_allowed_resources field.
 	//
@@ -5101,8 +5229,8 @@ type TenantSettingsOverride struct {
 	MaxFailedLoginAttempts *int `json:"max_failed_login_attempts,omitempty"`
 	// MaxLockoutDurationSecs carries the server's max_lockout_duration_secs field.
 	MaxLockoutDurationSecs *int64 `json:"max_lockout_duration_secs,omitempty"`
-	// MFAChallengeLifetimeSecs Stored and returned by the settings API, but not read by the server:
-	// the deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS` applies.
+	// MFAChallengeLifetimeSecs Lifetime of MFA and WebAuthn challenges, at least 60 seconds and never
+	// above the deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS`.
 	MFAChallengeLifetimeSecs *int64 `json:"mfa_challenge_lifetime_secs,omitempty"`
 	// MFAEnforced carries the server's mfa_enforced field.
 	MFAEnforced *bool `json:"mfa_enforced,omitempty"`
@@ -5118,8 +5246,9 @@ type TenantSettingsOverride struct {
 	PasswordHistoryCount *int `json:"password_history_count,omitempty"`
 	// RefreshReuseResponse carries the server's refresh_reuse_response field.
 	RefreshReuseResponse *RefreshReuseResponse `json:"refresh_reuse_response,omitempty"`
-	// RefreshTokenLifetimeSecs Stored and returned by the settings API, but not read by the server:
-	// the deployment's `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS` applies.
+	// RefreshTokenLifetimeSecs Lifetime of new refresh tokens and sessions, at least 60 seconds and
+	// never above the deployment's
+	// `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS`.
 	RefreshTokenLifetimeSecs *int64 `json:"refresh_token_lifetime_secs,omitempty"`
 	// RequireDigits carries the server's require_digits field.
 	RequireDigits *bool `json:"require_digits,omitempty"`
@@ -5222,13 +5351,29 @@ type TokenExchangeTrustResponse struct {
 
 // TokenPolicy Token lifetime configuration.
 type TokenPolicy struct {
-	// AccessTokenLifetimeSecs Stored and returned by the settings API, but not read by the server:
-	// the deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS` applies.
+	// AccessTokenLifetimeSecs Lifetime of new access tokens, at least 60 seconds and never above the
+	// deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS`.
 	AccessTokenLifetimeSecs int64 `json:"access_token_lifetime_secs"`
-	// RefreshTokenLifetimeSecs Stored and returned by the settings API, but not read by the server:
-	// the deployment's `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS` applies.
+	// RefreshTokenLifetimeSecs Lifetime of new refresh tokens and sessions, at least 60 seconds and
+	// never above the deployment's
+	// `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS`.
 	RefreshTokenLifetimeSecs int64 `json:"refresh_token_lifetime_secs"`
 }
+
+// TokenSigningAlg A JWS algorithm AXIAM can sign its own tokens with (#1109). What a
+// client may register as `id_token_signed_response_alg`, and what a key of
+// the deployment signs: Ed25519 keys sign [`Self::EdDsa`], P-384 keys
+// [`Self::Es384`], and neither the other.
+type TokenSigningAlg string
+
+// The TokenSigningAlg values the server defines. The type is a plain string, so a value
+// this SDK's copy of the spec does not list still decodes rather than
+// failing the response it arrived in (CONTRACT §27.11 rule 1) — a switch
+// over these constants needs a default arm.
+const (
+	TokenSigningAlgEdDSA TokenSigningAlg = "EdDSA"
+	TokenSigningAlgES384 TokenSigningAlg = "ES384"
+)
 
 // UnknownAAGUIDAction What to do with an AAGUID that has no MDS entry (i.e. FIDO Alliance has
 // no metadata for it — not necessarily malicious, MDS coverage is
@@ -5472,6 +5617,24 @@ type UpdateFederationConfigRequest struct {
 	ClientSecret *Sensitive `json:"client_secret,omitempty"`
 	// Enabled carries the server's enabled field.
 	Enabled *bool `json:"enabled,omitempty"`
+	// EnforceIdpIssuer SAML only: `true` refuses responses with another issuer than
+	// `idp_entity_id`, for a provider from before 1.10.0. It cannot be turned
+	// off again.
+	EnforceIdpIssuer *bool `json:"enforce_idp_issuer,omitempty"`
+	// ExtraAcsUrls SAML only: replaces the extra ACS URLs; see the create request.
+	//
+	// A nil slice is absent from the request; a non-nil empty one ([]T{}) is
+	// sent as [] (§27.4 rule 5).
+	ExtraAcsUrls []string `json:"extra_acs_urls,omitzero"`
+	// IdpEntityID SAML only: the IdP's entity ID. Explicit `null` clears it, and the next
+	// fetch of the metadata fills it again; omitted leaves it. A change is
+	// audited (`federation.identity_source_changed`).
+	//
+	// A Nullable: absent (the zero value) is distinct from an explicit null
+	// (IsNull, NullOf). On a request, absent is not sent and leaves the
+	// stored value unchanged while null clears it; on a response, null is
+	// what the server sent and absent means it sent nothing (§27.4 rule 5).
+	IdpEntityID Nullable[string] `json:"idp_entity_id,omitzero"`
 	// IdpMetadataSigningCertPEM SAML only: the IdP metadata signing certificate (#530). Explicit `null`
 	// clears it; omitted leaves it. Clearing it is audited
 	// (`federation.metadata_signing_cert_cleared`), and so is replacing it
@@ -5523,6 +5686,12 @@ type UpdateFederationConfigRequest struct {
 	// A nil slice is absent from the request; a non-nil empty one ([]T{}) is
 	// sent as [] (§27.4 rule 5).
 	Scopes []string `json:"scopes,omitzero"`
+	// SharedCallbackURL Migration flag for a provider from before 1.10.0: `true` keeps the
+	// callback URL such providers share, `false` moves this one to its own,
+	// which has to be registered at the provider first. `true` is refused for
+	// a provider created since. A change is audited
+	// (`federation.shared_callback_url_changed`).
+	SharedCallbackURL *bool `json:"shared_callback_url,omitempty"`
 	// TokenEndpoint OAuth2-variant token endpoint. Explicit `null` clears it.
 	//
 	// A Nullable: absent (the zero value) is distinct from an explicit null
@@ -5559,6 +5728,9 @@ type updateFederationConfigRequestWire struct {
 	ClientID                  *string                    `json:"client_id,omitempty"`
 	ClientSecret              *string                    `json:"client_secret,omitempty"`
 	Enabled                   *bool                      `json:"enabled,omitempty"`
+	EnforceIdpIssuer          *bool                      `json:"enforce_idp_issuer,omitempty"`
+	ExtraAcsUrls              []string                   `json:"extra_acs_urls,omitzero"`
+	IdpEntityID               Nullable[string]           `json:"idp_entity_id,omitzero"`
 	IdpMetadataSigningCertPEM Nullable[string]           `json:"idp_metadata_signing_cert_pem,omitzero"`
 	IdpSigningCertPEM         Nullable[string]           `json:"idp_signing_cert_pem,omitzero"`
 	ManagesAccounts           *bool                      `json:"manages_accounts,omitempty"`
@@ -5568,6 +5740,7 @@ type updateFederationConfigRequestWire struct {
 	ProviderSlug              Nullable[string]           `json:"provider_slug,omitzero"`
 	RequirePkce               *bool                      `json:"require_pkce,omitempty"`
 	Scopes                    []string                   `json:"scopes,omitzero"`
+	SharedCallbackURL         *bool                      `json:"shared_callback_url,omitempty"`
 	TokenEndpoint             Nullable[string]           `json:"token_endpoint,omitzero"`
 	TokenExchange             *TokenExchangeTrustRequest `json:"token_exchange,omitempty"`
 	UserinfoEndpoint          Nullable[string]           `json:"userinfo_endpoint,omitzero"`
@@ -5591,6 +5764,9 @@ func (v UpdateFederationConfigRequest) toWire() updateFederationConfigRequestWir
 		ClientID:                  v.ClientID,
 		ClientSecret:              exposeOptional(v.ClientSecret),
 		Enabled:                   v.Enabled,
+		EnforceIdpIssuer:          v.EnforceIdpIssuer,
+		ExtraAcsUrls:              v.ExtraAcsUrls,
+		IdpEntityID:               v.IdpEntityID,
 		IdpMetadataSigningCertPEM: v.IdpMetadataSigningCertPEM,
 		IdpSigningCertPEM:         v.IdpSigningCertPEM,
 		ManagesAccounts:           v.ManagesAccounts,
@@ -5600,6 +5776,7 @@ func (v UpdateFederationConfigRequest) toWire() updateFederationConfigRequestWir
 		ProviderSlug:              v.ProviderSlug,
 		RequirePkce:               v.RequirePkce,
 		Scopes:                    v.Scopes,
+		SharedCallbackURL:         v.SharedCallbackURL,
 		TokenEndpoint:             v.TokenEndpoint,
 		TokenExchange:             v.TokenExchange,
 		UserinfoEndpoint:          v.UserinfoEndpoint,
@@ -5689,6 +5866,8 @@ type UpdateOAuth2ClientRequest struct {
 	// A nil slice is absent from the request; a non-nil empty one ([]T{}) is
 	// sent as [] (§27.4 rule 5).
 	GrantTypes []string `json:"grant_types,omitzero"`
+	// IDTokenSignedResponseAlg #1109 — see the create DTO. `""` clears.
+	IDTokenSignedResponseAlg *string `json:"id_token_signed_response_alg,omitempty"`
 	// JWKS X5.1 — see the create DTO. `Some("")` clears, so a client can be
 	// migrated from an inline key set to a published one.
 	JWKS *string `json:"jwks,omitempty"`
@@ -5757,7 +5936,7 @@ type UpdateOrganizationRequest struct {
 // left unchanged, and is omitted from the wire request entirely rather
 // than sent as null (§27.4 rule 5).
 type UpdatePermissionRequest struct {
-	// Action carries the server's action field.
+	// Action At most 256 bytes of UTF-8.
 	Action *string `json:"action,omitempty"`
 	// Description carries the server's description field.
 	Description *string `json:"description,omitempty"`
@@ -5814,7 +5993,8 @@ type UpdateResourceRequest struct {
 type UpdateRole struct {
 	// Description carries the server's description field.
 	Description *string `json:"description,omitempty"`
-	// IsGlobal carries the server's is_global field.
+	// IsGlobal Whether the role is global: see [`Role::is_global`]. It reaches every
+	// tenant of the organization when assigned in the organization scope.
 	IsGlobal *bool `json:"is_global,omitempty"`
 	// Name carries the server's name field.
 	Name *string `json:"name,omitempty"`
@@ -5828,7 +6008,7 @@ type UpdateRole struct {
 type UpdateScopeRequest struct {
 	// Description carries the server's description field.
 	Description *string `json:"description,omitempty"`
-	// Name carries the server's name field.
+	// Name At most 256 bytes of UTF-8.
 	Name *string `json:"name,omitempty"`
 }
 

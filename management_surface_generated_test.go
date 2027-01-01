@@ -785,7 +785,7 @@ func TestManagementSurface_CertificatesList(t *testing.T) {
 func TestManagementSurface_CertificatesGenerate(t *testing.T) {
 	srv, c := managementServer(t)
 	srv.mount(http.MethodPost, "/api/v1/certificates", 201, `{"cert_type":"User","created_at":"2026-08-26T00:00:00Z","fingerprint":"example","id":"11111111-1111-4111-8111-111111111111","issuer_ca_id":"11111111-1111-4111-8111-111111111111","key_algorithm":"Rsa4096","metadata":{},"not_after":"2026-08-26T00:00:00Z","not_before":"2026-08-26T00:00:00Z","private_key_pem":"example","public_cert_pem":"example","status":"Active","subject":"example","tenant_id":"11111111-1111-4111-8111-111111111111"}`)
-	if _, err := c.Certificates().Generate(context.Background(), CreateCertificateRequest{CertType: CertificateTypeUser, IssuerCAID: exampleID, KeyAlgorithm: KeyAlgorithmRsa4096, Subject: "example", ValidityDays: 1}); err != nil {
+	if _, err := c.Certificates().Generate(context.Background(), CreateCertificateRequest{CertType: CertificateTypeUser, IssuerCAID: exampleID, Subject: "example"}); err != nil {
 		t.Fatalf("certificates.generate: %v", err)
 	}
 }
@@ -794,7 +794,7 @@ func TestManagementSurface_CertificatesGenerate(t *testing.T) {
 func TestManagementSurface_CertificatesSignCSR(t *testing.T) {
 	srv, c := managementServer(t)
 	srv.mount(http.MethodPost, "/api/v1/certificates/sign-csr", 201, `{"cert_type":"User","created_at":"2026-08-26T00:00:00Z","fingerprint":"example","id":"11111111-1111-4111-8111-111111111111","issuer_ca_id":"11111111-1111-4111-8111-111111111111","key_algorithm":"Rsa4096","metadata":{},"not_after":"2026-08-26T00:00:00Z","not_before":"2026-08-26T00:00:00Z","public_cert_pem":"example","status":"Active","subject":"example","tenant_id":"11111111-1111-4111-8111-111111111111"}`)
-	if _, err := c.Certificates().SignCSR(context.Background(), SignCertificateCSRRequest{CertType: CertificateTypeUser, CSRPEM: "example", IssuerCAID: exampleID, ValidityDays: 1}); err != nil {
+	if _, err := c.Certificates().SignCSR(context.Background(), SignCertificateCSRRequest{CertType: CertificateTypeUser, CSRPEM: "example", IssuerCAID: exampleID}); err != nil {
 		t.Fatalf("certificates.sign_csr: %v", err)
 	}
 }
@@ -929,7 +929,7 @@ func TestManagementSurface_PGPKeysList(t *testing.T) {
 func TestManagementSurface_PGPKeysGenerate(t *testing.T) {
 	srv, c := managementServer(t)
 	srv.mount(http.MethodPost, "/api/v1/pgp-keys", 201, `{"algorithm":"Rsa4096","created_at":"2026-08-26T00:00:00Z","fingerprint":"example","id":"11111111-1111-4111-8111-111111111111","name":"example","public_key_armored":"example","purpose":"AuditSigning","status":"Active","tenant_id":"11111111-1111-4111-8111-111111111111"}`)
-	if _, err := c.PGPKeys().Generate(context.Background(), CreatePGPKeyRequest{Algorithm: PGPKeyAlgorithmRsa4096, Email: "example", Name: "example", Purpose: PGPKeyPurposeAuditSigning}); err != nil {
+	if _, err := c.PGPKeys().Generate(context.Background(), CreatePGPKeyRequest{Email: "example", Name: "example", Purpose: PGPKeyPurposeAuditSigning}); err != nil {
 		t.Fatalf("pgp_keys.generate: %v", err)
 	}
 }
@@ -1096,7 +1096,7 @@ func TestManagementSurface_OAuth2ClientsRevokeRegistrationToken(t *testing.T) {
 // TestManagementSurface_FederationListConfigs exercises federation.list_configs.
 func TestManagementSurface_FederationListConfigs(t *testing.T) {
 	srv, c := managementServer(t)
-	srv.mount(http.MethodGet, "/api/v1/federation-configs", 200, `{"items":[{"allow_sha1_signatures":true,"allow_tenant_inheritance":true,"allowed_algorithms":[],"allowed_issuer_tenants":[],"attribute_map":{},"client_id":"example","created_at":"2026-08-26T00:00:00Z","effective_scopes":[],"enabled":true,"has_bundled_mark":true,"id":"11111111-1111-4111-8111-111111111111","manages_accounts":true,"mints_client_secret":true,"native_login":{"client_ids":[],"enabled":true,"max_token_age_secs":1},"pkce_required":true,"protocol":"example","provider":"example","provider_kind":"example","scopes":[],"tenant_id":"11111111-1111-4111-8111-111111111111","token_exchange":{"accepted_audiences":[],"allowed_client_ids":[],"enabled":true,"max_token_age_secs":1,"scope_map":{},"single_use":true,"subject_mapping":"example"},"updated_at":"2026-08-26T00:00:00Z"}],"limit":50,"offset":0,"total":1}`)
+	srv.mount(http.MethodGet, "/api/v1/federation-configs", 200, `{"items":[{"allow_sha1_signatures":true,"allow_tenant_inheritance":true,"allowed_algorithms":[],"allowed_issuer_tenants":[],"attribute_map":{},"client_id":"example","created_at":"2026-08-26T00:00:00Z","effective_scopes":[],"enabled":true,"enforce_idp_issuer":true,"extra_acs_urls":[],"has_bundled_mark":true,"id":"11111111-1111-4111-8111-111111111111","manages_accounts":true,"mints_client_secret":true,"native_login":{"client_ids":[],"enabled":true,"max_token_age_secs":1},"pkce_required":true,"protocol":"example","provider":"example","provider_kind":"example","scopes":[],"shared_callback_url":true,"shared_callback_url_available":true,"tenant_id":"11111111-1111-4111-8111-111111111111","token_exchange":{"accepted_audiences":[],"allowed_client_ids":[],"enabled":true,"max_token_age_secs":1,"scope_map":{},"single_use":true,"subject_mapping":"example"},"updated_at":"2026-08-26T00:00:00Z"}],"limit":50,"offset":0,"total":1}`)
 	if _, err := c.Federation().ListConfigs(context.Background(), Limited(50)); err != nil {
 		t.Fatalf("federation.list_configs: %v", err)
 	}
@@ -1108,7 +1108,7 @@ func TestManagementSurface_FederationListConfigs(t *testing.T) {
 // TestManagementSurface_FederationCreateConfig exercises federation.create_config.
 func TestManagementSurface_FederationCreateConfig(t *testing.T) {
 	srv, c := managementServer(t)
-	srv.mount(http.MethodPost, "/api/v1/federation-configs", 201, `{"allow_sha1_signatures":true,"allow_tenant_inheritance":true,"allowed_algorithms":[],"allowed_issuer_tenants":[],"attribute_map":{},"client_id":"example","created_at":"2026-08-26T00:00:00Z","effective_scopes":[],"enabled":true,"has_bundled_mark":true,"id":"11111111-1111-4111-8111-111111111111","manages_accounts":true,"mints_client_secret":true,"native_login":{"client_ids":[],"enabled":true,"max_token_age_secs":1},"pkce_required":true,"protocol":"example","provider":"example","provider_kind":"example","scopes":[],"tenant_id":"11111111-1111-4111-8111-111111111111","token_exchange":{"accepted_audiences":[],"allowed_client_ids":[],"enabled":true,"max_token_age_secs":1,"scope_map":{},"single_use":true,"subject_mapping":"example"},"updated_at":"2026-08-26T00:00:00Z"}`)
+	srv.mount(http.MethodPost, "/api/v1/federation-configs", 201, `{"allow_sha1_signatures":true,"allow_tenant_inheritance":true,"allowed_algorithms":[],"allowed_issuer_tenants":[],"attribute_map":{},"client_id":"example","created_at":"2026-08-26T00:00:00Z","effective_scopes":[],"enabled":true,"enforce_idp_issuer":true,"extra_acs_urls":[],"has_bundled_mark":true,"id":"11111111-1111-4111-8111-111111111111","manages_accounts":true,"mints_client_secret":true,"native_login":{"client_ids":[],"enabled":true,"max_token_age_secs":1},"pkce_required":true,"protocol":"example","provider":"example","provider_kind":"example","scopes":[],"shared_callback_url":true,"shared_callback_url_available":true,"tenant_id":"11111111-1111-4111-8111-111111111111","token_exchange":{"accepted_audiences":[],"allowed_client_ids":[],"enabled":true,"max_token_age_secs":1,"scope_map":{},"single_use":true,"subject_mapping":"example"},"updated_at":"2026-08-26T00:00:00Z"}`)
 	if _, err := c.Federation().CreateConfig(context.Background(), CreateFederationConfigRequest{ClientID: "example", ClientSecret: Sensitive("example"), Protocol: "example", Provider: "example"}); err != nil {
 		t.Fatalf("federation.create_config: %v", err)
 	}
@@ -1117,7 +1117,7 @@ func TestManagementSurface_FederationCreateConfig(t *testing.T) {
 // TestManagementSurface_FederationGetConfig exercises federation.get_config.
 func TestManagementSurface_FederationGetConfig(t *testing.T) {
 	srv, c := managementServer(t)
-	srv.mount(http.MethodGet, "/api/v1/federation-configs/"+exampleID.String()+"", 200, `{"allow_sha1_signatures":true,"allow_tenant_inheritance":true,"allowed_algorithms":[],"allowed_issuer_tenants":[],"attribute_map":{},"client_id":"example","created_at":"2026-08-26T00:00:00Z","effective_scopes":[],"enabled":true,"has_bundled_mark":true,"id":"11111111-1111-4111-8111-111111111111","manages_accounts":true,"mints_client_secret":true,"native_login":{"client_ids":[],"enabled":true,"max_token_age_secs":1},"pkce_required":true,"protocol":"example","provider":"example","provider_kind":"example","scopes":[],"tenant_id":"11111111-1111-4111-8111-111111111111","token_exchange":{"accepted_audiences":[],"allowed_client_ids":[],"enabled":true,"max_token_age_secs":1,"scope_map":{},"single_use":true,"subject_mapping":"example"},"updated_at":"2026-08-26T00:00:00Z"}`)
+	srv.mount(http.MethodGet, "/api/v1/federation-configs/"+exampleID.String()+"", 200, `{"allow_sha1_signatures":true,"allow_tenant_inheritance":true,"allowed_algorithms":[],"allowed_issuer_tenants":[],"attribute_map":{},"client_id":"example","created_at":"2026-08-26T00:00:00Z","effective_scopes":[],"enabled":true,"enforce_idp_issuer":true,"extra_acs_urls":[],"has_bundled_mark":true,"id":"11111111-1111-4111-8111-111111111111","manages_accounts":true,"mints_client_secret":true,"native_login":{"client_ids":[],"enabled":true,"max_token_age_secs":1},"pkce_required":true,"protocol":"example","provider":"example","provider_kind":"example","scopes":[],"shared_callback_url":true,"shared_callback_url_available":true,"tenant_id":"11111111-1111-4111-8111-111111111111","token_exchange":{"accepted_audiences":[],"allowed_client_ids":[],"enabled":true,"max_token_age_secs":1,"scope_map":{},"single_use":true,"subject_mapping":"example"},"updated_at":"2026-08-26T00:00:00Z"}`)
 	if _, err := c.Federation().GetConfig(context.Background(), exampleID); err != nil {
 		t.Fatalf("federation.get_config: %v", err)
 	}
@@ -1126,7 +1126,7 @@ func TestManagementSurface_FederationGetConfig(t *testing.T) {
 // TestManagementSurface_FederationUpdateConfig exercises federation.update_config.
 func TestManagementSurface_FederationUpdateConfig(t *testing.T) {
 	srv, c := managementServer(t)
-	srv.mount(http.MethodPut, "/api/v1/federation-configs/"+exampleID.String()+"", 200, `{"allow_sha1_signatures":true,"allow_tenant_inheritance":true,"allowed_algorithms":[],"allowed_issuer_tenants":[],"attribute_map":{},"client_id":"example","created_at":"2026-08-26T00:00:00Z","effective_scopes":[],"enabled":true,"has_bundled_mark":true,"id":"11111111-1111-4111-8111-111111111111","manages_accounts":true,"mints_client_secret":true,"native_login":{"client_ids":[],"enabled":true,"max_token_age_secs":1},"pkce_required":true,"protocol":"example","provider":"example","provider_kind":"example","scopes":[],"tenant_id":"11111111-1111-4111-8111-111111111111","token_exchange":{"accepted_audiences":[],"allowed_client_ids":[],"enabled":true,"max_token_age_secs":1,"scope_map":{},"single_use":true,"subject_mapping":"example"},"updated_at":"2026-08-26T00:00:00Z"}`)
+	srv.mount(http.MethodPut, "/api/v1/federation-configs/"+exampleID.String()+"", 200, `{"allow_sha1_signatures":true,"allow_tenant_inheritance":true,"allowed_algorithms":[],"allowed_issuer_tenants":[],"attribute_map":{},"client_id":"example","created_at":"2026-08-26T00:00:00Z","effective_scopes":[],"enabled":true,"enforce_idp_issuer":true,"extra_acs_urls":[],"has_bundled_mark":true,"id":"11111111-1111-4111-8111-111111111111","manages_accounts":true,"mints_client_secret":true,"native_login":{"client_ids":[],"enabled":true,"max_token_age_secs":1},"pkce_required":true,"protocol":"example","provider":"example","provider_kind":"example","scopes":[],"shared_callback_url":true,"shared_callback_url_available":true,"tenant_id":"11111111-1111-4111-8111-111111111111","token_exchange":{"accepted_audiences":[],"allowed_client_ids":[],"enabled":true,"max_token_age_secs":1,"scope_map":{},"single_use":true,"subject_mapping":"example"},"updated_at":"2026-08-26T00:00:00Z"}`)
 	if _, err := c.Federation().UpdateConfig(context.Background(), exampleID, UpdateFederationConfigRequest{}); err != nil {
 		t.Fatalf("federation.update_config: %v", err)
 	}
@@ -1942,6 +1942,24 @@ func TestManagementSurface_AuditListSystem(t *testing.T) {
 	}
 }
 
+// TestManagementSurface_AuditVerify exercises audit.verify.
+func TestManagementSurface_AuditVerify(t *testing.T) {
+	srv, c := managementServer(t)
+	srv.mount(http.MethodGet, "/api/v1/audit-logs/verify", 200, `{"batches_verified":1,"findings":[],"rows_aged_out":1,"rows_pending":1,"rows_verified":1,"signing_enabled":true}`)
+	if _, err := c.Audit().Verify(context.Background(), AuditVerifyFilter{}); err != nil {
+		t.Fatalf("audit.verify: %v", err)
+	}
+}
+
+// TestManagementSurface_AuditVerifySystem exercises audit.verify_system.
+func TestManagementSurface_AuditVerifySystem(t *testing.T) {
+	srv, c := managementServer(t)
+	srv.mount(http.MethodGet, "/api/v1/audit-logs/system/verify", 200, `{"batches_verified":1,"findings":[],"rows_aged_out":1,"rows_pending":1,"rows_verified":1,"signing_enabled":true}`)
+	if _, err := c.Audit().VerifySystem(context.Background(), AuditVerifySystemFilter{}); err != nil {
+		t.Fatalf("audit.verify_system: %v", err)
+	}
+}
+
 // TestManagementSurface_PrivacyRequestExport exercises privacy.request_export.
 func TestManagementSurface_PrivacyRequestExport(t *testing.T) {
 	srv, c := managementServer(t)
@@ -2247,6 +2265,8 @@ func TestGeneratedImplicitContextRefusalsMakeNoWireCall(t *testing.T) {
 var generatedSurface = []string{
 	"audit.list",
 	"audit.list_system",
+	"audit.verify",
+	"audit.verify_system",
 	"ca_certificates.generate",
 	"ca_certificates.generate_signing_ca",
 	"ca_certificates.get",
@@ -2529,8 +2549,8 @@ func TestGeneratedSecretFieldsAreSensitive(t *testing.T) {
 // that dropped one operation and gained another.
 func TestGeneratedSurfaceCoversTheRegistry(t *testing.T) {
 	expected := expectedSurface(t)
-	if len(generatedSurface) != 216 {
-		t.Fatalf("generated surface has %d operations, registry declares 216", len(generatedSurface))
+	if len(generatedSurface) != 218 {
+		t.Fatalf("generated surface has %d operations, registry declares 218", len(generatedSurface))
 	}
 	if len(generatedSurface) != len(expected) {
 		t.Fatalf("generated %d operations, registry declares %d", len(generatedSurface), len(expected))

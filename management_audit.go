@@ -56,6 +56,34 @@ type AuditListSystemFilter struct {
 	To string
 }
 
+// AuditVerifyFilter holds the optional filters for audit.verify.
+//
+// Six loose optional string arguments is a call site a reader cannot check
+// and a refactor silently reorders, so they travel as one struct. A zero
+// field is not sent.
+type AuditVerifyFilter struct {
+	// From filters on from. Empty means unset.
+	From string
+	// To filters on to. Empty means unset.
+	To string
+	// Cursor filters on cursor. Empty means unset.
+	Cursor string
+}
+
+// AuditVerifySystemFilter holds the optional filters for audit.verify_system.
+//
+// Six loose optional string arguments is a call site a reader cannot check
+// and a refactor silently reorders, so they travel as one struct. A zero
+// field is not sent.
+type AuditVerifySystemFilter struct {
+	// From filters on from. Empty means unset.
+	From string
+	// To filters on to. Empty means unset.
+	To string
+	// Cursor filters on cursor. Empty means unset.
+	Cursor string
+}
+
 // AuditAPI is the audit namespace handle.
 //
 // Append-only audit log, read-only by construction.
@@ -163,4 +191,60 @@ func (a *AuditAPI) ListSystemAll(ctx context.Context, filter AuditListSystemFilt
 	return collectPages(ctx, start, func(ctx context.Context, p PageRequest) (Page[AuditLogEntry], error) {
 		return a.ListSystem(ctx, filter, p)
 	})
+}
+
+// callAuditVerify builds the audit.verify call. Shared by the operation and its
+// auto-paging form, so the path, query and body are decided in one place.
+func (a *AuditAPI) callAuditVerify(filter AuditVerifyFilter) managementCall {
+	query := url.Values{}
+	if filter.From != "" {
+		query.Set("from", filter.From)
+	}
+	if filter.To != "" {
+		query.Set("to", filter.To)
+	}
+	if filter.Cursor != "" {
+		query.Set("cursor", filter.Cursor)
+	}
+	return managementCall{
+		operation:    "audit.verify",
+		method:       http.MethodGet,
+		pathTemplate: "/api/v1/audit-logs/verify",
+		path:         "/api/v1/audit-logs/verify",
+		query:        query,
+	}
+}
+
+// Verify issues GET /api/v1/audit-logs/verify.
+func (a *AuditAPI) Verify(ctx context.Context, filter AuditVerifyFilter) (AuditVerification, error) {
+	call := a.callAuditVerify(filter)
+	return sendManagement[AuditVerification](ctx, a.c, call)
+}
+
+// callAuditVerifySystem builds the audit.verify_system call. Shared by the operation and its
+// auto-paging form, so the path, query and body are decided in one place.
+func (a *AuditAPI) callAuditVerifySystem(filter AuditVerifySystemFilter) managementCall {
+	query := url.Values{}
+	if filter.From != "" {
+		query.Set("from", filter.From)
+	}
+	if filter.To != "" {
+		query.Set("to", filter.To)
+	}
+	if filter.Cursor != "" {
+		query.Set("cursor", filter.Cursor)
+	}
+	return managementCall{
+		operation:    "audit.verify_system",
+		method:       http.MethodGet,
+		pathTemplate: "/api/v1/audit-logs/system/verify",
+		path:         "/api/v1/audit-logs/system/verify",
+		query:        query,
+	}
+}
+
+// VerifySystem issues GET /api/v1/audit-logs/system/verify.
+func (a *AuditAPI) VerifySystem(ctx context.Context, filter AuditVerifySystemFilter) (AuditVerification, error) {
+	call := a.callAuditVerifySystem(filter)
+	return sendManagement[AuditVerification](ctx, a.c, call)
 }

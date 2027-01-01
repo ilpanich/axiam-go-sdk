@@ -14,10 +14,10 @@ import "encoding/json"
 //   - SAMLIdpInfo.ActiveCredentialID and .NextCredentialID (§29.8 test 8): null
 //     means "the slot is empty", while absent means the server did not send
 //     the member at all — which a client must be able to notice.
-//   - The ten nullable members of UpdateFederationConfigRequest (§27.15 note 8,
-//     contract 1.60): MetadataURL, IdpSigningCertPEM, IdpMetadataSigningCertPEM,
+//   - The eleven nullable members of UpdateFederationConfigRequest (§27.15 note 8,
+//     contract 1.60 and §27.19 b): MetadataURL, IdpSigningCertPEM, IdpMetadataSigningCertPEM,
 //     ProviderSlug, AuthorizationEndpoint, TokenEndpoint, UserinfoEndpoint,
-//     AppleTeamID, AppleKeyID and ButtonIcon — absent leaves the stored value,
+//     AppleTeamID, AppleKeyID, ButtonIcon and IdpEntityID — absent leaves the stored value,
 //     an explicit null CLEARS it.
 //
 // The zero value is ABSENT. Fields of this type carry `omitzero`, so an absent

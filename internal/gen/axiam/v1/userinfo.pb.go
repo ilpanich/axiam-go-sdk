@@ -71,8 +71,13 @@ type GetUserInfoResponse struct {
 	Email *string `protobuf:"bytes,4,opt,name=email,proto3,oneof" json:"email,omitempty"`
 	// Preferred username. Present only when the token carries the "profile" scope.
 	PreferredUsername *string `protobuf:"bytes,5,opt,name=preferred_username,json=preferredUsername,proto3,oneof" json:"preferred_username,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Whether `email` is verified: the `email_verified` claim of the REST
+	// endpoint. Present together with `email`. False, and absent (an older
+	// server), both mean that the address may be no more than what the account's
+	// holder entered: never identify a person by it then.
+	EmailVerified *bool `protobuf:"varint,6,opt,name=email_verified,json=emailVerified,proto3,oneof" json:"email_verified,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetUserInfoResponse) Reset() {
@@ -140,20 +145,29 @@ func (x *GetUserInfoResponse) GetPreferredUsername() string {
 	return ""
 }
 
+func (x *GetUserInfoResponse) GetEmailVerified() bool {
+	if x != nil && x.EmailVerified != nil {
+		return *x.EmailVerified
+	}
+	return false
+}
+
 var File_axiam_v1_userinfo_proto protoreflect.FileDescriptor
 
 const file_axiam_v1_userinfo_proto_rawDesc = "" +
 	"\n" +
 	"\x17axiam/v1/userinfo.proto\x12\baxiam.v1\"\x14\n" +
-	"\x12GetUserInfoRequest\"\xcb\x01\n" +
+	"\x12GetUserInfoRequest\"\x8a\x02\n" +
 	"\x13GetUserInfoResponse\x12\x10\n" +
 	"\x03sub\x18\x01 \x01(\tR\x03sub\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x15\n" +
 	"\x06org_id\x18\x03 \x01(\tR\x05orgId\x12\x19\n" +
 	"\x05email\x18\x04 \x01(\tH\x00R\x05email\x88\x01\x01\x122\n" +
-	"\x12preferred_username\x18\x05 \x01(\tH\x01R\x11preferredUsername\x88\x01\x01B\b\n" +
+	"\x12preferred_username\x18\x05 \x01(\tH\x01R\x11preferredUsername\x88\x01\x01\x12*\n" +
+	"\x0eemail_verified\x18\x06 \x01(\bH\x02R\remailVerified\x88\x01\x01B\b\n" +
 	"\x06_emailB\x15\n" +
-	"\x13_preferred_username2]\n" +
+	"\x13_preferred_usernameB\x11\n" +
+	"\x0f_email_verified2]\n" +
 	"\x0fUserInfoService\x12J\n" +
 	"\vGetUserInfo\x12\x1c.axiam.v1.GetUserInfoRequest\x1a\x1d.axiam.v1.GetUserInfoResponseB\x9e\x01\n" +
 	"\fcom.axiam.v1B\rUserinfoProtoP\x01Z>github.com/ilpanich/axiam-go-sdk/internal/gen/axiam/v1;axiamv1\xa2\x02\x03AXX\xaa\x02\bAxiam.V1\xca\x02\bAxiam\\V1\xe2\x02\x14Axiam\\V1\\GPBMetadata\xea\x02\tAxiam::V1b\x06proto3"

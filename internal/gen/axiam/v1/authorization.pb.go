@@ -40,11 +40,13 @@ type CheckAccessRequest struct {
 	// `buf breaking` rejects (verified against main), so — as in CONTRACT §10.3 —
 	// the empty string carries the meaning proto3 cannot express as absence.
 	SubjectId string `protobuf:"bytes,2,opt,name=subject_id,json=subjectId,proto3" json:"subject_id,omitempty"`
-	// Action name (e.g. "read", "write", "delete").
+	// Action name (e.g. "read", "write", "delete"). At most 256 bytes of UTF-8;
+	// a longer one is refused with INVALID_ARGUMENT.
 	Action string `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
 	// Target resource UUID.
 	ResourceId string `protobuf:"bytes,4,opt,name=resource_id,json=resourceId,proto3" json:"resource_id,omitempty"`
-	// Optional scope for sub-resource granularity.
+	// Optional scope for sub-resource granularity. At most 256 bytes of UTF-8;
+	// a longer one is refused with INVALID_ARGUMENT.
 	Scope         *string `protobuf:"bytes,5,opt,name=scope,proto3,oneof" json:"scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -224,8 +226,10 @@ func (x *CheckAccessResponse) GetReason() string {
 }
 
 type BatchCheckAccessRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Requests      []*CheckAccessRequest  `protobuf:"bytes,1,rep,name=requests,proto3" json:"requests,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// At most 100 requests; a larger batch is refused with INVALID_ARGUMENT and
+	// nothing in it is checked.
+	Requests      []*CheckAccessRequest `protobuf:"bytes,1,rep,name=requests,proto3" json:"requests,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

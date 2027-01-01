@@ -82,8 +82,12 @@ type UserResponse struct {
 	// User status: "active", "inactive", "locked", "pending_verification".
 	Status string `protobuf:"bytes,5,opt,name=status,proto3" json:"status,omitempty"`
 	// RFC 3339 timestamps.
-	CreatedAt     string `protobuf:"bytes,6,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt     string `protobuf:"bytes,7,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	CreatedAt string `protobuf:"bytes,6,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt string `protobuf:"bytes,7,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	// Whether `email` is verified, as in the REST `UserResponse`. False, and
+	// absent (an older server), both mean that the address may be no more than
+	// what the account's holder entered: never identify a person by it then.
+	EmailVerified *bool `protobuf:"varint,8,opt,name=email_verified,json=emailVerified,proto3,oneof" json:"email_verified,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -165,6 +169,13 @@ func (x *UserResponse) GetUpdatedAt() string {
 		return x.UpdatedAt
 	}
 	return ""
+}
+
+func (x *UserResponse) GetEmailVerified() bool {
+	if x != nil && x.EmailVerified != nil {
+		return *x.EmailVerified
+	}
+	return false
 }
 
 type ValidateCredentialsRequest struct {
@@ -287,7 +298,7 @@ const file_axiam_v1_user_proto_rawDesc = "" +
 	"\x13axiam/v1/user.proto\x12\baxiam.v1\"F\n" +
 	"\x0eGetUserRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
-	"\auser_id\x18\x02 \x01(\tR\x06userId\"\xc3\x01\n" +
+	"\auser_id\x18\x02 \x01(\tR\x06userId\"\x82\x02\n" +
 	"\fUserResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1a\n" +
@@ -297,7 +308,9 @@ const file_axiam_v1_user_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x06 \x01(\tR\tcreatedAt\x12\x1d\n" +
 	"\n" +
-	"updated_at\x18\a \x01(\tR\tupdatedAt\"\x81\x01\n" +
+	"updated_at\x18\a \x01(\tR\tupdatedAt\x12*\n" +
+	"\x0eemail_verified\x18\b \x01(\bH\x00R\remailVerified\x88\x01\x01B\x11\n" +
+	"\x0f_email_verified\"\x81\x01\n" +
 	"\x1aValidateCredentialsRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12*\n" +
 	"\x11username_or_email\x18\x02 \x01(\tR\x0fusernameOrEmail\x12\x1a\n" +
@@ -346,6 +359,7 @@ func file_axiam_v1_user_proto_init() {
 	if File_axiam_v1_user_proto != nil {
 		return
 	}
+	file_axiam_v1_user_proto_msgTypes[1].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
