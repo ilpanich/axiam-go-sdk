@@ -155,8 +155,8 @@ func AMQPSDialer(brokerURL string, opts ...AMQPSDialerOption) ReactorDialer {
 		// to trust.
 		tlsCfg := pqkex.NewClientConfig()
 		if len(cfg.caPEM) > 0 {
-			pool := x509.NewCertPool()
-			if !pool.AppendCertsFromPEM(cfg.caPEM) {
+			pool, err := pqkex.Roots(cfg.caPEM)
+			if err != nil {
 				return nil, errors.New("axiam: reactor CA bundle contains no valid PEM certificate")
 			}
 			tlsCfg.RootCAs = pool

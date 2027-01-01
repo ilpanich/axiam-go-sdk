@@ -137,7 +137,7 @@ func (c *Client) DeviceAuthorize(ctx context.Context, params DeviceAuthorizePara
 	deviceEndpoint, err := c.preferredEndpoint(
 		&configuration,
 		func(a *MtlsEndpointAliases) string { return a.DeviceAuthorizationEndpoint },
-		configuration.DeviceAuthorizationEndpoint,
+		"device_authorization_endpoint", configuration.DeviceAuthorizationEndpoint,
 	)
 	if err != nil {
 		return DeviceAuthorization{}, err
@@ -236,7 +236,7 @@ func (c *Client) devicePoll(ctx context.Context, params DevicePollParams, bound 
 	preferred, err := c.preferredEndpoint(
 		&configuration,
 		func(a *MtlsEndpointAliases) string { return a.TokenEndpoint },
-		configuration.TokenEndpoint,
+		"token_endpoint", configuration.TokenEndpoint,
 	)
 	if err != nil {
 		return OidcTokenSet{}, err

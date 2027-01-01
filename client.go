@@ -3,9 +3,9 @@ package axiam
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
+	"github.com/ilpanich/axiam-go-sdk/internal/urlpolicy"
 	"io"
 	"log/slog"
 	"net/http"
@@ -54,6 +54,7 @@ type clientConfig struct {
 	// WithOidcClientID/WithOidcClientSecret/WithOidcDiscoveryTTL/
 	// WithOidcClockSkew in oidc.go.
 	oidcClientID     string
+	oidcIssuer       string
 	oidcClientSecret Sensitive
 	oidcDiscoveryTTL time.Duration
 	oidcClockSkewSec int
@@ -79,8 +80,8 @@ func defaultConfig() *clientConfig {
 // Option configures a Client at construction time (D-03).
 type Option func(*clientConfig)
 
-// WithCustomCA adds a PEM-encoded CA certificate to the TLS verification
-// chain (§6). This is the ONLY TLS-related escape hatch — there is no
+// WithCustomCA adds a PEM-encoded CA certificate to the system roots the
+// server's certificate is verified against (§6). This is the ONLY TLS-related escape hatch — there is no
 // option anywhere in this SDK that disables or weakens certificate
 // verification. Returns a construction-time error via NewClient if pem is
 // not valid PEM.
@@ -118,7 +119,8 @@ func WithTimeout(d time.Duration) Option {
 // SDK adopts. D-09: the SDK ALWAYS re-applies its own cookiejar and TLS
 // config over the supplied client afterward — an override can never
 // silently drop the jar (breaking every post-login request) or bypass TLS
-// verification.
+// verification. A transport's TLSClientConfig, DialTLS and DialTLSContext are
+// replaced, and a RoundTripper that is not an *http.Transport is not used.
 func WithHTTPClient(hc *http.Client) Option {
 	return func(c *clientConfig) { c.baseHTTPClient = hc }
 }
@@ -412,6 +414,9 @@ func NewClient(baseURL, tenantSlug string, opts ...Option) (*Client, error) {
 	if err != nil {
 		return nil, &NetworkError{Message: fmt.Sprintf("invalid baseURL: %v", err)}
 	}
+	if err := urlpolicy.Check(baseURL); err != nil {
+		return nil, &NetworkError{Message: fmt.Sprintf("baseURL %v", err)}
+	}
 
 	cfg := defaultConfig()
 	for _, opt := range opts {
@@ -431,6 +436,7 @@ func NewClient(baseURL, tenantSlug string, opts ...Option) (*Client, error) {
 			clientID:     cfg.oidcClientID,
 			clientSecret: cfg.oidcClientSecret,
 			discoveryTTL: normalizeDiscoveryTTL(cfg.oidcDiscoveryTTL),
+			issuer:       cfg.oidcIssuer,
 			clockSkewSec: normalizeClockSkewSec(cfg.oidcClockSkewSec),
 		},
 	}
@@ -727,8 +733,8 @@ func buildHTTPClient(cfg *clientConfig, kexGroups *pqkex.Recorder) (*http.Client
 	}
 
 	if len(cfg.customCAPEM) > 0 {
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(cfg.customCAPEM) {
+		pool, err := pqkex.Roots(cfg.customCAPEM)
+		if err != nil {
 			return nil, &NetworkError{Message: "invalid custom CA PEM"}
 		}
 		tlsConfig.RootCAs = pool
@@ -771,6 +777,9 @@ func buildHTTPClient(cfg *clientConfig, kexGroups *pqkex.Recorder) (*http.Client
 		transport = transport.Clone()
 	}
 	transport.TLSClientConfig = tlsConfig
+	// A caller's TLS dialer would replace that configuration altogether.
+	transport.DialTLSContext = nil
+	transport.DialTLS = nil //nolint:staticcheck // the deprecated form does the same
 	httpc.Transport = transport
 
 	// §12.1 rule 3 (contract 1.76): a read follows a redirect only within its
@@ -810,7 +819,8 @@ func (c *Client) decorateRequest(req *http.Request) {
 	// third-party URL). The normal path — requests built from c.baseURL via
 	// c.url() — shares the base host and is decorated as usual. Mirrors the
 	// Python SDK's _prepare_request host guard.
-	sameOrigin := req.URL == nil || req.URL.Host == "" || req.URL.Host == c.baseURL.Host
+	sameOrigin := req.URL == nil || req.URL.Host == "" ||
+		(req.URL.Host == c.baseURL.Host && strings.EqualFold(req.URL.Scheme, c.baseURL.Scheme))
 
 	// X-Tenant-ID is the one deliberate exception to that host guard
 	// (cross-SDK conformance review F-15; CONTRACT.md §12.1 note 2 / §5 rule

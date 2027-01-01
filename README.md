@@ -692,6 +692,24 @@ The required tests (`post_quantum_test.go`, `grpc/post_quantum_test.go`,
 `X25519MLKEM768` or only X25519, with a CA generated at test time, and assert the hybrid-only
 outcome against the query — so they hold in any runtime.
 
+### `https` only, and what a custom CA does (§6, contract 1.77)
+
+Every HTTP and gRPC address the SDK sends a request to is `https`: the base URL, the gRPC target, the
+JWKS, revocation-feed and SSF addresses you configure, and every endpoint a discovery document names.
+`http` is accepted only for `localhost`, `127.0.0.0/8` and `[::1]`. A configured address is refused
+when the client, channel, verifier or feed is built, a discovered one before the first request to it,
+and there is no option that accepts anything else. A gRPC target without a scheme (`host:port`,
+`dns:///host:port`) needs TLS credentials.
+
+A custom CA (`WithCustomCA`, `NewTLSCredentials`, the reactor's and the feed's CA options) **adds** to
+the system roots, on every transport. An `*http.Client` you pass to `WithHTTPClient` has its TLS
+configuration and TLS dialers replaced. One you pass to `NewJWKSVerifier` or `NewRevocationFeed` gets
+the TLS 1.3 floor on a plain `*http.Transport` and is otherwise yours: you then answer for host name
+verification and for the floor.
+
+`WithOidcIssuer` holds a discovery document to the issuer you expect; without it the document's issuer
+is taken as it is, and is never compared with the base URL.
+
 ### TLS 1.3 minimum (§6.3, contract 1.73)
 
 Every TLS connection this SDK builds sets `tls.Config.MinVersion = tls.VersionTLS13`: the REST

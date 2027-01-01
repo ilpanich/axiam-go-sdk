@@ -32,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   proofs, and the key's type, not the header, decides the algorithm. A DPoP proof whose header
   names another algorithm than its key's, or whose `jti` exceeds 256 bytes, is refused, and
   replay records are kept 5 s past the window.
+- **Breaking.** Every HTTP and gRPC address must be `https`; `http` is accepted only for
+  `localhost`, `127.0.0.0/8` and `[::1]`. This covers the base URL, the gRPC target (a
+  scheme-less one needs TLS credentials), JWKS, revocation feed, SSF and discovered endpoints.
+- A custom CA now adds to the system roots instead of replacing them, on REST, gRPC and AMQP. A
+  supplied HTTP transport's TLS dialers are dropped. The CSRF token and an adopted bearer are no
+  longer sent to the base host over another scheme. New option `WithOidcIssuer` refuses a
+  discovery document naming another issuer.
 
 ## [1.9.0] - 2026-12-31
 

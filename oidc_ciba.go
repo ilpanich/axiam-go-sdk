@@ -476,7 +476,7 @@ func (c *Client) CibaInitiate(ctx context.Context, params CibaInitiateParams) (C
 	}
 	endpoint, err := c.preferredEndpoint(&configuration,
 		func(a *MtlsEndpointAliases) string { return a.BackchannelAuthenticationEndpoint },
-		configuration.BackchannelAuthenticationEndpoint)
+		"backchannel_authentication_endpoint", configuration.BackchannelAuthenticationEndpoint)
 	if err != nil {
 		return CibaInitiateResponse{}, err
 	}
@@ -599,7 +599,7 @@ func (c *Client) cibaPoll(ctx context.Context, params CibaPollParams, bound *ret
 	}
 	endpoint, err := c.preferredEndpoint(&configuration,
 		func(a *MtlsEndpointAliases) string { return a.TokenEndpoint },
-		configuration.TokenEndpoint)
+		"token_endpoint", configuration.TokenEndpoint)
 	if err != nil {
 		return OidcTokenSet{}, false, err
 	}

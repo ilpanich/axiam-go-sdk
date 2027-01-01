@@ -169,7 +169,7 @@ func (c *Client) LoginWithProviderIdToken(ctx context.Context, params LoginWithP
 	preferred, err := c.preferredEndpoint(
 		&configuration,
 		func(a *MtlsEndpointAliases) string { return a.TokenEndpoint },
-		configuration.TokenEndpoint,
+		"token_endpoint", configuration.TokenEndpoint,
 	)
 	if err != nil {
 		return OidcTokenSet{}, err

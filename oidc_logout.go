@@ -66,6 +66,9 @@ func (c *Client) LogoutURL(ctx context.Context, params LogoutURLParams) (string,
 		return "", &AuthError{Message: "the authorization server's discovery document advertises no end_session_endpoint: this server does not support RP-initiated logout (CONTRACT.md §12.7.2 rule 1)"}
 	}
 
+	if err := checkEndpoint("end_session_endpoint", configuration.EndSessionEndpoint); err != nil {
+		return "", err
+	}
 	u, err := url.Parse(configuration.EndSessionEndpoint)
 	if err != nil {
 		return "", &NetworkError{Message: fmt.Sprintf("invalid end_session_endpoint from discovery document: %v", err)}

@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ilpanich/axiam-go-sdk/internal/urlpolicy"
 	"io"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -145,6 +145,10 @@ func NewVerifier(ctx context.Context, baseURL string, hc *http.Client) (*Verifie
 // read jwks_uri from the discovery document rather than assume the fixed
 // AXIAM resource-server path.
 //
+// jwksURL must be https, or http on a loopback host (§6). A caller that supplies
+// hc answers for what its transport does to TLS (host name verification, and a
+// DialTLSContext or a RoundTripper of its own).
+//
 // Every fetch goes out on hc — the SDK's CA, client certificate and timeout
 // (C163-16); a nil hc means a default client with a 10 s timeout. Every fetch
 // is also bounded by its own 10 s timeout, whatever hc's, on a context no
@@ -153,9 +157,8 @@ func NewVerifier(ctx context.Context, baseURL string, hc *http.Client) (*Verifie
 // (CONTRACT.md §6.3). A TTL-driven refresh runs at most once per 60 s window,
 // whatever max-age the server advertises.
 func NewVerifierForURL(_ context.Context, jwksURL string, hc *http.Client) (*Verifier, error) {
-	u, err := url.Parse(jwksURL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return nil, fmt.Errorf("jwks: invalid JWKS URL %q", jwksURL)
+	if err := urlpolicy.Check(jwksURL); err != nil {
+		return nil, fmt.Errorf("jwks: JWKS URL %w", err)
 	}
 	// CONTRACT.md §6.3: never below TLS 1.3, whichever client was supplied.
 	hc = redirect.Client(pqkex.FlooredHTTPClient(hc, defaultFetchTimeout))

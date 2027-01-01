@@ -119,6 +119,22 @@ func WithOidcClientSecret(clientSecret string) Option {
 	return func(c *clientConfig) { c.oidcClientSecret = Sensitive(clientSecret) }
 }
 
+// WithOidcIssuer names the issuer the application expects (CONTRACT.md §12.3
+// rule 6). A discovery document naming another one is refused with an
+// *AuthError before any of its endpoints is used. Without this option the
+// document's issuer is taken as it is; it is never compared with the base URL.
+func WithOidcIssuer(issuer string) Option {
+	return func(c *clientConfig) { c.oidcIssuer = issuer }
+}
+
+// checkOidcIssuer holds doc to the issuer WithOidcIssuer configured, if any.
+func (c *Client) checkOidcIssuer(doc OidcConfiguration) error {
+	if want := c.session.oidc.issuer; want != "" && doc.Issuer != want {
+		return &AuthError{Message: "discovery document: issuer is not the configured one (CONTRACT.md §12.3 rule 6)"}
+	}
+	return nil
+}
+
 // WithOidcDiscoveryTTL overrides the OIDC discovery-document cache TTL.
 // Floored at MinOidcDiscoveryTTL (5 minutes) per CONTRACT.md §12.3 rule 6 —
 // a smaller configured value is silently raised to the floor.
@@ -200,6 +216,7 @@ type oidcState struct {
 	clientSecret Sensitive // empty for a public client
 	discoveryTTL time.Duration
 	clockSkewSec int
+	issuer       string // WithOidcIssuer; empty when unconfigured
 	// now is a testing seam for token time checks; nil means time.Now.
 	now func() time.Time
 
@@ -343,6 +360,9 @@ func (c *Client) fetchOidcDiscovery(ctx context.Context) (OidcConfiguration, err
 	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
 		return OidcConfiguration{}, deserErr(err)
 	}
+	if err := c.checkOidcIssuer(doc); err != nil {
+		return OidcConfiguration{}, err
+	}
 	return doc, nil
 }
 
@@ -369,6 +389,12 @@ func (c *Client) OidcBegin(configuration OidcConfiguration, params OidcBeginPara
 	// §12.1 idp_hint rule 2: refuse an empty or over-long hint BEFORE anything
 	// is generated or built.
 	if err := validateIdpHint("OidcBegin", params.IdpHint); err != nil {
+		return AuthorizationRequest{}, err
+	}
+	if err := c.checkOidcIssuer(configuration); err != nil {
+		return AuthorizationRequest{}, err
+	}
+	if err := checkEndpoint("authorization_endpoint", configuration.AuthorizationEndpoint); err != nil {
 		return AuthorizationRequest{}, err
 	}
 	state := randomURLSafeToken(pkceCSPRNGBytes)
@@ -748,7 +774,7 @@ func (c *Client) Introspect(ctx context.Context, params IntrospectParams) (Intro
 	preferred, err := c.preferredEndpoint(
 		&configuration,
 		func(a *MtlsEndpointAliases) string { return a.IntrospectionEndpoint },
-		configuration.IntrospectionEndpoint,
+		"introspection_endpoint", configuration.IntrospectionEndpoint,
 	)
 	if err != nil {
 		return IntrospectionResult{}, err
@@ -800,7 +826,7 @@ func (c *Client) Revoke(ctx context.Context, params RevokeParams) error {
 	preferred, err := c.preferredEndpoint(
 		&configuration,
 		func(a *MtlsEndpointAliases) string { return a.RevocationEndpoint },
-		configuration.RevocationEndpoint,
+		"revocation_endpoint", configuration.RevocationEndpoint,
 	)
 	if err != nil {
 		return err

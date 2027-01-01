@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ilpanich/axiam-go-sdk/internal/urlpolicy"
 	"io"
 	"math"
 	"net/http"
@@ -368,7 +369,7 @@ func NewSsfReceiver(client *Client, config SsfReceiverConfig) (*SsfReceiver, err
 		if raw == "" {
 			continue
 		}
-		if !isSecureFetchURL(raw) {
+		if urlpolicy.Check(raw) != nil {
 			return nil, localRefusal(operation, field, "must be an absolute https URL (http only on a loopback host)")
 		}
 	}
@@ -387,21 +388,6 @@ func NewSsfReceiver(client *Client, config SsfReceiverConfig) (*SsfReceiver, err
 		store:        store,
 		now:          time.Now,
 	}, nil
-}
-
-// isSecureFetchURL accepts an absolute https URL, or http on a loopback host.
-func isSecureFetchURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || !u.IsAbs() || u.Host == "" {
-		return false
-	}
-	switch strings.ToLower(u.Scheme) {
-	case "https":
-		return true
-	case "http":
-		return isLoopbackHost(strings.ToLower(u.Hostname()))
-	}
-	return false
 }
 
 // String renders the receiver's configuration — never the token provider.
@@ -447,7 +433,7 @@ func (r *SsfReceiver) resolveJWKSURI(ctx context.Context) (string, error) {
 	if doc.Issuer != r.issuer {
 		return "", &NetworkError{Message: "the SSF configuration's issuer is not the configured issuer (CONTRACT.md §32.7)"}
 	}
-	if doc.JWKSURI == "" || !isSecureFetchURL(doc.JWKSURI) {
+	if doc.JWKSURI == "" || urlpolicy.Check(doc.JWKSURI) != nil {
 		return "", &NetworkError{Message: "the SSF configuration carries no usable https jwks_uri"}
 	}
 	r.jwksURI = doc.JWKSURI

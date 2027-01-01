@@ -5,7 +5,6 @@ package grpc
 
 import (
 	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 
 	"google.golang.org/grpc/credentials"
@@ -29,8 +28,8 @@ func newTLSCredentials(customCAPEM, clientCertPEM, clientKeyPEM []byte) (credent
 	tlsConfig := pqkex.NewClientConfig()
 
 	if len(customCAPEM) > 0 {
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(customCAPEM) {
+		pool, err := pqkex.Roots(customCAPEM)
+		if err != nil {
 			return nil, fmt.Errorf("grpc: invalid custom CA PEM")
 		}
 		tlsConfig.RootCAs = pool

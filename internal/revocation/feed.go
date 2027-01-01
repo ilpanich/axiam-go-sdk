@@ -39,6 +39,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ilpanich/axiam-go-sdk/internal/urlpolicy"
 	"io"
 	"log/slog"
 	"net/http"
@@ -169,7 +170,10 @@ type Feed struct {
 func NewFeed(hc *http.Client, baseURL string) (*Feed, error) {
 	base, err := url.Parse(baseURL)
 	if err != nil || base.Scheme == "" || base.Host == "" {
-		return nil, fmt.Errorf("revocation: %q is not an absolute base URL", baseURL)
+		return nil, errors.New("revocation: base URL is not absolute")
+	}
+	if err := urlpolicy.Check(baseURL); err != nil {
+		return nil, fmt.Errorf("revocation: base URL %w", err)
 	}
 	feed := *base
 	feed.Path = FeedPath

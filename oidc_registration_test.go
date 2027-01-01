@@ -89,13 +89,9 @@ func TestClientRegistration_AnotherOriginIsRefusedLocallyAndNothingIsSent(t *tes
 	if _, err := https.ReadClientRegistration(ctx, "http://iam.example.test/oauth2/register/x", token); !errors.As(err, &verr) {
 		t.Fatalf("http against https: want a ValidationError, got %T", err)
 	}
-	// http on a non-loopback http base is refused too.
-	plain, err := NewClient("http://iam.internal:8080", "acme")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := plain.ReadClientRegistration(ctx, "http://iam.internal:8080/oauth2/register/x", token); !errors.As(err, &verr) {
-		t.Fatalf("http on a routable host: want a ValidationError, got %T", err)
+	// A non-loopback http base URL never gets as far as a client (§6).
+	if _, err := NewClient("http://iam.internal:8080", "acme"); err == nil {
+		t.Fatal("an http base URL on a routable host must be refused")
 	}
 
 	if reads.calls()+puts.calls()+deletes.calls() != 0 {

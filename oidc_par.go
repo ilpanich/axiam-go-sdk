@@ -140,7 +140,7 @@ func (c *Client) OidcPar(ctx context.Context, params OidcParParams) (PushedAutho
 	parEndpoint, err := c.preferredEndpoint(
 		&configuration,
 		func(a *MtlsEndpointAliases) string { return a.PushedAuthorizationRequestEndpoint },
-		configuration.PushedAuthorizationRequestEndpoint,
+		"pushed_authorization_request_endpoint", configuration.PushedAuthorizationRequestEndpoint,
 	)
 	if err != nil {
 		return PushedAuthorizationRequest{}, err
@@ -198,6 +198,9 @@ func (c *Client) OidcPar(ctx context.Context, params OidcParParams) (PushedAutho
 	// rather than merging them: an attacker supplies the inline value they
 	// want and lets the pushed copy satisfy whichever check reads the other
 	// one. Re-adding them "for compatibility" restores the attack.
+	if err := checkEndpoint("authorization_endpoint", configuration.AuthorizationEndpoint); err != nil {
+		return PushedAuthorizationRequest{}, err
+	}
 	target, err := url.Parse(configuration.AuthorizationEndpoint)
 	if err != nil {
 		return PushedAuthorizationRequest{}, &NetworkError{Message: fmt.Sprintf("invalid authorization_endpoint in discovery document: %v", err)}

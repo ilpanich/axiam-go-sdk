@@ -196,7 +196,7 @@ func (c *Client) UmaExchangeTicket(ctx context.Context, params UmaExchangeTicket
 	preferred, err := c.preferredEndpoint(
 		&configuration,
 		func(a *MtlsEndpointAliases) string { return a.TokenEndpoint },
-		configuration.TokenEndpoint,
+		"token_endpoint", configuration.TokenEndpoint,
 	)
 	if err != nil {
 		return RequestingPartyToken{}, err

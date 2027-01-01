@@ -116,7 +116,7 @@ func (c *Client) TokenExchange(ctx context.Context, params TokenExchangeParams) 
 	preferred, err := c.preferredEndpoint(
 		&configuration,
 		func(a *MtlsEndpointAliases) string { return a.TokenEndpoint },
-		configuration.TokenEndpoint,
+		"token_endpoint", configuration.TokenEndpoint,
 	)
 	if err != nil {
 		return ExchangedToken{}, err

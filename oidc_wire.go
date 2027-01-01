@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/ilpanich/axiam-go-sdk/internal/urlpolicy"
 	"io"
 	"net/http"
 	"net/url"
@@ -24,7 +25,7 @@ import (
 // a discovery document, else fetches (and caches) one via OidcDiscover.
 func (c *Client) resolveOidcConfiguration(ctx context.Context, provided *OidcConfiguration) (OidcConfiguration, error) {
 	if provided != nil {
-		return *provided, nil
+		return *provided, c.checkOidcIssuer(*provided)
 	}
 	return c.OidcDiscover(ctx)
 }
@@ -148,16 +149,28 @@ func assertUsableMtlsAlias(alias, replaces string) error {
 func (c *Client) preferredEndpoint(
 	configuration *OidcConfiguration,
 	pick func(*MtlsEndpointAliases) string,
-	topLevel string,
+	member, topLevel string,
 ) (string, error) {
 	alias, err := c.mtlsAlias(configuration, pick, topLevel)
 	if err != nil {
 		return "", err
 	}
 	if alias != "" {
-		return alias, nil
+		return alias, checkEndpoint("mtls_endpoint_aliases."+member, alias)
 	}
-	return topLevel, nil
+	return topLevel, checkEndpoint(member, topLevel)
+}
+
+// checkEndpoint refuses, before any request, a discovery document member that is
+// not https (§6). An absent member is its caller's to report.
+func checkEndpoint(member, endpoint string) error {
+	if endpoint == "" {
+		return nil
+	}
+	if err := urlpolicy.Check(endpoint); err != nil {
+		return &NetworkError{Message: fmt.Sprintf("discovery document: %s %v", member, err)}
+	}
+	return nil
 }
 
 func (c *Client) oidcEndpointURL(endpoint, tenantIDOverride string) (string, error) {
@@ -199,6 +212,9 @@ func (c *Client) requireOidcClientSecret(operation string) (string, error) {
 // relative to the Client's own base URL) — unlike newRequest, which joins a
 // relative path against c.baseURL.
 func (c *Client) newAbsoluteRequest(ctx context.Context, method, rawURL string, body io.Reader) (*http.Request, error) {
+	if err := urlpolicy.Check(rawURL); err != nil {
+		return nil, &NetworkError{Message: fmt.Sprintf("discovery endpoint %v", err)}
+	}
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
 	if err != nil {
 		return nil, &NetworkError{Message: fmt.Sprintf("failed to build request: %v", err)}
@@ -212,7 +228,7 @@ func (c *Client) postToken(ctx context.Context, configuration OidcConfiguration,
 	preferred, err := c.preferredEndpoint(
 		&configuration,
 		func(a *MtlsEndpointAliases) string { return a.TokenEndpoint },
-		configuration.TokenEndpoint,
+		"token_endpoint", configuration.TokenEndpoint,
 	)
 	if err != nil {
 		return tokenResponseWire{}, err
@@ -365,6 +381,9 @@ func (c *Client) verifyIDToken(ctx context.Context, jwksURI, idToken string, exp
 // jwks_uri (§12.3 rule 6: JWKS is a single global key set, not per-tenant —
 // this cache is keyed on jwks_uri, never on tenant).
 func (c *Client) oidcJWKSVerifier(ctx context.Context, jwksURI string) (*jwks.Verifier, error) {
+	if err := checkEndpoint("jwks_uri", jwksURI); err != nil {
+		return nil, err
+	}
 	c.session.oidc.verifiersMu.Lock()
 	if v, ok := c.session.oidc.verifiers[jwksURI]; ok {
 		c.session.oidc.verifiersMu.Unlock()

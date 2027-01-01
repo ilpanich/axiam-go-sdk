@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"strings"
 
 	grpclib "google.golang.org/grpc"
@@ -15,6 +17,7 @@ import (
 	axiam "github.com/ilpanich/axiam-go-sdk"
 	axiamv1 "github.com/ilpanich/axiam-go-sdk/internal/gen/axiam/v1"
 	"github.com/ilpanich/axiam-go-sdk/internal/sendmark"
+	"github.com/ilpanich/axiam-go-sdk/internal/urlpolicy"
 )
 
 // requireBearer is the last interceptor of a channel: a call for which the ones
@@ -54,6 +57,10 @@ func chain(interceptors ...grpclib.UnaryClientInterceptor) []grpclib.UnaryClient
 // (bad target, TLS handshake failure) surface on the first actual RPC call,
 // not at construction time (RESEARCH.md Pitfall 5).
 func NewGRPCClient(target string, creds credentials.TransportCredentials, interceptor grpclib.UnaryClientInterceptor) (*grpclib.ClientConn, error) {
+	target, err := secureTarget(target, creds)
+	if err != nil {
+		return nil, err
+	}
 	return grpclib.NewClient(target,
 		grpclib.WithTransportCredentials(creds),
 		grpclib.WithChainUnaryInterceptor(chain(interceptor, requireBearer)...),
@@ -282,4 +289,45 @@ func mapGRPCError(err error) error {
 	default:
 		return &axiam.NetworkError{Message: fmt.Sprintf("grpc status %s: %s", st.Code(), st.Message())}
 	}
+}
+
+// secureTarget applies CONTRACT.md §6 to a gRPC target and returns what to hand
+// to the transport. An https or http URL (http on a loopback host only, and the
+// one case creds may be plaintext) is reduced to host:port; a
+// path means nothing to gRPC. A scheme-less
+// target, or one naming a gRPC resolver, is accepted with TLS credentials only.
+func secureTarget(target string, creds credentials.TransportCredentials) (string, error) {
+	refused := func(why string) (string, error) {
+		return "", fmt.Errorf("grpc: target %s (CONTRACT.md §6)", why)
+	}
+	tlsCreds := creds != nil && creds.Info().SecurityProtocol == "tls"
+	scheme, _, hasScheme := strings.Cut(target, "://")
+	if !hasScheme {
+		if target == "" || strings.HasPrefix(target, "//") || !tlsCreds {
+			return refused("without a scheme needs a host and TLS credentials")
+		}
+		return target, nil
+	}
+	switch scheme = strings.ToLower(scheme); scheme {
+	case "dns", "passthrough", "unix", "unix-abstract", "xds":
+		if !tlsCreds {
+			return refused("needs TLS credentials")
+		}
+		return target, nil
+	}
+	if err := urlpolicy.Check(target); err != nil {
+		return "", fmt.Errorf("grpc: target %w", err)
+	}
+	u, err := url.Parse(target)
+	if err != nil {
+		return refused("does not parse")
+	}
+	if scheme == "https" && !tlsCreds {
+		return refused("is https but the credentials are not TLS")
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"https": "443", "http": "80"}[scheme]
+	}
+	return net.JoinHostPort(u.Hostname(), port), nil
 }

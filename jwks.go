@@ -61,6 +61,10 @@ const ClockSkewLeeway = jwks.ClockSkewLeeway
 //
 // This is the exported constructor middleware.Middleware examples wire
 // against — see examples/middleware-guard.
+//
+// baseURL must be https, or http on a loopback host (§6). A caller that
+// supplies hc answers for what its transport does to TLS (host name
+// verification, and a dialer or RoundTripper of its own).
 func NewJWKSVerifier(ctx context.Context, baseURL string, hc *http.Client) (*JWKSVerifier, error) {
 	return jwks.NewVerifier(ctx, baseURL, hc)
 }
@@ -155,6 +159,9 @@ type RevocationFeed = revocation.Feed
 //
 // A deployment that does not publish the feed is not an error here — that is
 // discovered on the first poll, and behaves as no feed at all from then on.
+//
+// baseURL must be https, or http on a loopback host (§6). A caller that
+// supplies hc answers for what its transport does to TLS.
 func NewRevocationFeed(hc *http.Client, baseURL string) (*RevocationFeed, error) {
 	return revocation.NewFeed(hc, baseURL)
 }
