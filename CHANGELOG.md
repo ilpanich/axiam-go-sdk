@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   numbers Go writes differently was refused), and decodes once: one object, no name twice,
   an object `payload`. A handler is no longer waited for past `timeout_ms`, so one that
   hangs cannot keep its delivery unsettled (CONTRACT §22.2, §22.3, §22.10).
+- The revocation feed polls in the background, one fetch at a time, with a 5 s timeout of its
+  own: guards no longer wait for a poll or start one each, and a cancelled request no longer
+  counts as a failed poll that admitted a revoked session for an interval. The held set ages
+  out after the document's `ttl`; `Retry-After`, `ETag` and `Cache-Control` are honoured;
+  repeated failures are logged. New: `RevocationFeed.WithCustomCA`, `WithLogger`.
+- The SSF receiver fetches keys once for all SETs that wait, and a caller that cancels
+  `VerifySet` or `Poll` no longer stops the fetch or blocks genuine SETs for a minute.
 
 ## [1.9.0] - 2026-12-31
 

@@ -18,8 +18,8 @@
 // It is NOT a control, and every rule below follows from that:
 //
 //   - Default off. Nothing polls unless a caller attaches a Feed.
-//   - Never on the request path. IsRevoked answers from the cached set and, at
-//     most, refreshes a set the NEXT caller sees.
+//   - Never on the request path. IsRevoked answers from the held set and, at
+//     most, starts a background fetch that the NEXT caller sees.
 //   - Never fail closed. An unreachable feed, a non-200, a body that does not
 //     parse, an alg this build does not know — every one of them behaves
 //     exactly as no feed at all. Not as an empty list: an empty list asserts
@@ -37,10 +37,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -91,9 +95,23 @@ const maxBodyBytes = 8 << 20
 
 // feedDocument is the feed document as published.
 type feedDocument struct {
-	Alg     string   `json:"alg"`
-	Revoked []string `json:"revoked"`
+	Alg     string    `json:"alg"`
+	TTL     int64     `json:"ttl"`
+	Revoked *[]string `json:"revoked"`
 }
+
+// fetchTimeout bounds one fetch: connect, headers and body.
+const fetchTimeout = 5 * time.Second
+
+// reportAfter is how many failures in a row are reported.
+const reportAfter = 3
+
+// maxServerDelay caps how long a Retry-After or Cache-Control can postpone the
+// next poll, and maxTTL how long a document can ask to be held.
+const (
+	maxServerDelay = 5 * time.Minute
+	maxTTL         = 24 * time.Hour
+)
 
 // EntryFor is the feed entry for a sid, as the server computes it.
 //
@@ -109,30 +127,41 @@ func EntryFor(sid string) string {
 //
 // Safe for concurrent use, and meant to be shared: several guards built from
 // one Feed poll once between them rather than once each.
+//
+// Fetches run in the background, one at a time, with a timeout of their own:
+// no guard waits for a poll except before the first one has ended, and
+// cancelling the request that started a fetch does not stop it (§10.4 rule 2).
 type Feed struct {
+	feedURL string
+
+	mu           sync.Mutex
 	httpClient   *http.Client
-	feedURL      string
+	logger       *slog.Logger
 	pollInterval time.Duration
+	// flight is closed when the running fetch ends; nil when none runs.
+	flight chan struct{}
+	// entries nil means "no set held", which is NOT the same as an empty set,
+	// and is why this is compared against nil rather than len.
+	entries map[string]struct{}
+	// expires is when the held set ages out; zero when it names no ttl.
+	expires time.Time
+	etag    string
+	// ttl is the held document's.
+	ttl       time.Duration
+	attempted bool
+	nextPoll  time.Time
+	failures  int
 
-	// fetchMu serializes refreshers, so a burst of guards that all notice the
-	// cache is stale produces one fetch rather than one each — the same shape
-	// as the JWKS verifier's refresh lock, and for the same reason.
-	fetchMu sync.Mutex
-
-	mu sync.RWMutex
-	// entries nil means "never successfully fetched", which is NOT the same as
-	// an empty set, and is why this is compared against nil rather than len.
-	entries     map[string]struct{}
-	lastAttempt time.Time
-
-	// now is a testing seam only; nil means time.Now. Unexported so it can
-	// never be reached from configuration.
-	now func() time.Time
+	// now and timeout are testing seams only; zero means time.Now and
+	// fetchTimeout. Unexported so they can never be reached from configuration.
+	now     func() time.Time
+	timeout time.Duration
 }
 
 // NewFeed polls {baseURL}/oauth2/revocations on the default interval, through
 // hc (nil means a client on the default transport). TLS never negotiates below
-// 1.3 (CONTRACT.md §6.3).
+// 1.3 (CONTRACT.md §6.3). Pass the client your SDK calls use, so that the feed
+// trusts the same custom CA; with nil, use WithCustomCA.
 //
 // A deployment that does not publish the feed is not an error here — that is
 // discovered on the first poll, and behaves as no feed at all from then on.
@@ -149,6 +178,32 @@ func NewFeed(hc *http.Client, baseURL string) (*Feed, error) {
 	// CONTRACT.md §6.3: never below TLS 1.3, whichever client was supplied.
 	hc = redirect.Client(pqkex.FlooredHTTPClient(hc, 0))
 	return &Feed{httpClient: hc, feedURL: feed.String(), pollInterval: DefaultPollInterval}, nil
+}
+
+// WithCustomCA trusts the PEM certificates beside the system roots, for a feed
+// built without a client. It replaces the feed's transport.
+func (f *Feed) WithCustomCA(pem []byte) (*Feed, error) {
+	roots, err := pqkex.Roots(pem)
+	if err != nil {
+		return nil, fmt.Errorf("revocation: %w", err)
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	config := pqkex.NewClientConfig()
+	config.RootCAs = roots
+	transport.TLSClientConfig = config
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.httpClient = redirect.Client(&http.Client{Transport: transport})
+	return f, nil
+}
+
+// WithLogger sets where three failed polls in a row, and the next success, are
+// reported; the default is slog.Default().
+func (f *Feed) WithLogger(logger *slog.Logger) *Feed {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.logger = logger
+	return f
 }
 
 // WithPollInterval overrides the poll interval, clamped to MinPollInterval,
@@ -174,92 +229,206 @@ func (f *Feed) currentTime() time.Time {
 }
 
 // IsRevoked reports whether this session has been revoked, as far as this
-// poller knows.
+// poller knows. A due poll is started in the background and the answer comes
+// from the set held now; only before the first poll has ended does it wait.
 //
 // False whenever the answer is not a confident yes — a feed never fetched,
-// unreachable, malformed, or simply not listing this session. The caller
-// admits the request in all of those cases, which is §10.4 rule 3 and is the
-// whole reason the feature is safe to turn on.
+// unreachable, malformed, aged out, or simply not listing this session. The
+// caller admits the request in all of those cases, which is §10.4 rule 3 and is
+// the whole reason the feature is safe to turn on.
 func (f *Feed) IsRevoked(ctx context.Context, sid string) bool {
 	if sid == "" {
 		return false
 	}
-	f.refreshIfStale(ctx)
-	f.mu.RLock()
-	defer f.mu.RUnlock()
-	if f.entries == nil {
-		return false
+	f.mu.Lock()
+	var wait chan struct{}
+	if !f.currentTime().Before(f.nextPoll) {
+		f.startLocked(ctx)
+	}
+	if !f.attempted {
+		wait = f.flight
+	}
+	f.mu.Unlock()
+	if wait != nil {
+		// Bounded by the fetch's own timeout, not by ctx: a request that stops
+		// waiting must not be admitted ahead of the first answer.
+		<-wait
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.expires.IsZero() && !f.currentTime().Before(f.expires) {
+		f.entries, f.expires, f.etag = nil, time.Time{}, ""
 	}
 	_, revoked := f.entries[EntryFor(sid)]
 	return revoked
 }
 
-// Refresh fetches now, whatever the interval says. For tests, and for a caller
-// that wants the first poll to have happened before it starts serving.
+// Refresh fetches now, whatever the interval says, joining a fetch that is
+// already running, and returns when it has ended or ctx is done. For tests, and
+// for a caller that wants the first poll to have happened before it serves.
 func (f *Feed) Refresh(ctx context.Context) {
-	f.fetchMu.Lock()
-	defer f.fetchMu.Unlock()
-	fetched := f.fetch(ctx)
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.lastAttempt = f.currentTime()
-	if fetched != nil {
-		f.entries = fetched
+	done := f.startLocked(ctx)
+	f.mu.Unlock()
+	select {
+	case <-done:
+	case <-ctx.Done():
 	}
-	// On failure the previous set is deliberately left in place: a blip must
-	// not un-revoke a session the guard already knows about.
 }
 
-// refreshIfStale refetches if the poll interval has elapsed since the last
-// ATTEMPT.
-//
-// Attempt, not success: a feed that is down must not be retried on every
-// request, which would put the request path back on the network — the cost
-// §10.4 exists to avoid.
-func (f *Feed) refreshIfStale(ctx context.Context) {
-	f.mu.RLock()
-	last := f.lastAttempt
-	interval := f.pollInterval
-	f.mu.RUnlock()
-	if !last.IsZero() && f.currentTime().Sub(last) < interval {
-		return
+// startLocked starts a fetch unless one is running, and returns the channel
+// closed when it ends. Called with f.mu held.
+func (f *Feed) startLocked(caller context.Context) chan struct{} {
+	if f.flight != nil {
+		return f.flight
 	}
-	f.Refresh(ctx)
+	done := make(chan struct{})
+	f.flight = done
+	timeout := f.timeout
+	if timeout <= 0 {
+		timeout = fetchTimeout
+	}
+	client, etag := f.httpClient, ""
+	if f.entries != nil {
+		etag = f.etag
+	}
+	started := f.currentTime()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(caller), timeout)
+		result := f.fetch(ctx, client, etag)
+		cancel()
+		f.mu.Lock()
+		report := f.recordLocked(started, result)
+		f.flight = nil
+		logger := f.logger
+		f.mu.Unlock()
+		close(done)
+		report(logger)
+	}()
+	return done
 }
 
-// fetch performs one fetch. nil for every kind of failure, which the caller
-// treats identically — see the package docs on why "unusable" must not
-// collapse into "empty".
-func (f *Feed) fetch(ctx context.Context) map[string]struct{} {
+// recordLocked takes in one fetch's result and returns the report it owes.
+// Called with f.mu held.
+func (f *Feed) recordLocked(started time.Time, result fetchResult) func(*slog.Logger) {
+	f.attempted = true
+	delay := min(result.delay, maxServerDelay)
+	f.nextPoll = f.currentTime().Add(max(f.pollInterval, delay))
+	report := func(level slog.Level, message string, args ...any) func(*slog.Logger) {
+		return func(logger *slog.Logger) {
+			if logger == nil {
+				logger = slog.Default()
+			}
+			logger.Log(context.Background(), level, message, args...)
+		}
+	}
+	if result.err != nil {
+		// On failure the previous set is deliberately left in place, until its
+		// ttl: a blip must not un-revoke a session the guard already knows.
+		if f.failures++; f.failures == reportAfter {
+			return report(slog.LevelWarn, "axiam: the revocation feed failed three times in a row",
+				"reason", result.err.Error())
+		}
+		return func(*slog.Logger) {}
+	}
+	if !result.notModified {
+		f.entries, f.etag = result.entries, result.etag
+		f.ttl = result.ttl
+	}
+	f.expires = time.Time{}
+	if f.ttl > 0 {
+		f.expires = started.Add(f.ttl)
+	}
+	recovered := f.failures >= reportAfter
+	f.failures = 0
+	if recovered {
+		return report(slog.LevelInfo, "axiam: the revocation feed is reachable again")
+	}
+	return func(*slog.Logger) {}
+}
+
+// fetchResult is what one fetch brought. err is set for every kind of failure,
+// which the caller treats identically — see the package docs on why "unusable"
+// must not collapse into "empty". It never holds a token.
+type fetchResult struct {
+	entries     map[string]struct{}
+	ttl         time.Duration
+	etag        string
+	notModified bool
+	delay       time.Duration
+	err         error
+}
+
+// fetch performs one fetch.
+func (f *Feed) fetch(ctx context.Context, client *http.Client, etag string) (result fetchResult) {
+	failed := func(reason string) fetchResult {
+		result.err = errors.New(reason)
+		return result
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, f.feedURL, nil)
 	if err != nil {
-		return nil
+		return failed("the request could not be built")
 	}
-	response, err := f.httpClient.Do(request)
+	if etag != "" {
+		request.Header.Set("If-None-Match", etag)
+	}
+	response, err := client.Do(request)
 	if err != nil {
-		return nil
+		return failed("no answer")
 	}
 	defer func() { _ = response.Body.Close() }()
+	result.delay = serverDelay(response.Header)
+	if response.StatusCode == http.StatusNotModified && etag != "" {
+		result.notModified = true
+		return result
+	}
 	if response.StatusCode != http.StatusOK {
-		return nil
+		return failed(fmt.Sprintf("HTTP %d", response.StatusCode))
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxBodyBytes))
 	if err != nil {
-		return nil
+		return failed("the body could not be read")
 	}
 	var document feedDocument
-	if err := json.Unmarshal(body, &document); err != nil {
-		return nil
+	if err := json.Unmarshal(body, &document); err != nil || document.Revoked == nil {
+		return failed("the body is not a feed document")
 	}
 	if document.Alg != supportedAlg {
-		return nil
+		return failed("the document names another digest")
 	}
-	if len(document.Revoked) > MaxEntries {
-		return nil
+	if len(*document.Revoked) > MaxEntries {
+		return failed("the document has too many entries")
 	}
-	entries := make(map[string]struct{}, len(document.Revoked))
-	for _, entry := range document.Revoked {
-		entries[entry] = struct{}{}
+	result.entries = make(map[string]struct{}, len(*document.Revoked))
+	for _, entry := range *document.Revoked {
+		result.entries[entry] = struct{}{}
 	}
-	return entries
+	if document.TTL > 0 {
+		result.ttl = time.Duration(min(document.TTL, int64(maxTTL/time.Second))) * time.Second
+	}
+	result.etag = response.Header.Get("ETag")
+	return result
+}
+
+// serverDelay is how long the answer asks the poller to stay away: the larger
+// of Retry-After and Cache-Control's max-age.
+func serverDelay(h http.Header) time.Duration {
+	seconds := func(value string) time.Duration {
+		n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 32)
+		if err != nil || n < 0 {
+			return 0
+		}
+		return time.Duration(n) * time.Second
+	}
+	retry := seconds(h.Get("Retry-After"))
+	if at, err := http.ParseTime(h.Get("Retry-After")); err == nil {
+		retry = max(time.Until(at), 0)
+	}
+	for _, directive := range strings.Split(h.Get("Cache-Control"), ",") {
+		if value, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(directive)), "max-age="); ok {
+			retry = max(retry, seconds(value))
+		}
+	}
+	return retry
 }

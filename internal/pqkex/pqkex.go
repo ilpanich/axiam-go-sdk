@@ -18,6 +18,7 @@ package pqkex
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net"
 	"net/http"
@@ -217,4 +218,17 @@ func (r *Recorder) Install(cfg *tls.Config) {
 // or "" when none has completed yet.
 func (r *Recorder) Last() string {
 	return GroupName(tls.CurveID(r.last.Load()))
+}
+
+// Roots returns the system roots with the PEM certificates of customCAPEM added
+// (CONTRACT.md §6): a custom CA adds to what is trusted, it does not replace it.
+func Roots(customCAPEM []byte) (*x509.CertPool, error) {
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		pool = x509.NewCertPool()
+	}
+	if !pool.AppendCertsFromPEM(customCAPEM) {
+		return nil, errors.New("the custom CA holds no valid PEM certificate")
+	}
+	return pool, nil
 }

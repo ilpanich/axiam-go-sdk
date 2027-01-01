@@ -1166,15 +1166,21 @@ guard rejects a revoked session within **one poll interval** instead, for one
 cacheable fetch per interval:
 
 ```go
-feed, err := axiam.NewRevocationFeed(nil, baseURL)
+feed, err := axiam.NewRevocationFeed(httpClient, baseURL) // the client your calls use
+// or, with nil for the client: feed.WithCustomCA(caPEM)
 verifier, err := axiam.NewJWKSVerifier(ctx, baseURL, nil)
 guarded := middleware.Middleware(verifier.WithRevocationFeed(feed), tenantID,
 	middleware.WithExpectedAudience("axiam:user"))(mux)
 ```
 
 **It is not a control, and every property follows from that.** It is off unless
-you attach one. It is never fetched on the request path once warm —
-`VerifyAccessToken` reads a cached set. And it **never fails closed**: an
+you attach one. It is never fetched on the request path: a due poll runs in the
+background, one at a time, while `VerifyAccessToken` answers from the held set (only
+before the first poll has ended do guards wait, together, up to its 5 s timeout).
+Cancelling a request neither stops nor fails a poll. The set ages out after the
+document's `ttl`, `Retry-After`, `ETag` and `Cache-Control` are honoured, and three
+failures in a row are logged once (`WithLogger`, default `slog.Default()`), as is the
+recovery. And it **never fails closed**: an
 unreachable feed, a non-`200`, a body that does not parse, or an `alg` this
 build does not know all behave exactly as no feed at all — and specifically not
 as an empty list, which would assert that nothing has been revoked and is a
@@ -2927,7 +2933,13 @@ receiver, err := axiam.NewSsfReceiver(client, axiam.SsfReceiverConfig{
     },
 })
 
-// Push (RFC 8935): verify, and answer a refusal with its RFC 8935 code.
+// Push (RFC 8935). Check the stream's Authorization header FIRST, so that an
+// unknown sender costs no key fetch; then verify, and answer a refusal with its
+// RFC 8935 code.
+if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte(pushAuthorization)) != 1 {
+    w.WriteHeader(http.StatusUnauthorized)
+    return
+}
 event, err := receiver.VerifySet(r.Context(), string(body))
 if reason, refused := axiam.SetFailureReasonOf(err); refused {
     w.WriteHeader(http.StatusBadRequest)
@@ -2974,6 +2986,12 @@ and the next SET after that fetches again. The once-a-minute limit counts the
 unknown-`kid` refetch and every **failed** fill or refresh — never a successful one — so
 a JWKS outage costs one fetch a minute: inside the minute after a failed fetch no fetch
 is made and the SET gets no verdict (a `*NetworkError`).
+
+**Cancelling a push or a poll is not a failed fetch.** Key fetches run one at a time,
+with a timeout of their own (10 s), and SETs that need the same one share it. Cancelling
+`VerifySet` or `Poll` ends only that caller's wait: the fetch goes on and does not count
+towards the once-a-minute limit. `Poll` records no `jti` before every SET of the batch
+has its keys, so a cancelled one drops no event.
 
 **A replay store that cannot answer gives no verdict.** `SsfReplayStore.CheckAndRecord`
 returns `(bool, error)`: new, already seen, or — an `error` — cannot answer (a shared

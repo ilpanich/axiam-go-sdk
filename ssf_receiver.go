@@ -71,6 +71,8 @@ const (
 	// §34.2 P6: it counts every unknown-kid refetch, successful or not, and
 	// every FAILED fill or refresh — never a successful one.
 	ssfForcedRefetchInterval = 60 * time.Second
+	// ssfFetchTimeout bounds one key fetch, discovery included.
+	ssfFetchTimeout = 10 * time.Second
 )
 
 // SetFailureReason is why VerifySet refused a SET (§32.7's reason codes).
@@ -329,7 +331,9 @@ type SsfReceiver struct {
 	fetchedAt time.Time
 	// lastCounted is the last fetch the once-a-minute limit counts (P6).
 	lastCounted time.Time
-	now         func() time.Time
+	// flight is the running key fetch; nil when none runs.
+	flight *keyFlight
+	now    func() time.Time
 }
 
 // NewSsfReceiver builds a receiver over client's transport — its §6 TLS
@@ -426,7 +430,7 @@ func (r *SsfReceiver) getJSON(ctx context.Context, what, rawURL string, out any)
 }
 
 // resolveJWKSURI returns the configured jwks_uri, or the discovery document's
-// (fetched once, its issuer checked). Called with r.mu held.
+// (fetched once, its issuer checked). Called by the one running key flight.
 func (r *SsfReceiver) resolveJWKSURI(ctx context.Context) (string, error) {
 	if r.jwksURI != "" {
 		return r.jwksURI, nil
@@ -448,7 +452,7 @@ func (r *SsfReceiver) resolveJWKSURI(ctx context.Context) (string, error) {
 	return r.jwksURI, nil
 }
 
-// fetchKeys replaces the cached key set. Called with r.mu held.
+// fetchKeys replaces the cached key set. Called by the one running key flight.
 func (r *SsfReceiver) fetchKeys(ctx context.Context) error {
 	jwksURI, err := r.resolveJWKSURI(ctx)
 	if err != nil {
@@ -484,13 +488,28 @@ func (r *SsfReceiver) fetchKeys(ctx context.Context) error {
 		}
 		keys[kid] = entry
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.keys = keys
 	r.fetchedAt = r.now()
 	return nil
 }
 
+// keyFlight is one key fetch, shared by every SET that needs it.
+type keyFlight struct {
+	done chan struct{}
+	// refetch is the unknown-kid refetch; otherwise the fetch fills an empty or
+	// expired cache.
+	refetch bool
+	err     error
+}
+
 // keyFor is step 4: the key named by kid, with one forced refetch on a miss.
 // found is false when the kid is still unknown.
+//
+// SETs that need a fetch at the same time join one flight, which belongs to the
+// receiver: cancelling ctx stops only this caller's waiting, and counts neither
+// as a fetch nor as a failure (§32.7).
 //
 // The once-a-minute limit (§34.2 P6) counts the unknown-kid refetch whether
 // or not it succeeds, and a fill or expiry refresh only when it FAILS: a JWKS
@@ -498,30 +517,66 @@ func (r *SsfReceiver) fetchKeys(ctx context.Context) error {
 // failed fetch, a cache that needs filling makes no fetch and the SET gets no
 // verdict — a *NetworkError with no reason code, like the failed fetch itself.
 func (r *SsfReceiver) keyFor(ctx context.Context, kid string) (ssfKey, bool, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.keys == nil || r.now().Sub(r.fetchedAt) > ssfJWKSMaxAge {
-		if r.limited() {
-			return ssfKey{}, false, &NetworkError{Message: "ssf.receiver: the JWKS fetch failed less than a minute ago " +
-				"and is not retried yet: the SET is unjudged (CONTRACT.md §34.2 P6)"}
+	for {
+		r.mu.Lock()
+		stale := r.keys == nil || r.now().Sub(r.fetchedAt) > ssfJWKSMaxAge
+		if !stale {
+			if key, ok := r.keys[kid]; ok {
+				r.mu.Unlock()
+				return key, true, nil
+			}
 		}
-		if err := r.fetchKeys(ctx); err != nil {
+		flight := r.flight
+		if flight == nil {
+			if r.limited() {
+				r.mu.Unlock()
+				if !stale {
+					return ssfKey{}, false, nil
+				}
+				return ssfKey{}, false, &NetworkError{Message: "ssf.receiver: the JWKS fetch failed less than a minute ago " +
+					"and is not retried yet: the SET is unjudged (CONTRACT.md §34.2 P6)"}
+			}
+			flight = r.startFlightLocked(ctx, !stale)
+		}
+		r.mu.Unlock()
+
+		select {
+		case <-flight.done:
+		case <-ctx.Done():
+			return ssfKey{}, false, &NetworkError{Message: "ssf.receiver: cancelled while waiting for the keys", cause: ctx.Err()}
+		}
+		if flight.err != nil {
+			return ssfKey{}, false, flight.err
+		}
+		r.mu.Lock()
+		key, ok := r.keys[kid]
+		r.mu.Unlock()
+		if ok || flight.refetch {
+			return key, ok, nil
+		}
+	}
+}
+
+// startFlightLocked starts the one key fetch. Called with r.mu held.
+func (r *SsfReceiver) startFlightLocked(caller context.Context, refetch bool) *keyFlight {
+	flight := &keyFlight{done: make(chan struct{}), refetch: refetch}
+	r.flight = flight
+	if refetch {
+		r.lastCounted = r.now()
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(caller), ssfFetchTimeout)
+		defer cancel()
+		err := r.fetchKeys(ctx)
+		r.mu.Lock()
+		if err != nil && !refetch {
 			r.lastCounted = r.now()
-			return ssfKey{}, false, err
 		}
-	}
-	if key, ok := r.keys[kid]; ok {
-		return key, true, nil
-	}
-	if r.limited() {
-		return ssfKey{}, false, nil
-	}
-	r.lastCounted = r.now()
-	if err := r.fetchKeys(ctx); err != nil {
-		return ssfKey{}, false, err
-	}
-	key, ok := r.keys[kid]
-	return key, ok, nil
+		flight.err, r.flight = err, nil
+		r.mu.Unlock()
+		close(flight.done)
+	}()
+	return flight
 }
 
 // limited reports whether a counted fetch happened within the last minute.

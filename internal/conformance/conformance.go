@@ -16,6 +16,7 @@ import (
 var Groups = map[string]string{
 	"manifest_grants": "axiam",
 	"reactor_events":  "amqp",
+	"revocation_feed": "axiam",
 }
 
 // Load returns every group of the vector file.

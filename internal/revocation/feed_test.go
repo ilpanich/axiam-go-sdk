@@ -217,6 +217,10 @@ func TestIsRevoked_RefetchesOnceThePollIntervalHasElapsed(t *testing.T) {
 	f.IsRevoked(ctx, aSessionID)
 	clock = clock.Add(DefaultPollInterval + time.Second)
 	f.IsRevoked(ctx, aSessionID)
+	// The second poll runs in the background (§10.4 rule 2).
+	for deadline := time.Now().Add(5 * time.Second); s.Fetches() < 2 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
 
 	if got := s.Fetches(); got != 2 {
 		t.Fatalf("got %d fetches across two intervals, want 2", got)
