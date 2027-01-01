@@ -2,6 +2,7 @@ package axiam
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -78,14 +79,20 @@ type PermissionSpec struct {
 type GrantSpec struct {
 	// Permission is the Key of the PermissionSpec being granted.
 	Permission string
-	// Effect is "allow" or "deny". Empty lets the server default, which is allow.
+	// Effect is "allow" or "deny". Empty states nothing: a new grant gets the
+	// server's default, allow, and a held grant keeps its effect.
 	//
 	// A deny grant overrides EVERY allow, at any depth of the resource
 	// hierarchy and at equal specificity — AXIAM's RBAC engine is
 	// deny-override, not most-specific-wins.
 	Effect string
-	// Scopes are the Keys of scopes this grant is narrowed to. Empty means the
-	// whole resource.
+	// Scopes are the Keys of scopes this grant is narrowed to. nil states
+	// nothing: a new grant covers the whole resource, and a held grant keeps its
+	// scopes. An empty, non-nil list states the whole resource.
+	//
+	// A stated Effect or Scopes that differs from what the role holds is one
+	// Update, applied as revoke, then grant (CONTRACT §27.6.1 item 5). Between
+	// the two calls the role holds neither.
 	Scopes []string
 }
 
@@ -348,8 +355,9 @@ func (b *ManifestBuilder) GlobalRole(key, name, description string) *ManifestBui
 
 // Grant grants a permission to the role named by roleKey.
 //
-// effect is "allow", "deny", or empty for the server's default. scopeKeys
-// narrows the grant; passing none grants it across the whole resource.
+// effect is "allow", "deny", or empty. scopeKeys narrows the grant; passing
+// none states no scopes, so a new grant covers the whole resource and a held one
+// keeps its scopes (see GrantSpec).
 func (b *ManifestBuilder) Grant(roleKey, permissionKey, effect string, scopeKeys ...string) *ManifestBuilder {
 	for i := range b.manifest.Roles {
 		if b.manifest.Roles[i].Key == roleKey {
@@ -585,7 +593,13 @@ func validateManifest(m ManagementManifest) error {
 		}
 	}
 	for _, r := range m.Roles {
+		granted := map[string]GrantSpec{}
 		for _, g := range r.Grants {
+			if first, ok := granted[g.Permission]; ok && (first.Effect != g.Effect || !slices.Equal(first.Scopes, g.Scopes)) {
+				problems = append(problems, fmt.Sprintf(
+					"role %q grants permission %q twice, differently", r.Key, g.Permission))
+			}
+			granted[g.Permission] = g
 			if !permissionKeys[g.Permission] {
 				problems = append(problems, fmt.Sprintf(
 					"role %q grants permission %q, which no permission declares", r.Key, g.Permission))

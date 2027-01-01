@@ -88,6 +88,12 @@ type bindingInfo struct {
 	tenantScope []uuid.UUID
 }
 
+// heldGrant is what a role holds for one permission (§27.6.1 item 5).
+type heldGrant struct {
+	effect   PermissionEffect
+	scopeIDs []uuid.UUID
+}
+
 // snapshot is the current tenant state a plan is computed against.
 type snapshot struct {
 	resources              []Resource
@@ -97,7 +103,7 @@ type snapshot struct {
 	groups                 []Group
 	users                  []UserResponse
 	serviceAccounts        []ServiceAccountResponse
-	roleGrants             map[uuid.UUID][]uuid.UUID
+	roleGrants             map[uuid.UUID]map[uuid.UUID]heldGrant
 	roleUserBindings       map[uuid.UUID][]bindingInfo
 	roleGroupBindings      map[uuid.UUID][]bindingInfo
 	roleServiceAccountBind map[uuid.UUID][]bindingInfo
@@ -117,6 +123,7 @@ const (
 	stepUpdatePermission         stepKind = "update-permission"
 	stepCreateRole               stepKind = "create-role"
 	stepUpdateRole               stepKind = "update-role"
+	stepRegrantPermission        stepKind = "regrant-permission"
 	stepGrantPermission          stepKind = "grant-permission"
 	stepCreateGroup              stepKind = "create-group"
 	stepUpdateGroup              stepKind = "update-group"
@@ -280,7 +287,7 @@ func (a *ManifestAPI) read(ctx context.Context, m ManagementManifest) (*snapshot
 	start := Limited(planPageSize)
 	snap := &snapshot{
 		scopes:                 map[uuid.UUID][]Scope{},
-		roleGrants:             map[uuid.UUID][]uuid.UUID{},
+		roleGrants:             map[uuid.UUID]map[uuid.UUID]heldGrant{},
 		roleUserBindings:       map[uuid.UUID][]bindingInfo{},
 		roleGroupBindings:      map[uuid.UUID][]bindingInfo{},
 		roleServiceAccountBind: map[uuid.UUID][]bindingInfo{},
@@ -334,9 +341,11 @@ func (a *ManifestAPI) read(ctx context.Context, m ManagementManifest) (*snapshot
 		if err != nil {
 			return nil, err
 		}
+		held := map[uuid.UUID]heldGrant{}
 		for _, g := range grants {
-			snap.roleGrants[r.ID] = append(snap.roleGrants[r.ID], g.Permission.ID)
+			held[g.Permission.ID] = heldGrant{effect: g.Effect, scopeIDs: g.ScopeIDs}
 		}
+		snap.roleGrants[r.ID] = held
 		users, err := a.c.Roles().ListUsers(ctx, r.ID)
 		if err != nil {
 			return nil, err

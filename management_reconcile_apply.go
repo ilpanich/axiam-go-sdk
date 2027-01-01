@@ -60,6 +60,8 @@ func (a *ManifestAPI) execute(ctx context.Context, steps []plannedStep, res *res
 				continue
 			}
 			failed := StepOutcome{Status: StatusFailed, Message: err.Error()}
+			var neither *regrantFailure
+			failed.RoleHoldsNeitherGrant = errors.As(err, &neither)
 			var conflict *ConflictError
 			if errors.As(err, &conflict) {
 				failed.ReasonCode = conflict.ReasonCode
@@ -92,7 +94,6 @@ func (a *ManifestAPI) execute(ctx context.Context, steps []plannedStep, res *res
 	return report, nil
 }
 
-// run carries out one step, recording any id it mints.
 // run carries out one step, recording any id it mints. The
 // *ServiceAccountCreatedResponse return is non-nil ONLY for a successful
 // stepCreateServiceAccount (§27.5 rule 5) — execute() attaches it to that
@@ -187,6 +188,9 @@ func (a *ManifestAPI) run(ctx context.Context, s step, res *resolved) (*ServiceA
 			body.ScopeIDs = append(body.ScopeIDs, res.scopes[scopeKey])
 		}
 		return nil, c.Roles().GrantPermission(ctx, res.roles[s.related], body)
+
+	case stepRegrantPermission:
+		return nil, a.runRegrant(ctx, s, res)
 
 	case stepCreateGroup:
 		spec := s.spec.(GroupSpec)
@@ -310,6 +314,70 @@ func outcomeUnknown(err error) bool {
 		network.status >= http.StatusInternalServerError
 }
 
+// regrant is the spec of a role-grant Update: what the manifest states and what
+// the role held at planning time.
+type regrant struct {
+	spec GrantSpec
+	held heldGrant
+}
+
+// regrantFailure is a grant that failed after its revoke succeeded.
+type regrantFailure struct{ err error }
+
+func (e *regrantFailure) Error() string {
+	return "the role holds neither the old nor the new grant: " + e.err.Error()
+}
+
+func (e *regrantFailure) Unwrap() error { return e.err }
+
+// detached is where the rest of a remove-then-add pair runs: out of reach of the
+// caller's cancellation (§27.6.1) and bounded by the client's request timeout,
+// so a server that never answers does not hold the caller.
+func (a *ManifestAPI) detached(ctx context.Context) (context.Context, context.CancelFunc) {
+	limit := a.c.httpc.Timeout
+	if limit <= 0 {
+		limit = defaultConnectRequestTimeout
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), limit)
+}
+
+// runRegrant changes a grant as revoke, then grant (§27.6.1 item 5). What the
+// manifest does not state is carried over from the held grant, so that a change
+// of scopes never turns a deny into an allow.
+func (a *ManifestAPI) runRegrant(ctx context.Context, s step, res *resolved) error {
+	change := s.spec.(regrant)
+	roleID, permissionID := res.roles[s.related], res.permissions[change.spec.Permission]
+	body := GrantPermissionRequest{PermissionID: permissionID, ScopeIDs: change.held.scopeIDs}
+	effect := change.held.effect
+	if change.spec.Effect != "" {
+		effect = PermissionEffect(change.spec.Effect)
+	}
+	if effect != "" {
+		body.Effect = &effect
+	}
+	if change.spec.Scopes != nil {
+		body.ScopeIDs = nil
+		for _, key := range change.spec.Scopes {
+			body.ScopeIDs = append(body.ScopeIDs, res.scopes[key])
+		}
+	}
+	// Nothing has been sent yet: a caller that has stopped waiting stops here.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	own, cancel := a.detached(ctx)
+	defer cancel()
+	if err := a.c.Roles().RevokePermission(own, roleID, permissionID); err != nil && !unassignFoundNothing(err) {
+		return err // refused: the old grant is in place.
+	}
+	own, cancelGrant := a.detached(ctx)
+	defer cancelGrant()
+	if err := a.c.Roles().GrantPermission(own, roleID, body); err != nil {
+		return &regrantFailure{err: err}
+	}
+	return nil
+}
+
 // runBinding carries out one role-assignment step for any subject kind.
 func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingChange, res *resolved) error {
 	roles := a.c.Roles()
@@ -340,19 +408,9 @@ func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingC
 		unassign = func(ctx context.Context, p string) error { return roles.UnassignFromServiceAccount(ctx, roleID, id, p) }
 	}
 
-	// detached is where the rest of an Update's pair runs: out of reach of the
-	// caller's cancellation (§27.6.1) and bounded by the client's request
-	// timeout, so a server that never answers does not hold the caller.
-	detached := func() (context.Context, context.CancelFunc) {
-		limit := a.c.httpc.Timeout
-		if limit <= 0 {
-			limit = defaultConnectRequestTimeout
-		}
-		return context.WithTimeout(context.WithoutCancel(ctx), limit)
-	}
 	// restore puts the previous binding back.
 	restore := func() error {
-		own, cancel := detached()
+		own, cancel := a.detached(ctx)
 		defer cancel()
 		return assign(own, restoreRequestFor(bc))
 	}
@@ -375,7 +433,7 @@ func (a *ManifestAPI) runBinding(ctx context.Context, kind stepKind, bc bindingC
 		// answer decides what follows.
 		unassignCtx := ctx
 		if !bc.remove {
-			own, cancel := detached()
+			own, cancel := a.detached(ctx)
 			defer cancel()
 			unassignCtx = own
 		}

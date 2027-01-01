@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -331,15 +332,22 @@ func computeSteps(m ManagementManifest, snap *snapshot, res *resolved) ([]planne
 	}
 
 	for _, role := range m.Roles {
-		var granted []uuid.UUID
+		var granted map[uuid.UUID]heldGrant
 		if id, ok := res.roles[role.Key]; ok {
 			granted = snap.roleGrants[id]
 		}
 		for _, grant := range role.Grants {
 			summary := fmt.Sprintf("grant %q to role %q", grant.Permission, role.Name)
 			permissionID, known := res.permissions[grant.Permission]
-			if known && containsUUID(granted, permissionID) {
-				push(ChangeNone, TargetRoleGrant, role.Key, summary, step{kind: stepNoop, key: role.Key})
+			if held, ok := granted[permissionID]; known && ok {
+				if drift := grantDrift(grant, held, res.scopes); drift != "" {
+					push(ChangeUpdate, TargetRoleGrant, role.Key,
+						fmt.Sprintf("grant %q of role %q: %s", grant.Permission, role.Name, drift),
+						step{kind: stepRegrantPermission, key: role.Key, related: role.Key,
+							spec: regrant{spec: grant, held: held}})
+				} else {
+					push(ChangeNone, TargetRoleGrant, role.Key, summary, step{kind: stepNoop, key: role.Key})
+				}
 				continue
 			}
 			push(ChangeCreate, TargetRoleGrant, role.Key, summary,
@@ -500,4 +508,31 @@ func samePointerUUID(a, b *uuid.UUID) bool {
 		return false
 	}
 	return *a == *b
+}
+
+// grantDrift compares what the manifest states about a grant with what the role
+// holds (§27.6.1 item 5) and describes the differences; "" means none. An empty
+// Effect and a nil Scopes state nothing. scopes maps a scope key to its id, and
+// has no entry for a scope that does not exist yet.
+func grantDrift(want GrantSpec, held heldGrant, scopes map[string]uuid.UUID) string {
+	var differences []string
+	if want.Effect != "" && PermissionEffect(want.Effect) != held.effect {
+		differences = append(differences, fmt.Sprintf("effect %s -> %s", held.effect, want.Effect))
+	}
+	if want.Scopes != nil {
+		stated := map[uuid.UUID]bool{}
+		unknown := false
+		for _, key := range want.Scopes {
+			id, ok := scopes[key]
+			stated[id], unknown = true, unknown || !ok
+		}
+		same := map[uuid.UUID]bool{}
+		for _, id := range held.scopeIDs {
+			same[id] = true
+		}
+		if unknown || !maps.Equal(stated, same) {
+			differences = append(differences, fmt.Sprintf("scope ids %v -> scopes %q", held.scopeIDs, want.Scopes))
+		}
+	}
+	return strings.Join(differences, "; ")
 }

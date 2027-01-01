@@ -132,6 +132,11 @@ type StepOutcome struct {
 	// surfaced verbatim. Empty for any other failure. Branch on this, never on
 	// Message.
 	ReasonCode string
+	// RoleHoldsNeitherGrant is set on a failed role-grant Update whose revoke
+	// succeeded and whose grant did not (CONTRACT §27.6.1 item 5): the role
+	// holds NEITHER the old nor the new grant. Where the old grant was a deny,
+	// that widens access until the next Apply, which plans the grant again.
+	RoleHoldsNeitherGrant bool
 	// CreatedServiceAccount is set ONLY on a StatusCreated step whose
 	// Action.Target is TargetServiceAccount: the FULL response the
 	// server's Create returned, client_secret included (§27.5 rule 5).

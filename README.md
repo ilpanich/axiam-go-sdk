@@ -2562,6 +2562,15 @@ a cycle in the resource parents fails where the manifest is *written* rather tha
 on the first plan against a live tenant. Plain `ManagementManifest` struct
 literals work identically and are validated by `Plan`.
 
+**Role grants have drift** (§27.6.1 item 5). `Plan` compares the `Effect` and the
+`Scopes` (as a set) that a `GrantSpec` states with what the role holds, and a
+difference is one `Update`, applied as revoke, then grant. An empty `Effect` and a
+`nil` `Scopes` state nothing, and the new grant carries the held value; an empty,
+non-nil `Scopes` states the whole resource. Between the two calls the role holds
+neither grant. If the grant fails, `StepOutcome.RoleHoldsNeitherGrant` is set and
+`Apply` stops; the next run plans the grant again. **Losing a `deny` this way widens
+access until it is granted again.**
+
 #### `network` (§27.6.2, contract 1.62)
 
 ```go

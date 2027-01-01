@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - `SECURITY.md` states how to report a vulnerability and which releases are supported.
+- **Breaking.** The manifest compares the `effect` and scopes of a role grant with what the
+  role holds (CONTRACT §27.6.1 item 5). Before, a held permission was `no-change` whatever
+  it allowed, so a grant turned into a `deny`, or narrowed, was never applied. A difference
+  is now an `Update`, applied as revoke, then grant, and
+  `StepOutcome.RoleHoldsNeitherGrant` reports a grant that failed after its revoke. A role
+  that grants one permission twice with different values is refused.
 
 ## [1.9.0] - 2026-12-31
 
