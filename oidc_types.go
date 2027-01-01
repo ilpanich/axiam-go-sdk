@@ -432,6 +432,16 @@ type IntrospectionResult struct {
 	Exp int64
 	// Iat is the issued-at time, epoch seconds. Zero when absent.
 	Iat int64
+	// The three below are nil when the response does not carry them, which is
+	// not the same as empty (CONTRACT.md §12.1).
+
+	// Cnf is the token's confirmation: a token with one is not a bearer token,
+	// whatever TokenType says. A present but empty one cannot be verified.
+	Cnf *Confirmation
+	// Aud is the audience the token is for.
+	Aud *string
+	// Permissions are an RPT's permissions, as minted, not re-evaluated.
+	Permissions *[]RptPermission
 }
 
 // ---------------------------------------------------------------------------
@@ -538,6 +548,16 @@ type introspectionResponseWire struct {
 	TokenType *string `json:"token_type,omitempty"`
 	Exp       *int64  `json:"exp,omitempty"`
 	Iat       *int64  `json:"iat,omitempty"`
+	Aud       *string `json:"aud,omitempty"`
+	Cnf       *struct {
+		X5tS256 string `json:"x5t#S256"`
+		Jkt     string `json:"jkt"`
+	} `json:"cnf,omitempty"`
+	Permissions *[]struct {
+		ResourceID     string   `json:"resource_id"`
+		ResourceScopes []string `json:"resource_scopes"`
+		Exp            int64    `json:"exp"`
+	} `json:"permissions,omitempty"`
 }
 
 // oidcStartResponseWire is the 200 body of
@@ -570,7 +590,17 @@ type oauth2ErrorResponseWire struct {
 }
 
 func introspectionResultFromWire(wire introspectionResponseWire) IntrospectionResult {
-	result := IntrospectionResult{Active: wire.Active}
+	result := IntrospectionResult{Active: wire.Active, Aud: wire.Aud}
+	if c := wire.Cnf; c != nil {
+		result.Cnf = &Confirmation{X5tS256: c.X5tS256, Jkt: c.Jkt}
+	}
+	if wire.Permissions != nil {
+		permissions := make([]RptPermission, 0, len(*wire.Permissions))
+		for _, p := range *wire.Permissions {
+			permissions = append(permissions, RptPermission(p))
+		}
+		result.Permissions = &permissions
+	}
 	if wire.Sub != nil {
 		result.Sub = *wire.Sub
 	}

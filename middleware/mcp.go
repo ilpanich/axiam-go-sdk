@@ -122,15 +122,18 @@ func buildMCPChallenges(operation, resourceMetadataURL, scope string) *mcpChalle
 }
 
 // mcpMetadataPathOf extracts the path component of an already-validated
-// resourceMetadataURL, for the §28.3 rule 2 authentication exemption. "/"
-// when the URL carries none, mirroring §28.3's own root-form derivation.
+// resourceMetadataURL, for the §28.3 rule 2 authentication exemption, and ""
+// (no exemption) when it is not a well-known metadata path.
 func mcpMetadataPathOf(resourceMetadataURL string) string {
 	u, err := url.Parse(resourceMetadataURL)
 	if err != nil {
 		return ""
 	}
-	if u.Path == "" {
-		return "/"
+	// Only a §28.3 well-known path is exempted: any other one in the URL is a
+	// route of the application's, which must stay authenticated.
+	const prefix = "/.well-known/oauth-protected-resource"
+	if u.Path != prefix && !strings.HasPrefix(u.Path, prefix+"/") {
+		return ""
 	}
 	return u.Path
 }

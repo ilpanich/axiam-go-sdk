@@ -39,6 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   supplied HTTP transport's TLS dialers are dropped. The CSRF token and an adopted bearer are no
   longer sent to the base host over another scheme. New option `WithOidcIssuer` refuses a
   discovery document naming another issuer.
+- **Breaking.** `VerifyPossession` on a gRPC validation or introspection verdict that is not
+  valid (active) now returns `ErrTokenNotValid`; it accepted one that carried no `cnf`.
+- `IntrospectionResult` carries `Cnf`, `Aud` and `Permissions`, nil when the response omits them.
+- The MCP middleware exempts the metadata URL's path from authentication only when it is a
+  `/.well-known/oauth-protected-resource` path.
 
 ## [1.9.0] - 2026-12-31
 

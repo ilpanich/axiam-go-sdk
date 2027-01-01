@@ -454,6 +454,8 @@ if err := v.VerifyPossession(axiam.PresentedProofs{CertificateThumbprint: peerCe
 }
 ```
 
+Possession is asked of a valid token only: on a verdict that is not `Valid`/`Active`,
+`VerifyPossession` returns `ErrTokenNotValid` whatever the proofs (§10.3 rule 5).
 A `Cnf` that is present but names no method this SDK can verify (or is a wire
 `{}`) is refused by `VerifyPossession`, never read as unbound (§10.3 rule 3).
 `TokenType` does **not** say whether a token is bound — a certificate-bound

@@ -17,6 +17,8 @@ var Groups = map[string]string{
 	"dpop_algorithms": "axiam",
 	"jws":             "axiam and internal/jwks",
 	"manifest_grants": "axiam",
+	"introspection":   "axiam",
+	"possession":      "grpc",
 	"url_policy":      "axiam",
 	"reactor_events":  "amqp",
 	"revocation_feed": "axiam",

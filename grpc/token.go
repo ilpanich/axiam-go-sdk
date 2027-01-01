@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"errors"
 
 	grpclib "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -93,6 +94,10 @@ const (
 	TokenUnverifiable
 )
 
+// ErrTokenNotValid is VerifyPossession's refusal of a verdict that is not
+// valid (active), whatever its cnf and the proofs (CONTRACT.md §10.3 rule 5).
+var ErrTokenNotValid = errors.New("grpc: the token is not valid; possession is asked of a valid token only")
+
 // TokenValidation is ValidateToken's typed result — CONTRACT.md §1.1.1 rule
 // 3's full field set for `validate_token`. Every response field is modeled;
 // none is dropped on the grounds that a caller did not ask for it.
@@ -135,7 +140,8 @@ func (v TokenValidation) Status() TokenStatus {
 // against proofs taken from THIS caller's OWN connection — never from the
 // inspected token's presenter, which is a different party the AXIAM server
 // cannot itself check (§10.3 rule 2: "the SDK MUST additionally verify
-// possession against its own connection"). Returns nil (accept) for an
+// possession against its own connection"). Returns ErrTokenNotValid unless
+// Valid is true; then nil (accept) for an
 // unbound token with any proofs, including none. Returns a jwks
 // sentinel error (axiam.ErrNoClientCertificate,
 // axiam.ErrCertificateBindingMismatch, axiam.ErrNoDPoPProof,
@@ -144,6 +150,9 @@ func (v TokenValidation) Status() TokenStatus {
 // present-but-empty Cnf (§10.3 rule 3), which is unverifiable rather than
 // unbound.
 func (v TokenValidation) VerifyPossession(proofs axiam.PresentedProofs) error {
+	if !v.Valid {
+		return ErrTokenNotValid
+	}
 	return v.Cnf.Verify(proofs)
 }
 
@@ -180,6 +189,9 @@ func (i TokenIntrospection) Status() TokenStatus {
 
 // VerifyPossession mirrors TokenValidation.VerifyPossession.
 func (i TokenIntrospection) VerifyPossession(proofs axiam.PresentedProofs) error {
+	if !i.Active {
+		return ErrTokenNotValid
+	}
 	return i.Cnf.Verify(proofs)
 }
 
