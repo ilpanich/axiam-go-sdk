@@ -2,7 +2,6 @@ package jwks
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -44,7 +43,7 @@ func TestConformance_JWSAccessToken(t *testing.T) {
 				t.Fatalf("unknown expectation %q", tc.Expect)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = io.WriteString(w, string(tc.JWKS))
+				_, _ = w.Write(tc.JWKS)
 			}))
 			defer server.Close()
 			verifier, err := NewVerifier(context.Background(), server.URL, server.Client())

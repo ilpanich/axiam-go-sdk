@@ -3,7 +3,6 @@ package axiam
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -54,7 +53,7 @@ func TestConformance_JWS(t *testing.T) {
 					})
 					return
 				}
-				_, _ = io.WriteString(w, string(tc.JWKS))
+				_, _ = w.Write(tc.JWKS)
 			}))
 			defer server.Close()
 			client, err := NewClient(server.URL, "acme", WithOidcClientID(group.Audience["id_token"]))

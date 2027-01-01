@@ -55,7 +55,7 @@ func TestConformance_GuardInput(t *testing.T) {
 			}
 			request := httptest.NewRequest(http.MethodGet, "/doc", nil)
 			checker := &countingChecker{}
-			var guard http.Handler = Middleware(verifier, "11111111-1111-1111-1111-111111111111", WithExpectedAudience("axiam:user"))(admitted)
+			guard := Middleware(verifier, "11111111-1111-1111-1111-111111111111", WithExpectedAudience("axiam:user"))(admitted)
 			switch tc.Where {
 			case "bearer_token":
 				request.Header.Set("Authorization", "Bearer "+string(value))

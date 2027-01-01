@@ -44,7 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `IntrospectionResult` carries `Cnf`, `Aud` and `Permissions`, nil when the response omits them.
 - The MCP middleware exempts the metadata URL's path from authentication only when it is a
   `/.well-known/oauth-protected-resource` path.
-- `FactorProof.TOTPCode` and `StateToken` are `Sensitive`.
+- `FactorProof` is built with `TOTPFactorProof` or `WebauthnFactorProof` and renders nothing
+  of its content.
 - `BatchCheck` (REST and gRPC) splits a list of more than 100 checks, and fails whole: a failed
   request or an answer with another number of results is an error. An action or scope over 256
   bytes is refused locally. The AMQP requester refuses a request over 65536 bytes before signing.
