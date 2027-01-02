@@ -1935,7 +1935,7 @@ func emitOperation(b *strings.Builder, ns, opName string, op operation, handle s
 			if p.Name == "tenant_id" {
 				fn = "resolveTenant"
 			}
-			pre.WriteString(fmt.Sprintf("\t%s, err := a.c.%s(a.scope, %q)\n\tif err != nil {\n\t\treturn managementCall{}, err\n\t}\n",
+			pre.WriteString(fmt.Sprintf("\t%s, session, err := a.c.%s(a.scope, %q)\n\tif err != nil {\n\t\treturn managementCall{}, err\n\t}\n",
 				camel(p.Name), fn, canonical))
 			route = strings.ReplaceAll(route, "{"+p.Name+"}", "%s")
 			fmtArgs = append(fmtArgs, camel(p.Name)+".String()")
@@ -2018,6 +2018,9 @@ func emitOperation(b *strings.Builder, ns, opName string, op operation, handle s
 		b.WriteString("\t\tpublic:       true,\n")
 	}
 	b.WriteString(fmt.Sprintf("\t\tpath:         %s,\n", pathExpr))
+	if len(implicit) > 0 {
+		b.WriteString("\t\tsession:      session,\n")
+	}
 	if q.Len() > 0 {
 		b.WriteString("\t\tquery:        query,\n")
 	}

@@ -45,7 +45,7 @@ func (a *DirectoryAPI) ForTenant(tenantID uuid.UUID) *DirectoryAPI {
 // callDirectoryGet builds the directory.get call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *DirectoryAPI) callDirectoryGet() (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "directory.get")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "directory.get")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -54,6 +54,7 @@ func (a *DirectoryAPI) callDirectoryGet() (managementCall, error) {
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/directory",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/directory", tenantID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -70,7 +71,7 @@ func (a *DirectoryAPI) Get(ctx context.Context) (DirectoryConfig, error) {
 // callDirectorySet builds the directory.set call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *DirectoryAPI) callDirectorySet(body SetDirectoryConfig) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "directory.set")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "directory.set")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -79,6 +80,7 @@ func (a *DirectoryAPI) callDirectorySet(body SetDirectoryConfig) (managementCall
 		method:       http.MethodPut,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/directory",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/directory", tenantID.String()),
+		session:      session,
 		body:         body.toWire(),
 	}, nil
 }
@@ -116,7 +118,7 @@ func (a *DirectoryAPI) Set(ctx context.Context, body SetDirectoryConfig) (Direct
 // callDirectoryUpdate builds the directory.update call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *DirectoryAPI) callDirectoryUpdate(body UpdateDirectoryConfig) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "directory.update")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "directory.update")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -125,6 +127,7 @@ func (a *DirectoryAPI) callDirectoryUpdate(body UpdateDirectoryConfig) (manageme
 		method:       http.MethodPatch,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/directory",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/directory", tenantID.String()),
+		session:      session,
 		body:         body.toWire(),
 	}, nil
 }
@@ -154,7 +157,7 @@ func (a *DirectoryAPI) Update(ctx context.Context, body UpdateDirectoryConfig) (
 // callDirectoryDelete builds the directory.delete call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *DirectoryAPI) callDirectoryDelete() (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "directory.delete")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "directory.delete")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -163,6 +166,7 @@ func (a *DirectoryAPI) callDirectoryDelete() (managementCall, error) {
 		method:       http.MethodDelete,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/directory",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/directory", tenantID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -188,7 +192,7 @@ func (a *DirectoryAPI) Delete(ctx context.Context) error {
 // callDirectoryLinkAccount builds the directory.link_account call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *DirectoryAPI) callDirectoryLinkAccount(body LinkDirectoryAccount) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "directory.link_account")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "directory.link_account")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -197,6 +201,7 @@ func (a *DirectoryAPI) callDirectoryLinkAccount(body LinkDirectoryAccount) (mana
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/directory/links",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/directory/links", tenantID.String()),
+		session:      session,
 		body:         body,
 	}, nil
 }
@@ -224,7 +229,7 @@ func (a *DirectoryAPI) LinkAccount(ctx context.Context, body LinkDirectoryAccoun
 // callDirectoryGetSyncStatus builds the directory.get_sync_status call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *DirectoryAPI) callDirectoryGetSyncStatus() (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "directory.get_sync_status")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "directory.get_sync_status")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -233,6 +238,7 @@ func (a *DirectoryAPI) callDirectoryGetSyncStatus() (managementCall, error) {
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/directory/sync-status",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/directory/sync-status", tenantID.String()),
+		session:      session,
 	}, nil
 }
 

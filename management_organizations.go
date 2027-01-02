@@ -75,7 +75,7 @@ func (a *OrganizationsAPI) ListAll(ctx context.Context, start PageRequest) ([]Or
 // callOrganizationsGet builds the organizations.get call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *OrganizationsAPI) callOrganizationsGet() (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "organizations.get")
+	orgID, session, err := a.c.resolveOrg(a.scope, "organizations.get")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -84,6 +84,7 @@ func (a *OrganizationsAPI) callOrganizationsGet() (managementCall, error) {
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/organizations/{org_id}",
 		path:         fmt.Sprintf("/api/v1/organizations/%s", orgID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -100,7 +101,7 @@ func (a *OrganizationsAPI) Get(ctx context.Context) (Organization, error) {
 // callOrganizationsUpdate builds the organizations.update call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *OrganizationsAPI) callOrganizationsUpdate(body UpdateOrganizationRequest) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "organizations.update")
+	orgID, session, err := a.c.resolveOrg(a.scope, "organizations.update")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -109,6 +110,7 @@ func (a *OrganizationsAPI) callOrganizationsUpdate(body UpdateOrganizationReques
 		method:       http.MethodPut,
 		pathTemplate: "/api/v1/organizations/{org_id}",
 		path:         fmt.Sprintf("/api/v1/organizations/%s", orgID.String()),
+		session:      session,
 		body:         body,
 	}, nil
 }

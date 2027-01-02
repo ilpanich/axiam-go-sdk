@@ -44,7 +44,7 @@ func (a *TenantsAPI) InOrg(orgID uuid.UUID) *TenantsAPI {
 // callTenantsList builds the tenants.list call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *TenantsAPI) callTenantsList(page PageRequest) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "tenants.list")
+	orgID, session, err := a.c.resolveOrg(a.scope, "tenants.list")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -55,6 +55,7 @@ func (a *TenantsAPI) callTenantsList(page PageRequest) (managementCall, error) {
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/organizations/{org_id}/tenants",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/tenants", orgID.String()),
+		session:      session,
 		query:        query,
 	}, nil
 }
@@ -83,7 +84,7 @@ func (a *TenantsAPI) ListAll(ctx context.Context, start PageRequest) ([]Tenant, 
 // callTenantsCreate builds the tenants.create call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *TenantsAPI) callTenantsCreate(body CreateTenantRequest) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "tenants.create")
+	orgID, session, err := a.c.resolveOrg(a.scope, "tenants.create")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -92,6 +93,7 @@ func (a *TenantsAPI) callTenantsCreate(body CreateTenantRequest) (managementCall
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/organizations/{org_id}/tenants",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/tenants", orgID.String()),
+		session:      session,
 		body:         body,
 	}, nil
 }
@@ -112,7 +114,7 @@ func (a *TenantsAPI) Create(ctx context.Context, body CreateTenantRequest) (Tena
 // callTenantsGet builds the tenants.get call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *TenantsAPI) callTenantsGet(tenantID uuid.UUID) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "tenants.get")
+	orgID, session, err := a.c.resolveOrg(a.scope, "tenants.get")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -121,6 +123,7 @@ func (a *TenantsAPI) callTenantsGet(tenantID uuid.UUID) (managementCall, error) 
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/organizations/{org_id}/tenants/{tenant_id}",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/tenants/%s", orgID.String(), tenantID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -137,7 +140,7 @@ func (a *TenantsAPI) Get(ctx context.Context, tenantID uuid.UUID) (Tenant, error
 // callTenantsUpdate builds the tenants.update call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *TenantsAPI) callTenantsUpdate(tenantID uuid.UUID, body UpdateTenant) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "tenants.update")
+	orgID, session, err := a.c.resolveOrg(a.scope, "tenants.update")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -146,6 +149,7 @@ func (a *TenantsAPI) callTenantsUpdate(tenantID uuid.UUID, body UpdateTenant) (m
 		method:       http.MethodPut,
 		pathTemplate: "/api/v1/organizations/{org_id}/tenants/{tenant_id}",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/tenants/%s", orgID.String(), tenantID.String()),
+		session:      session,
 		body:         body,
 	}, nil
 }
@@ -166,7 +170,7 @@ func (a *TenantsAPI) Update(ctx context.Context, tenantID uuid.UUID, body Update
 // callTenantsDelete builds the tenants.delete call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *TenantsAPI) callTenantsDelete(tenantID uuid.UUID) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "tenants.delete")
+	orgID, session, err := a.c.resolveOrg(a.scope, "tenants.delete")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -175,6 +179,7 @@ func (a *TenantsAPI) callTenantsDelete(tenantID uuid.UUID) (managementCall, erro
 		method:       http.MethodDelete,
 		pathTemplate: "/api/v1/organizations/{org_id}/tenants/{tenant_id}",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/tenants/%s", orgID.String(), tenantID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -193,7 +198,7 @@ func (a *TenantsAPI) Delete(ctx context.Context, tenantID uuid.UUID) error {
 // callTenantsExportAudit builds the tenants.export_audit call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *TenantsAPI) callTenantsExportAudit(tenantID uuid.UUID) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "tenants.export_audit")
+	orgID, session, err := a.c.resolveOrg(a.scope, "tenants.export_audit")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -202,6 +207,7 @@ func (a *TenantsAPI) callTenantsExportAudit(tenantID uuid.UUID) (managementCall,
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/organizations/{org_id}/tenants/{tenant_id}/audit-export",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/tenants/%s/audit-export", orgID.String(), tenantID.String()),
+		session:      session,
 	}, nil
 }
 

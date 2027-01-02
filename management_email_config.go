@@ -50,7 +50,7 @@ func (a *EmailConfigAPI) ForTenant(tenantID uuid.UUID) *EmailConfigAPI {
 // callEmailConfigGetOrg builds the email_config.get_org call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *EmailConfigAPI) callEmailConfigGetOrg() (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "email_config.get_org")
+	orgID, session, err := a.c.resolveOrg(a.scope, "email_config.get_org")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -59,6 +59,7 @@ func (a *EmailConfigAPI) callEmailConfigGetOrg() (managementCall, error) {
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/organizations/{org_id}/email-config",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/email-config", orgID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -75,7 +76,7 @@ func (a *EmailConfigAPI) GetOrg(ctx context.Context) (EmailConfig, error) {
 // callEmailConfigSetOrg builds the email_config.set_org call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *EmailConfigAPI) callEmailConfigSetOrg(body SetOrgEmailConfig) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "email_config.set_org")
+	orgID, session, err := a.c.resolveOrg(a.scope, "email_config.set_org")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -84,6 +85,7 @@ func (a *EmailConfigAPI) callEmailConfigSetOrg(body SetOrgEmailConfig) (manageme
 		method:       http.MethodPut,
 		pathTemplate: "/api/v1/organizations/{org_id}/email-config",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/email-config", orgID.String()),
+		session:      session,
 		body:         body,
 	}, nil
 }
@@ -111,7 +113,7 @@ func (a *EmailConfigAPI) SetOrg(ctx context.Context, body SetOrgEmailConfig) (Em
 // callEmailConfigDeleteOrg builds the email_config.delete_org call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *EmailConfigAPI) callEmailConfigDeleteOrg() (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "email_config.delete_org")
+	orgID, session, err := a.c.resolveOrg(a.scope, "email_config.delete_org")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -120,6 +122,7 @@ func (a *EmailConfigAPI) callEmailConfigDeleteOrg() (managementCall, error) {
 		method:       http.MethodDelete,
 		pathTemplate: "/api/v1/organizations/{org_id}/email-config",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/email-config", orgID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -138,7 +141,7 @@ func (a *EmailConfigAPI) DeleteOrg(ctx context.Context) error {
 // callEmailConfigTestOrg builds the email_config.test_org call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *EmailConfigAPI) callEmailConfigTestOrg() (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "email_config.test_org")
+	orgID, session, err := a.c.resolveOrg(a.scope, "email_config.test_org")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -147,6 +150,7 @@ func (a *EmailConfigAPI) callEmailConfigTestOrg() (managementCall, error) {
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/organizations/{org_id}/email-config/test",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/email-config/test", orgID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -166,7 +170,7 @@ func (a *EmailConfigAPI) TestOrg(ctx context.Context) (EmailTestResult, error) {
 // callEmailConfigGetTenant builds the email_config.get_tenant call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *EmailConfigAPI) callEmailConfigGetTenant() (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "email_config.get_tenant")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "email_config.get_tenant")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -175,6 +179,7 @@ func (a *EmailConfigAPI) callEmailConfigGetTenant() (managementCall, error) {
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/email-config",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/email-config", tenantID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -191,7 +196,7 @@ func (a *EmailConfigAPI) GetTenant(ctx context.Context) (EmailConfigOverride, er
 // callEmailConfigSetTenant builds the email_config.set_tenant call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *EmailConfigAPI) callEmailConfigSetTenant(body EmailConfigOverride) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "email_config.set_tenant")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "email_config.set_tenant")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -200,6 +205,7 @@ func (a *EmailConfigAPI) callEmailConfigSetTenant(body EmailConfigOverride) (man
 		method:       http.MethodPut,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/email-config",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/email-config", tenantID.String()),
+		session:      session,
 		body:         body,
 	}, nil
 }
@@ -220,7 +226,7 @@ func (a *EmailConfigAPI) SetTenant(ctx context.Context, body EmailConfigOverride
 // callEmailConfigDeleteTenant builds the email_config.delete_tenant call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *EmailConfigAPI) callEmailConfigDeleteTenant() (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "email_config.delete_tenant")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "email_config.delete_tenant")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -229,6 +235,7 @@ func (a *EmailConfigAPI) callEmailConfigDeleteTenant() (managementCall, error) {
 		method:       http.MethodDelete,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/email-config",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/email-config", tenantID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -247,7 +254,7 @@ func (a *EmailConfigAPI) DeleteTenant(ctx context.Context) error {
 // callEmailConfigTestTenant builds the email_config.test_tenant call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *EmailConfigAPI) callEmailConfigTestTenant() (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "email_config.test_tenant")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "email_config.test_tenant")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -256,6 +263,7 @@ func (a *EmailConfigAPI) callEmailConfigTestTenant() (managementCall, error) {
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/email-config/test",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/email-config/test", tenantID.String()),
+		session:      session,
 	}, nil
 }
 

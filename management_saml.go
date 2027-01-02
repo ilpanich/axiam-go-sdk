@@ -52,7 +52,7 @@ func (a *SAMLAPI) ForTenant(tenantID uuid.UUID) *SAMLAPI {
 // callSAMLGetIdp builds the saml.get_idp call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SAMLAPI) callSAMLGetIdp() (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "saml.get_idp")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "saml.get_idp")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -61,6 +61,7 @@ func (a *SAMLAPI) callSAMLGetIdp() (managementCall, error) {
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/saml/idp",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/saml/idp", tenantID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -77,7 +78,7 @@ func (a *SAMLAPI) GetIdp(ctx context.Context) (SAMLIdpInfo, error) {
 // callSAMLListServiceProviders builds the saml.list_service_providers call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SAMLAPI) callSAMLListServiceProviders(page PageRequest) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "saml.list_service_providers")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "saml.list_service_providers")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -88,6 +89,7 @@ func (a *SAMLAPI) callSAMLListServiceProviders(page PageRequest) (managementCall
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/saml/service-providers",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/saml/service-providers", tenantID.String()),
+		session:      session,
 		query:        query,
 	}, nil
 }
@@ -117,7 +119,7 @@ func (a *SAMLAPI) ListServiceProvidersAll(ctx context.Context, start PageRequest
 // callSAMLCreateServiceProvider builds the saml.create_service_provider call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SAMLAPI) callSAMLCreateServiceProvider(body SAMLServiceProviderInput) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "saml.create_service_provider")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "saml.create_service_provider")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -126,6 +128,7 @@ func (a *SAMLAPI) callSAMLCreateServiceProvider(body SAMLServiceProviderInput) (
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/saml/service-providers",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/saml/service-providers", tenantID.String()),
+		session:      session,
 		body:         body,
 	}, nil
 }
@@ -152,7 +155,7 @@ func (a *SAMLAPI) CreateServiceProvider(ctx context.Context, body SAMLServicePro
 // callSAMLGetServiceProvider builds the saml.get_service_provider call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SAMLAPI) callSAMLGetServiceProvider(spID uuid.UUID) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "saml.get_service_provider")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "saml.get_service_provider")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -161,6 +164,7 @@ func (a *SAMLAPI) callSAMLGetServiceProvider(spID uuid.UUID) (managementCall, er
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/saml/service-providers/{sp_id}",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/saml/service-providers/%s", tenantID.String(), spID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -177,7 +181,7 @@ func (a *SAMLAPI) GetServiceProvider(ctx context.Context, spID uuid.UUID) (SAMLS
 // callSAMLUpdateServiceProvider builds the saml.update_service_provider call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SAMLAPI) callSAMLUpdateServiceProvider(spID uuid.UUID, body SAMLServiceProviderInput) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "saml.update_service_provider")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "saml.update_service_provider")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -186,6 +190,7 @@ func (a *SAMLAPI) callSAMLUpdateServiceProvider(spID uuid.UUID, body SAMLService
 		method:       http.MethodPut,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/saml/service-providers/{sp_id}",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/saml/service-providers/%s", tenantID.String(), spID.String()),
+		session:      session,
 		body:         body,
 	}, nil
 }
@@ -222,7 +227,7 @@ func (a *SAMLAPI) UpdateServiceProvider(ctx context.Context, spID uuid.UUID, bod
 // callSAMLDeleteServiceProvider builds the saml.delete_service_provider call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SAMLAPI) callSAMLDeleteServiceProvider(spID uuid.UUID) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "saml.delete_service_provider")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "saml.delete_service_provider")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -231,6 +236,7 @@ func (a *SAMLAPI) callSAMLDeleteServiceProvider(spID uuid.UUID) (managementCall,
 		method:       http.MethodDelete,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/saml/service-providers/{sp_id}",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/saml/service-providers/%s", tenantID.String(), spID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -256,7 +262,7 @@ func (a *SAMLAPI) callSAMLParseSpMetadata(body ParseSAMLSpMetadata) (managementC
 	if err := checkParseSAMLSpMetadata(body); err != nil {
 		return managementCall{}, err
 	}
-	tenantID, err := a.c.resolveTenant(a.scope, "saml.parse_sp_metadata")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "saml.parse_sp_metadata")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -265,6 +271,7 @@ func (a *SAMLAPI) callSAMLParseSpMetadata(body ParseSAMLSpMetadata) (managementC
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/saml/parse-sp-metadata",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/saml/parse-sp-metadata", tenantID.String()),
+		session:      session,
 		body:         body,
 	}, nil
 }
@@ -293,7 +300,7 @@ func (a *SAMLAPI) ParseSpMetadata(ctx context.Context, body ParseSAMLSpMetadata)
 // callSAMLListIdpCredentials builds the saml.list_idp_credentials call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SAMLAPI) callSAMLListIdpCredentials() (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "saml.list_idp_credentials")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "saml.list_idp_credentials")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -302,6 +309,7 @@ func (a *SAMLAPI) callSAMLListIdpCredentials() (managementCall, error) {
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/saml/idp-credentials",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/saml/idp-credentials", tenantID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -318,7 +326,7 @@ func (a *SAMLAPI) ListIdpCredentials(ctx context.Context) ([]SAMLIdpCredential, 
 // callSAMLIssueIdpCredential builds the saml.issue_idp_credential call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SAMLAPI) callSAMLIssueIdpCredential(body IssueSAMLIdpCredential) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "saml.issue_idp_credential")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "saml.issue_idp_credential")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -327,6 +335,7 @@ func (a *SAMLAPI) callSAMLIssueIdpCredential(body IssueSAMLIdpCredential) (manag
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/saml/idp-credentials",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/saml/idp-credentials", tenantID.String()),
+		session:      session,
 		body:         body,
 	}, nil
 }
@@ -350,7 +359,7 @@ func (a *SAMLAPI) IssueIdpCredential(ctx context.Context, body IssueSAMLIdpCrede
 // callSAMLPromoteIdpCredential builds the saml.promote_idp_credential call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SAMLAPI) callSAMLPromoteIdpCredential(credentialID uuid.UUID) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "saml.promote_idp_credential")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "saml.promote_idp_credential")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -359,6 +368,7 @@ func (a *SAMLAPI) callSAMLPromoteIdpCredential(credentialID uuid.UUID) (manageme
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/saml/idp-credentials/{credential_id}/promote",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/saml/idp-credentials/%s/promote", tenantID.String(), credentialID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -383,7 +393,7 @@ func (a *SAMLAPI) PromoteIdpCredential(ctx context.Context, credentialID uuid.UU
 // callSAMLRetireIdpCredential builds the saml.retire_idp_credential call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SAMLAPI) callSAMLRetireIdpCredential(credentialID uuid.UUID) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "saml.retire_idp_credential")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "saml.retire_idp_credential")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -392,6 +402,7 @@ func (a *SAMLAPI) callSAMLRetireIdpCredential(credentialID uuid.UUID) (managemen
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/saml/idp-credentials/{credential_id}/retire",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/saml/idp-credentials/%s/retire", tenantID.String(), credentialID.String()),
+		session:      session,
 	}, nil
 }
 

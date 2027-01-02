@@ -46,7 +46,7 @@ func (a *EmailTemplatesAPI) InOrg(orgID uuid.UUID) *EmailTemplatesAPI {
 // callEmailTemplatesListOrg builds the email_templates.list_org call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *EmailTemplatesAPI) callEmailTemplatesListOrg() (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "email_templates.list_org")
+	orgID, session, err := a.c.resolveOrg(a.scope, "email_templates.list_org")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -55,6 +55,7 @@ func (a *EmailTemplatesAPI) callEmailTemplatesListOrg() (managementCall, error) 
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/organizations/{org_id}/email-templates",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/email-templates", orgID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -71,7 +72,7 @@ func (a *EmailTemplatesAPI) ListOrg(ctx context.Context) ([]EmailTemplateView, e
 // callEmailTemplatesGetOrg builds the email_templates.get_org call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *EmailTemplatesAPI) callEmailTemplatesGetOrg(kind string) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "email_templates.get_org")
+	orgID, session, err := a.c.resolveOrg(a.scope, "email_templates.get_org")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -80,6 +81,7 @@ func (a *EmailTemplatesAPI) callEmailTemplatesGetOrg(kind string) (managementCal
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/organizations/{org_id}/email-templates/{kind}",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/email-templates/%s", orgID.String(), url.PathEscape(kind)),
+		session:      session,
 	}, nil
 }
 
@@ -96,7 +98,7 @@ func (a *EmailTemplatesAPI) GetOrg(ctx context.Context, kind string) (EmailTempl
 // callEmailTemplatesSetOrg builds the email_templates.set_org call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *EmailTemplatesAPI) callEmailTemplatesSetOrg(kind string, body SetEmailTemplateRequest) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "email_templates.set_org")
+	orgID, session, err := a.c.resolveOrg(a.scope, "email_templates.set_org")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -105,6 +107,7 @@ func (a *EmailTemplatesAPI) callEmailTemplatesSetOrg(kind string, body SetEmailT
 		method:       http.MethodPut,
 		pathTemplate: "/api/v1/organizations/{org_id}/email-templates/{kind}",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/email-templates/%s", orgID.String(), url.PathEscape(kind)),
+		session:      session,
 		body:         body,
 	}, nil
 }
@@ -132,7 +135,7 @@ func (a *EmailTemplatesAPI) SetOrg(ctx context.Context, kind string, body SetEma
 // callEmailTemplatesDeleteOrg builds the email_templates.delete_org call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *EmailTemplatesAPI) callEmailTemplatesDeleteOrg(kind string) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "email_templates.delete_org")
+	orgID, session, err := a.c.resolveOrg(a.scope, "email_templates.delete_org")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -141,6 +144,7 @@ func (a *EmailTemplatesAPI) callEmailTemplatesDeleteOrg(kind string) (management
 		method:       http.MethodDelete,
 		pathTemplate: "/api/v1/organizations/{org_id}/email-templates/{kind}",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/email-templates/%s", orgID.String(), url.PathEscape(kind)),
+		session:      session,
 	}, nil
 }
 

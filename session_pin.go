@@ -24,6 +24,29 @@ func pinSession(ctx context.Context) context.Context {
 	return context.WithValue(ctx, sessionPinKey{}, &sessionPin{})
 }
 
+// pinTo is pinSession for a request that carries an id taken from the session
+// of generation: nothing is sent once that session is gone (CONTRACT.md §27.4
+// rule 3). A nil generation, an id the caller or the configuration named, pins
+// nothing. It also makes the check of checkPin.
+func (c *Client) pinTo(ctx context.Context, generation *uint64) (context.Context, error) {
+	if generation != nil {
+		ctx = pinSession(ctx)
+		if err := checkPinUnder(ctx, *generation); err != nil {
+			return ctx, err
+		}
+	}
+	return ctx, c.checkPin(ctx)
+}
+
+// readSession runs read and returns the generation of the session it read.
+func (c *Client) readSession(read func()) *uint64 {
+	c.session.credMu.Lock()
+	defer c.session.credMu.Unlock()
+	read()
+	generation := c.session.credEpoch
+	return &generation
+}
+
 // checkPin fails once the session is no longer the one ctx's operation began
 // under. The first check fixes it. send checks again, together with binding the
 // request to its session.

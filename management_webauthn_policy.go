@@ -41,7 +41,7 @@ func (a *WebauthnPolicyAPI) ForTenant(tenantID uuid.UUID) *WebauthnPolicyAPI {
 // callWebauthnPolicyGet builds the webauthn_policy.get call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *WebauthnPolicyAPI) callWebauthnPolicyGet() (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "webauthn_policy.get")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "webauthn_policy.get")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -50,6 +50,7 @@ func (a *WebauthnPolicyAPI) callWebauthnPolicyGet() (managementCall, error) {
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/webauthn/attestation-policy",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/webauthn/attestation-policy", tenantID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -66,7 +67,7 @@ func (a *WebauthnPolicyAPI) Get(ctx context.Context) (PolicyResponse, error) {
 // callWebauthnPolicySet builds the webauthn_policy.set call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *WebauthnPolicyAPI) callWebauthnPolicySet(body WebauthnAttestationPolicy) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "webauthn_policy.set")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "webauthn_policy.set")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -75,6 +76,7 @@ func (a *WebauthnPolicyAPI) callWebauthnPolicySet(body WebauthnAttestationPolicy
 		method:       http.MethodPut,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/webauthn/attestation-policy",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/webauthn/attestation-policy", tenantID.String()),
+		session:      session,
 		body:         body,
 	}, nil
 }
@@ -102,7 +104,7 @@ func (a *WebauthnPolicyAPI) Set(ctx context.Context, body WebauthnAttestationPol
 // callWebauthnPolicyComplianceReport builds the webauthn_policy.compliance_report call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *WebauthnPolicyAPI) callWebauthnPolicyComplianceReport() (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "webauthn_policy.compliance_report")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "webauthn_policy.compliance_report")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -111,6 +113,7 @@ func (a *WebauthnPolicyAPI) callWebauthnPolicyComplianceReport() (managementCall
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/webauthn/compliance-report",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/webauthn/compliance-report", tenantID.String()),
+		session:      session,
 	}, nil
 }
 

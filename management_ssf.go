@@ -48,7 +48,7 @@ func (a *SsfAPI) ForTenant(tenantID uuid.UUID) *SsfAPI {
 // callSsfListStreams builds the ssf.list_streams call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SsfAPI) callSsfListStreams(page PageRequest) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "ssf.list_streams")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "ssf.list_streams")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -59,6 +59,7 @@ func (a *SsfAPI) callSsfListStreams(page PageRequest) (managementCall, error) {
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/ssf/streams",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/ssf/streams", tenantID.String()),
+		session:      session,
 		query:        query,
 	}, nil
 }
@@ -87,7 +88,7 @@ func (a *SsfAPI) ListStreamsAll(ctx context.Context, start PageRequest) ([]SsfSt
 // callSsfCreateStream builds the ssf.create_stream call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SsfAPI) callSsfCreateStream(body SsfStreamInput) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "ssf.create_stream")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "ssf.create_stream")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -96,6 +97,7 @@ func (a *SsfAPI) callSsfCreateStream(body SsfStreamInput) (managementCall, error
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/ssf/streams",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/ssf/streams", tenantID.String()),
+		session:      session,
 		body:         body.toWire(),
 	}, nil
 }
@@ -116,7 +118,7 @@ func (a *SsfAPI) CreateStream(ctx context.Context, body SsfStreamInput) (SsfStre
 // callSsfGetStream builds the ssf.get_stream call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SsfAPI) callSsfGetStream(streamID uuid.UUID) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "ssf.get_stream")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "ssf.get_stream")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -125,6 +127,7 @@ func (a *SsfAPI) callSsfGetStream(streamID uuid.UUID) (managementCall, error) {
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/ssf/streams/{stream_id}",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/ssf/streams/%s", tenantID.String(), streamID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -141,7 +144,7 @@ func (a *SsfAPI) GetStream(ctx context.Context, streamID uuid.UUID) (SsfStream, 
 // callSsfUpdateStream builds the ssf.update_stream call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SsfAPI) callSsfUpdateStream(streamID uuid.UUID, body SsfStreamInput) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "ssf.update_stream")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "ssf.update_stream")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -150,6 +153,7 @@ func (a *SsfAPI) callSsfUpdateStream(streamID uuid.UUID, body SsfStreamInput) (m
 		method:       http.MethodPut,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/ssf/streams/{stream_id}",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/ssf/streams/%s", tenantID.String(), streamID.String()),
+		session:      session,
 		body:         body.toWire(),
 	}, nil
 }
@@ -200,7 +204,7 @@ func (a *SsfAPI) UpdateStream(ctx context.Context, streamID uuid.UUID, body SsfS
 // callSsfDeleteStream builds the ssf.delete_stream call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SsfAPI) callSsfDeleteStream(streamID uuid.UUID) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "ssf.delete_stream")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "ssf.delete_stream")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -209,6 +213,7 @@ func (a *SsfAPI) callSsfDeleteStream(streamID uuid.UUID) (managementCall, error)
 		method:       http.MethodDelete,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/ssf/streams/{stream_id}",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/ssf/streams/%s", tenantID.String(), streamID.String()),
+		session:      session,
 	}, nil
 }
 

@@ -42,7 +42,7 @@ func (a *CACertificatesAPI) InOrg(orgID uuid.UUID) *CACertificatesAPI {
 // callCACertificatesList builds the ca_certificates.list call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *CACertificatesAPI) callCACertificatesList(page PageRequest) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "ca_certificates.list")
+	orgID, session, err := a.c.resolveOrg(a.scope, "ca_certificates.list")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -53,6 +53,7 @@ func (a *CACertificatesAPI) callCACertificatesList(page PageRequest) (management
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/organizations/{org_id}/ca-certificates",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/ca-certificates", orgID.String()),
+		session:      session,
 		query:        query,
 	}, nil
 }
@@ -81,7 +82,7 @@ func (a *CACertificatesAPI) ListAll(ctx context.Context, start PageRequest) ([]C
 // callCACertificatesGenerate builds the ca_certificates.generate call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *CACertificatesAPI) callCACertificatesGenerate(body CreateCACertificateRequest) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "ca_certificates.generate")
+	orgID, session, err := a.c.resolveOrg(a.scope, "ca_certificates.generate")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -90,6 +91,7 @@ func (a *CACertificatesAPI) callCACertificatesGenerate(body CreateCACertificateR
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/organizations/{org_id}/ca-certificates",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/ca-certificates", orgID.String()),
+		session:      session,
 		body:         body,
 	}, nil
 }
@@ -115,7 +117,7 @@ func (a *CACertificatesAPI) Generate(ctx context.Context, body CreateCACertifica
 // callCACertificatesImportCA builds the ca_certificates.import_ca call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *CACertificatesAPI) callCACertificatesImportCA(body ImportCACertificateRequest) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "ca_certificates.import_ca")
+	orgID, session, err := a.c.resolveOrg(a.scope, "ca_certificates.import_ca")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -124,6 +126,7 @@ func (a *CACertificatesAPI) callCACertificatesImportCA(body ImportCACertificateR
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/organizations/{org_id}/ca-certificates/import",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/ca-certificates/import", orgID.String()),
+		session:      session,
 		body:         body.toWire(),
 	}, nil
 }
@@ -144,7 +147,7 @@ func (a *CACertificatesAPI) ImportCA(ctx context.Context, body ImportCACertifica
 // callCACertificatesGet builds the ca_certificates.get call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *CACertificatesAPI) callCACertificatesGet(id uuid.UUID) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "ca_certificates.get")
+	orgID, session, err := a.c.resolveOrg(a.scope, "ca_certificates.get")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -153,6 +156,7 @@ func (a *CACertificatesAPI) callCACertificatesGet(id uuid.UUID) (managementCall,
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/organizations/{org_id}/ca-certificates/{id}",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/ca-certificates/%s", orgID.String(), id.String()),
+		session:      session,
 	}, nil
 }
 
@@ -169,7 +173,7 @@ func (a *CACertificatesAPI) Get(ctx context.Context, id uuid.UUID) (CACertificat
 // callCACertificatesRevoke builds the ca_certificates.revoke call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *CACertificatesAPI) callCACertificatesRevoke(id uuid.UUID) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "ca_certificates.revoke")
+	orgID, session, err := a.c.resolveOrg(a.scope, "ca_certificates.revoke")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -178,6 +182,7 @@ func (a *CACertificatesAPI) callCACertificatesRevoke(id uuid.UUID) (managementCa
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/organizations/{org_id}/ca-certificates/{id}/revoke",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/ca-certificates/%s/revoke", orgID.String(), id.String()),
+		session:      session,
 	}, nil
 }
 
@@ -196,7 +201,7 @@ func (a *CACertificatesAPI) Revoke(ctx context.Context, id uuid.UUID) error {
 // callCACertificatesMigrateCustody builds the ca_certificates.migrate_custody call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *CACertificatesAPI) callCACertificatesMigrateCustody(id uuid.UUID) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "ca_certificates.migrate_custody")
+	orgID, session, err := a.c.resolveOrg(a.scope, "ca_certificates.migrate_custody")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -205,6 +210,7 @@ func (a *CACertificatesAPI) callCACertificatesMigrateCustody(id uuid.UUID) (mana
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/organizations/{org_id}/ca-certificates/{id}/migrate-custody",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/ca-certificates/%s/migrate-custody", orgID.String(), id.String()),
+		session:      session,
 	}, nil
 }
 
@@ -225,7 +231,7 @@ func (a *CACertificatesAPI) MigrateCustody(ctx context.Context, id uuid.UUID) (M
 // callCACertificatesSetMTLSTrustAnchor builds the ca_certificates.set_mtls_trust_anchor call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *CACertificatesAPI) callCACertificatesSetMTLSTrustAnchor(id uuid.UUID, body SetMTLSTrustAnchor) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "ca_certificates.set_mtls_trust_anchor")
+	orgID, session, err := a.c.resolveOrg(a.scope, "ca_certificates.set_mtls_trust_anchor")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -234,6 +240,7 @@ func (a *CACertificatesAPI) callCACertificatesSetMTLSTrustAnchor(id uuid.UUID, b
 		method:       http.MethodPut,
 		pathTemplate: "/api/v1/organizations/{org_id}/ca-certificates/{id}/mtls-trust-anchor",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/ca-certificates/%s/mtls-trust-anchor", orgID.String(), id.String()),
+		session:      session,
 		body:         body,
 	}, nil
 }
@@ -262,7 +269,7 @@ func (a *CACertificatesAPI) SetMTLSTrustAnchor(ctx context.Context, id uuid.UUID
 // callCACertificatesListSigningCas builds the ca_certificates.list_signing_cas call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *CACertificatesAPI) callCACertificatesListSigningCas(tenantID uuid.UUID, page PageRequest) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "ca_certificates.list_signing_cas")
+	orgID, session, err := a.c.resolveOrg(a.scope, "ca_certificates.list_signing_cas")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -273,6 +280,7 @@ func (a *CACertificatesAPI) callCACertificatesListSigningCas(tenantID uuid.UUID,
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/organizations/{org_id}/tenants/{tenant_id}/signing-cas",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/tenants/%s/signing-cas", orgID.String(), tenantID.String()),
+		session:      session,
 		query:        query,
 	}, nil
 }
@@ -303,7 +311,7 @@ func (a *CACertificatesAPI) ListSigningCasAll(ctx context.Context, tenantID uuid
 // callCACertificatesGenerateSigningCA builds the ca_certificates.generate_signing_ca call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *CACertificatesAPI) callCACertificatesGenerateSigningCA(tenantID uuid.UUID, body CreateIntermediateCARequest) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "ca_certificates.generate_signing_ca")
+	orgID, session, err := a.c.resolveOrg(a.scope, "ca_certificates.generate_signing_ca")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -312,6 +320,7 @@ func (a *CACertificatesAPI) callCACertificatesGenerateSigningCA(tenantID uuid.UU
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/organizations/{org_id}/tenants/{tenant_id}/signing-cas",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/tenants/%s/signing-cas", orgID.String(), tenantID.String()),
+		session:      session,
 		body:         body,
 	}, nil
 }
@@ -338,7 +347,7 @@ func (a *CACertificatesAPI) GenerateSigningCA(ctx context.Context, tenantID uuid
 // callCACertificatesSignSigningCACSR builds the ca_certificates.sign_signing_ca_csr call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *CACertificatesAPI) callCACertificatesSignSigningCACSR(tenantID uuid.UUID, body SignIntermediateCSRRequest) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "ca_certificates.sign_signing_ca_csr")
+	orgID, session, err := a.c.resolveOrg(a.scope, "ca_certificates.sign_signing_ca_csr")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -347,6 +356,7 @@ func (a *CACertificatesAPI) callCACertificatesSignSigningCACSR(tenantID uuid.UUI
 		method:       http.MethodPost,
 		pathTemplate: "/api/v1/organizations/{org_id}/tenants/{tenant_id}/signing-cas/sign-csr",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/tenants/%s/signing-cas/sign-csr", orgID.String(), tenantID.String()),
+		session:      session,
 		body:         body,
 	}, nil
 }

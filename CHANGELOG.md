@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An operation of several requests (auto-paging, a manifest, a poll loop) checks its session again
   at the moment a request takes the session's credentials. Before, a sign-in just after the earlier
   check could send that request as the new user (CONTRACT §9 rule 10).
+- A management call that takes its organization or tenant id from the session goes out only under
+  that session's credentials, and fails locally if the session changed in between. Before, a sign-in
+  at that moment could send the first user's id as the second user (CONTRACT §27.4 rule 3, R-29).
+  `OpaqueEnrollmentForSelf` does the same with the principal's tenant.
 - `SECURITY.md` states how to report a vulnerability and which releases are supported.
 - **Breaking.** The manifest compares the `effect` and scopes of a role grant with what the
   role holds (CONTRACT §27.6.1 item 5). Before, a held permission was `no-change` whatever

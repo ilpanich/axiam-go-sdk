@@ -328,9 +328,14 @@ func (c *Client) OpaqueEnrollment(ctx context.Context, password string) (*Opaque
 // principal tenant is reported by the login response, so there is nothing to
 // seal against before then.
 func (c *Client) OpaqueEnrollmentForSelf(ctx context.Context, password string) (*OpaqueEnrollment, error) {
-	principalTenant := c.principalTenantID()
+	var principalTenant *uuid.UUID
+	session := c.readSession(func() { principalTenant = c.principalTenantID() })
 	if principalTenant == nil {
 		return nil, &NetworkError{Message: "OPAQUE: no principal tenant is known yet — sign in before building a registration record for your own password"}
+	}
+	ctx, err := c.pinTo(ctx, session)
+	if err != nil {
+		return nil, err
 	}
 	return c.enroll(ctx, password, principalTenant)
 }

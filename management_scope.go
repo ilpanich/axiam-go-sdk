@@ -41,28 +41,36 @@ func (s namespaceScope) withTenant(id uuid.UUID) namespaceScope {
 	return s
 }
 
-// resolveOrg resolves {org_id}: the handle's override, else the client's.
+// resolveOrg resolves {org_id}: the handle's override, else the client's. An id
+// taken from the session comes with that session's generation, which the
+// request is held to; any other comes with nil.
 //
 // A client built with WithOrgSlug and no WithOrgID that has not yet logged in
 // fails HERE, with no wire call. §27.4 rule 3 forbids resolving the slug behind
 // the caller's back: a silent extra round-trip on an admin path is what §12.1
 // rule 2 refuses for /oauth2/*, and for the same reason — the caller cannot see
 // it, cannot cache it, and pays for it on every call.
-func (c *Client) resolveOrg(scope namespaceScope, operation string) (uuid.UUID, error) {
+func (c *Client) resolveOrg(scope namespaceScope, operation string) (uuid.UUID, *uint64, error) {
 	if scope.orgID != nil {
-		return *scope.orgID, nil
+		return *scope.orgID, nil, nil
 	}
-	if id, ok := c.resolvedOrgID(); ok {
-		return id, nil
+	if c.org.id != nil {
+		return *c.org.id, nil, nil
 	}
-	return uuid.UUID{}, &NetworkError{Message: fmt.Sprintf(
+	var id uuid.UUID
+	var ok bool
+	session := c.readSession(func() { id, ok = c.resolvedOrgID() })
+	if ok {
+		return id, session, nil
+	}
+	return uuid.UUID{}, nil, &NetworkError{Message: fmt.Sprintf(
 		"%s: this route needs an organization UUID and the client has none. Construct it "+
 			"with WithOrgID, call Login so the access token's org_id claim resolves one, or "+
 			"name one on the handle with InOrg.", operation)}
 }
 
 // resolveTenant resolves {tenant_id} where it names the *context*, not the
-// object.
+// object. It returns what resolveOrg does.
 //
 // Namespaces where {tenant_id} names the thing being acted on — Tenants, and
 // the signing CAs under CaCertificates — take it as an ordinary argument
@@ -72,14 +80,17 @@ func (c *Client) resolveOrg(scope namespaceScope, operation string) (uuid.UUID, 
 // no tenant-UUID constructor argument), so the UUID normally arrives with the
 // access token's tenant_id claim. Before a login there is none, and that is a
 // client-side failure rather than a request that would 404.
-func (c *Client) resolveTenant(scope namespaceScope, operation string) (uuid.UUID, error) {
+func (c *Client) resolveTenant(scope namespaceScope, operation string) (uuid.UUID, *uint64, error) {
 	if scope.tenantID != nil {
-		return *scope.tenantID, nil
+		return *scope.tenantID, nil, nil
 	}
-	if id, ok := c.resolvedOrgTenantID(); ok {
-		return id, nil
+	var id uuid.UUID
+	var ok bool
+	session := c.readSession(func() { id, ok = c.resolvedOrgTenantID() })
+	if ok {
+		return id, session, nil
 	}
-	return uuid.UUID{}, &NetworkError{Message: fmt.Sprintf(
+	return uuid.UUID{}, nil, &NetworkError{Message: fmt.Sprintf(
 		"%s: this route needs a tenant UUID, but the client was built with tenant slug %q "+
 			"and none has been resolved yet. Call Login so the access token's tenant_id claim "+
 			"resolves one, or name one on the handle with ForTenant.", operation, c.tenantSlug)}

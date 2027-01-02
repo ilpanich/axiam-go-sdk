@@ -39,6 +39,9 @@ type managementCall struct {
 	// public marks an operation the registry says needs no session (§27.4
 	// rule 1).
 	public bool
+	// session is the generation of the session an id in path was taken from, nil
+	// when none was (§27.4 rule 3).
+	session *uint64
 	// anonymous is set on a public call made without one.
 	anonymous bool
 }
@@ -91,10 +94,11 @@ func sendManagement[T any](ctx context.Context, c *Client, call managementCall) 
 	if err := checkPathSegments(call.operation, call.path); err != nil {
 		return zero, err
 	}
-	if err := c.checkPin(ctx); err != nil {
+	ctx, err := c.pinTo(ctx, call.session)
+	if err != nil {
 		return zero, err
 	}
-	if err := c.admit(&call); err != nil {
+	if err = c.admit(&call); err != nil {
 		return zero, err
 	}
 
@@ -154,10 +158,11 @@ func sendManagementRaw(ctx context.Context, c *Client, call managementCall) ([]b
 	if err := checkPathSegments(call.operation, call.path); err != nil {
 		return nil, err
 	}
-	if err := c.checkPin(ctx); err != nil {
+	ctx, err := c.pinTo(ctx, call.session)
+	if err != nil {
 		return nil, err
 	}
-	if err := c.admit(&call); err != nil {
+	if err = c.admit(&call); err != nil {
 		return nil, err
 	}
 	var body []byte
@@ -193,10 +198,11 @@ func sendManagementNoContent(ctx context.Context, c *Client, call managementCall
 	if err := checkPathSegments(call.operation, call.path); err != nil {
 		return err
 	}
-	if err := c.checkPin(ctx); err != nil {
+	ctx, err := c.pinTo(ctx, call.session)
+	if err != nil {
 		return err
 	}
-	if err := c.admit(&call); err != nil {
+	if err = c.admit(&call); err != nil {
 		return err
 	}
 	generation := c.SessionGeneration()

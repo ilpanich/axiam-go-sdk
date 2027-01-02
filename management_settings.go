@@ -50,7 +50,7 @@ func (a *SettingsAPI) ForTenant(tenantID uuid.UUID) *SettingsAPI {
 // callSettingsGetOrg builds the settings.get_org call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SettingsAPI) callSettingsGetOrg() (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "settings.get_org")
+	orgID, session, err := a.c.resolveOrg(a.scope, "settings.get_org")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -59,6 +59,7 @@ func (a *SettingsAPI) callSettingsGetOrg() (managementCall, error) {
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/organizations/{org_id}/settings",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/settings", orgID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -75,7 +76,7 @@ func (a *SettingsAPI) GetOrg(ctx context.Context) (SecuritySettings, error) {
 // callSettingsSetOrg builds the settings.set_org call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SettingsAPI) callSettingsSetOrg(body SetOrgSettings) (managementCall, error) {
-	orgID, err := a.c.resolveOrg(a.scope, "settings.set_org")
+	orgID, session, err := a.c.resolveOrg(a.scope, "settings.set_org")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -84,6 +85,7 @@ func (a *SettingsAPI) callSettingsSetOrg(body SetOrgSettings) (managementCall, e
 		method:       http.MethodPut,
 		pathTemplate: "/api/v1/organizations/{org_id}/settings",
 		path:         fmt.Sprintf("/api/v1/organizations/%s/settings", orgID.String()),
+		session:      session,
 		body:         body,
 	}, nil
 }
@@ -149,7 +151,7 @@ func (a *SettingsAPI) SetEffective(ctx context.Context, body TenantSettingsOverr
 // callSettingsGetTenantOverride builds the settings.get_tenant_override call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SettingsAPI) callSettingsGetTenantOverride() (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "settings.get_tenant_override")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "settings.get_tenant_override")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -158,6 +160,7 @@ func (a *SettingsAPI) callSettingsGetTenantOverride() (managementCall, error) {
 		method:       http.MethodGet,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/settings",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/settings", tenantID.String()),
+		session:      session,
 	}, nil
 }
 
@@ -174,7 +177,7 @@ func (a *SettingsAPI) GetTenantOverride(ctx context.Context) (TenantSettingsOver
 // callSettingsSetTenantOverride builds the settings.set_tenant_override call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SettingsAPI) callSettingsSetTenantOverride(body TenantSettingsOverride) (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "settings.set_tenant_override")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "settings.set_tenant_override")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -183,6 +186,7 @@ func (a *SettingsAPI) callSettingsSetTenantOverride(body TenantSettingsOverride)
 		method:       http.MethodPut,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/settings",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/settings", tenantID.String()),
+		session:      session,
 		body:         body,
 	}, nil
 }
@@ -203,7 +207,7 @@ func (a *SettingsAPI) SetTenantOverride(ctx context.Context, body TenantSettings
 // callSettingsDeleteTenantOverride builds the settings.delete_tenant_override call. Shared by the operation and its
 // auto-paging form, so the path, query and body are decided in one place.
 func (a *SettingsAPI) callSettingsDeleteTenantOverride() (managementCall, error) {
-	tenantID, err := a.c.resolveTenant(a.scope, "settings.delete_tenant_override")
+	tenantID, session, err := a.c.resolveTenant(a.scope, "settings.delete_tenant_override")
 	if err != nil {
 		return managementCall{}, err
 	}
@@ -212,6 +216,7 @@ func (a *SettingsAPI) callSettingsDeleteTenantOverride() (managementCall, error)
 		method:       http.MethodDelete,
 		pathTemplate: "/api/v1/tenants/{tenant_id}/settings",
 		path:         fmt.Sprintf("/api/v1/tenants/%s/settings", tenantID.String()),
+		session:      session,
 	}, nil
 }
 
