@@ -162,7 +162,7 @@ func (c *Client) deviceAuthPost(ctx context.Context, signingIn *signIn) (*http.R
 		req.Header.Set("X-Axiam-Tenant", c.actingTenant.String())
 	}
 
-	resp, sent, err := c.send(req, sendOptions{bare: true, hold: true, bound: true})
+	resp, sent, err := c.send(req, sendOptions{bare: true, hold: true, bound: true, wanted: signingIn})
 	if err != nil {
 		return nil, err
 	}

@@ -926,6 +926,7 @@ type sendOptions struct {
 	bare   bool    // no session credential at all, and no decoration
 	hold   bool    // the caller decides what becomes of the response's cookies
 	bound  bool    // needs a total deadline (sign-in, refresh)
+	wanted *signIn // refuse to send once this sign-in is overtaken
 	// sent runs together with binding the request to its session.
 	sent func()
 }
@@ -941,6 +942,18 @@ func (c *Client) send(req *http.Request, o sendOptions) (*http.Response, *sendin
 	if o.only != nil && *o.only != c.session.credEpoch {
 		c.session.credMu.Unlock()
 		return nil, nil, errSessionChanged()
+	}
+	if o.wanted != nil {
+		if err := c.stillWanted(o.wanted); err != nil {
+			c.session.credMu.Unlock()
+			return nil, nil, err
+		}
+	}
+	// The closed state is read here as well as at the entry of an operation, so
+	// that no request starts after Close (§18.1 rule 4).
+	if err := c.ensureOpen(); err != nil {
+		c.session.credMu.Unlock()
+		return nil, nil, err
 	}
 	s.epoch, jar.epoch = c.session.credEpoch, c.session.credEpoch
 	// No session cookie goes to an /oauth2/* request (§12.1 rule 3), nor
@@ -1014,10 +1027,10 @@ func withoutURL(err error) error {
 	return quoted.Err
 }
 
-// signInSend sends one request of a sign-in. What a successful response sets is
-// kept with the sign-in, for adoption.
+// signInSend sends one request of a sign-in, unless the sign-in was overtaken
+// (§9 rule 9). What a successful response sets is kept with it, for adoption.
 func (c *Client) signInSend(t *signIn, req *http.Request) (*http.Response, error) {
-	resp, s, err := c.send(req, sendOptions{signIn: true, hold: true})
+	resp, s, err := c.send(req, sendOptions{signIn: true, hold: true, wanted: t})
 	if err != nil {
 		return nil, err
 	}

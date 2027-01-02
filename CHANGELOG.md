@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- A sign-in that `Logout`, `Close` or a later sign-in overtakes sends nothing more: not the
+  second request of `LoginOpaque` nor the password of its fallback, and no token request of a
+  grant that is adopted as the client's credential. A closed client sends no request at all;
+  before, an SSO completion or an adopted grant signed it in again (CONTRACT §9 rule 9, §18.1
+  rule 4).
 - `SECURITY.md` states how to report a vulnerability and which releases are supported.
 - **Breaking.** The manifest compares the `effect` and scopes of a role grant with what the
   role holds (CONTRACT §27.6.1 item 5). Before, a held permission was `no-change` whatever

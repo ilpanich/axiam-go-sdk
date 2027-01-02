@@ -377,7 +377,8 @@ their `401` is the answer and starts no refresh. When the access token is alread
 refreshes before sending them. No redirect is followed for any request other than `GET` or `HEAD`.
 A sign-in, `Logout` or `Close` overtakes everything sent before it: late answers are not stored,
 their requests are not repeated, waiting retries and device or CIBA polls are abandoned, and
-`ListAll` and manifest `Plan`/`Apply` stop before their next request. Sign-in, refresh and logout
+`ListAll` and manifest `Plan`/`Apply` stop before their next request. An overtaken sign-in sends
+nothing more: neither the second request of `LoginOpaque` nor the password of its fallback. Sign-in, refresh and logout
 have a total deadline, response body included.
 
 `Logout` holds nothing of the session from the start of the call, whatever the server answers. If

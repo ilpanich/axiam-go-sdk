@@ -180,7 +180,7 @@ func (c *Client) LoginOpaque(ctx context.Context, usernameOrEmail, password stri
 	if err != nil {
 		return LoginResult{}, err
 	}
-	resp, _, err := c.send(req, sendOptions{signIn: true, hold: true})
+	resp, _, err := c.send(req, sendOptions{signIn: true, hold: true, wanted: signingIn})
 	if err != nil {
 		return LoginResult{}, err
 	}

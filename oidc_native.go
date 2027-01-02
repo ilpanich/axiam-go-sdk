@@ -151,6 +151,18 @@ func (c *Client) LoginWithProviderIdToken(ctx context.Context, params LoginWithP
 		return OidcTokenSet{}, err
 	}
 
+	// Only an adopted token signs this Client in; then an overtaken call sends
+	// nothing more (§9 rule 9).
+	wanted := func() error {
+		if !params.AdoptAsCredential {
+			return nil
+		}
+		return c.requireWanted(signingIn)
+	}
+	if err := wanted(); err != nil {
+		return OidcTokenSet{}, err
+	}
+
 	// Exactly §37.1's field set; nothing else may be added.
 	form := url.Values{}
 	form.Set("grant_type", providerIDTokenGrantType)
@@ -181,6 +193,10 @@ func (c *Client) LoginWithProviderIdToken(ctx context.Context, params LoginWithP
 
 	var wire tokenResponseWire
 	if err := c.postOAuth2FormMapped(ctx, endpoint, form, &wire, mapNativeSignInError); err != nil {
+		return OidcTokenSet{}, err
+	}
+
+	if err := wanted(); err != nil {
 		return OidcTokenSet{}, err
 	}
 

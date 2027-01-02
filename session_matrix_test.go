@@ -1,6 +1,6 @@
 package axiam
 
-// The session test matrix, rows 1 to 18 (CONTRACT.md §9, §17.1): what a
+// The session test matrix, rows 1 to 18, 24 and 25 (CONTRACT.md §9, §17.1): what a
 // client's session holds when answers, sign-ins, logouts and closes arrive in
 // every order. A real local server, so cookies travel as they do in
 // production; answers are held by hand.
@@ -1461,5 +1461,183 @@ func TestRow18PollingLoops(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// -- rows 24 and 25 ------------------------------------------------------------
+
+func TestRow24ALogoutNamesTheSessionThatIsCurrent(t *testing.T) {
+	for _, kind := range cookieSignIns {
+		for _, late := range []bool{false, true} {
+			t.Run(kind.name+"/refresh answered after the logout: "+strconv.FormatBool(late), func(t *testing.T) {
+				s := newMatrixServer(t)
+				c := s.signedIn()
+				held := s.hold(refreshPath)
+				refresh := inBackground(func() error { return c.Refresh(bg) })
+				held.wait()
+				mustDo(t, kind.run(s, c))
+				if !late {
+					held.release(nil)
+					_ = result(t, refresh)
+				}
+				mustDo(t, result(t, inBackground(func() error { return c.Logout(bg) })))
+				if late {
+					held.release(nil)
+					_ = result(t, refresh)
+				}
+				if n := s.count(logoutPath); n != 1 {
+					t.Fatalf("%d logouts were sent, want 1", n)
+				}
+				sent := s.last(logoutPath)
+				if sent.csrf != "csrf-b-1" || holder(cookieIn(sent.cookie, accessCookie)) != "b-1" {
+					t.Fatalf("the logout carried %q and CSRF token %q, want those of b", holder(cookieIn(sent.cookie, accessCookie)), sent.csrf)
+				}
+				if n := s.count(refreshPath); n != 1 {
+					t.Fatalf("%d refreshes were sent, want 1", n)
+				}
+				s.assertHoldsNothing(c)
+			})
+		}
+	}
+}
+
+func cookieIn(header, name string) string {
+	for _, part := range strings.Split(header, "; ") {
+		if value, ok := strings.CutPrefix(part, name+"="); ok {
+			return value
+		}
+	}
+	return ""
+}
+
+// overtakenOpaque runs a LoginOpaque that is overtaken while the answer to its
+// login/start is held, and returns its error.
+func overtakenOpaque(t *testing.T, s *matrixServer, c *Client, password string, overtake func()) error {
+	t.Helper()
+	s.opaque.enrol(t, c, "pw")
+	held := s.hold(opaqueLoginStartPath)
+	done := inBackground(func() error {
+		_, err := c.LoginOpaque(bg, "b@example.test", password)
+		return err
+	})
+	held.wait()
+	overtake()
+	held.release(s.opaqueStart(t))
+	return result(t, done)
+}
+
+// opaqueStart is the ordinary answer to login/start.
+func (s *matrixServer) opaqueStart(t *testing.T) answerFunc {
+	t.Helper()
+	return func(w http.ResponseWriter, r seenRequest) {
+		again := httptest.NewRequest(http.MethodPost, opaqueLoginStartPath, strings.NewReader(r.body))
+		s.opaque.loginStart(w, again)
+	}
+}
+
+func TestRow25AnOvertakenOpaqueLoginSendsNothingMore(t *testing.T) {
+	overtaking := map[string]func(*testing.T, *Client){
+		"logout": func(t *testing.T, c *Client) { mustDo(t, c.Logout(bg)) },
+		"close":  func(t *testing.T, c *Client) { mustDo(t, c.Close()) },
+		"login":  func(t *testing.T, c *Client) { mustDo(t, login(c, "b")) },
+	}
+	for name, overtake := range overtaking {
+		for _, password := range []string{"pw", "wrong"} { // wrong: the fallback of an optional tenant
+			t.Run(name+"/"+password, func(t *testing.T) {
+				s := newMatrixServer(t)
+				s.opaque.mode = opaqueModeOptional
+				c := s.signedIn()
+				logins := s.count(loginPath)
+				err := overtakenOpaque(t, s, c, password, func() {
+					overtake(t, c)
+					logins = s.count(loginPath)
+				})
+				authError(t, err)
+				if s.count(opaqueLoginFinishPath) != 0 || s.count(loginPath) != logins {
+					t.Fatal("the overtaken sign-in sent another request")
+				}
+				if name == "login" {
+					s.assertHolds(c, "b", 1)
+				} else {
+					s.assertHoldsNothing(c)
+				}
+			})
+		}
+	}
+}
+
+// A sign-in that ends in an adopted bearer token sends no token request once it
+// is overtaken while it reads the discovery document.
+func TestRow25AnOvertakenGrantSendsNoTokenRequest(t *testing.T) {
+	const discovery = "/.well-known/openid-configuration"
+	grants := map[string]func(*Client) error{
+		"clientCredentials": func(c *Client) error {
+			_, err := c.LoginClientCredentials(bg, LoginClientCredentialsParams{AdoptAsCredential: true, TenantID: raceOrg})
+			return err
+		},
+		"nativeSignIn": func(c *Client) error {
+			_, err := c.LoginWithProviderIdToken(bg, LoginWithProviderIdTokenParams{Provider: "google", IDToken: "x", Nonce: "n",
+				AdoptAsCredential: true, TenantID: raceOrg})
+			return err
+		},
+		"deviceLogin": func(c *Client) error {
+			_, err := c.DeviceLogin(bg, DeviceLoginParams{AdoptAsCredential: true, TenantID: raceOrg,
+				OnUserCode: func(DeviceAuthorization) error { return nil }})
+			return err
+		},
+		"ciba": func(c *Client) error {
+			_, err := c.CibaAwait(bg, cibaStarted, CibaAwaitParams{AdoptAsCredential: true, TenantID: raceOrg, Clock: instantClock{}})
+			return err
+		},
+	}
+	for name, grant := range grants {
+		for end, endIt := range ends {
+			t.Run(name+"/"+end, func(t *testing.T) {
+				s := newMatrixServer(t)
+				c := s.signedIn(WithOidcClientID("app"), WithOidcClientSecret("s"))
+				held := s.hold(discovery)
+				done := inBackground(func() error { return grant(c) })
+				held.wait()
+				mustDo(t, endIt(c))
+				before := s.total()
+				held.release(reply(http.StatusOK, map[string]any{
+					"issuer": s.URL, "authorization_endpoint": s.URL + "/oauth2/authorize", "token_endpoint": s.URL + "/oauth2/token",
+					"jwks_uri": s.URL + "/oauth2/jwks", "device_authorization_endpoint": s.URL + "/oauth2/device_authorization",
+				}))
+				if err := result(t, done); err == nil {
+					t.Fatal("the overtaken sign-in succeeded")
+				}
+				if n := s.total() - before; n != 0 {
+					t.Fatalf("%d requests were sent after the %s", n, end)
+				}
+				s.assertHoldsNothing(c)
+			})
+		}
+	}
+}
+
+func TestRow25AClosedClientSendsNoSignIn(t *testing.T) {
+	cert, key := selfSignedClientCert(t)
+	for _, kind := range append(append([]signInKind{}, cookieSignIns...), bearerSignIns...) {
+		t.Run(kind.name, func(t *testing.T) {
+			s := newMatrixServer(t)
+			c := s.client(WithClientCertificate(cert, key), WithOidcClientID("app"), WithOidcClientSecret("s"))
+			s.opaque.enrol(t, c, "pw")
+			mustDo(t, c.Close())
+			before := s.total()
+			run := kind.run
+			if kind.name == "loginOpaque" { // enrolling needs an open client
+				run = func(_ *matrixServer, c *Client) error {
+					_, err := c.LoginOpaque(bg, "b@example.test", "pw")
+					return err
+				}
+			}
+			if err := run(s, c); err == nil {
+				t.Fatal("a closed client signed in")
+			}
+			if n := s.total() - before; n != 0 {
+				t.Fatalf("a closed client sent %d requests", n)
+			}
+		})
 	}
 }

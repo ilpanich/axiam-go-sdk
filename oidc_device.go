@@ -360,6 +360,9 @@ func (c *Client) DeviceLogin(ctx context.Context, params DeviceLoginParams) (Oid
 	if err != nil {
 		return OidcTokenSet{}, err
 	}
+	if err := c.checkPin(ctx); err != nil {
+		return OidcTokenSet{}, err
+	}
 
 	authorization, err := c.DeviceAuthorize(ctx, DeviceAuthorizeParams{
 		Scope:         params.Scope,

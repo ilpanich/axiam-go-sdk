@@ -696,6 +696,11 @@ func (c *Client) LoginClientCredentials(ctx context.Context, params LoginClientC
 	if err != nil {
 		return OidcTokenSet{}, err
 	}
+	if params.AdoptAsCredential {
+		if err := c.requireWanted(signingIn); err != nil {
+			return OidcTokenSet{}, err
+		}
+	}
 	secret, err := c.requireOidcClientSecret("LoginClientCredentials")
 	if err != nil {
 		return OidcTokenSet{}, err
