@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   grant that is adopted as the client's credential. A closed client sends no request at all;
   before, an SSO completion or an adopted grant signed it in again (CONTRACT §9 rule 9, §18.1
   rule 4).
+- An operation of several requests (auto-paging, a manifest, a poll loop) checks its session again
+  at the moment a request takes the session's credentials. Before, a sign-in just after the earlier
+  check could send that request as the new user (CONTRACT §9 rule 10).
 - `SECURITY.md` states how to report a vulnerability and which releases are supported.
 - **Breaking.** The manifest compares the `effect` and scopes of a role grant with what the
   role holds (CONTRACT §27.6.1 item 5). Before, a held permission was `no-change` whatever

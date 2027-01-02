@@ -943,6 +943,10 @@ func (c *Client) send(req *http.Request, o sendOptions) (*http.Response, *sendin
 		c.session.credMu.Unlock()
 		return nil, nil, errSessionChanged()
 	}
+	if err := checkPinUnder(req.Context(), c.session.credEpoch); err != nil {
+		c.session.credMu.Unlock()
+		return nil, nil, err
+	}
 	if o.wanted != nil {
 		if err := c.stillWanted(o.wanted); err != nil {
 			c.session.credMu.Unlock()

@@ -25,13 +25,17 @@ func pinSession(ctx context.Context) context.Context {
 }
 
 // checkPin fails once the session is no longer the one ctx's operation began
-// under. The first check fixes it.
+// under. The first check fixes it. send checks again, together with binding the
+// request to its session.
 func (c *Client) checkPin(ctx context.Context) error {
+	return checkPinUnder(ctx, c.SessionGeneration())
+}
+
+func checkPinUnder(ctx context.Context, current uint64) error {
 	pin, ok := ctx.Value(sessionPinKey{}).(*sessionPin)
 	if !ok {
 		return nil
 	}
-	current := c.SessionGeneration()
 	pin.mu.Lock()
 	defer pin.mu.Unlock()
 	if !pin.set {
