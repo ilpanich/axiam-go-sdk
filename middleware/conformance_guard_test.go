@@ -79,3 +79,17 @@ func TestConformance_GuardInput(t *testing.T) {
 		})
 	}
 }
+
+// §11.2 rule 16 and §3: the method on the wire decides the CSRF check, not one
+// the request claims for itself.
+func TestMiddleware_CSRFFollowsTheRealMethod(t *testing.T) {
+	admitted := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("admitted") })
+	request := httptest.NewRequest(http.MethodPost, "/doc?_method=GET", nil)
+	request.Header.Set("X-HTTP-Method-Override", "GET")
+	request.Header.Set("Cookie", "axiam_access=token")
+	answer := httptest.NewRecorder()
+	Middleware(nil, "11111111-1111-1111-1111-111111111111", WithExpectedAudience("axiam:user"))(admitted).ServeHTTP(answer, request)
+	if answer.Code != http.StatusForbidden {
+		t.Fatalf("answered %d, want 403", answer.Code)
+	}
+}
